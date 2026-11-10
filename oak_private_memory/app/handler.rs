@@ -43,6 +43,7 @@ use crate::{
     admission::{ActiveSessionGuard, AdmissionController},
     context::UserSessionContext,
     db_client::SharedDbClient,
+    dek_rotation,
     drain::{DrainController, SessionSlot},
     packing::ResponsePacking,
     persistence_worker::{self, PersistenceQueue},
@@ -947,6 +948,30 @@ impl SealedMemorySessionHandler {
             .await
             .map_err(sync_error_to_status)
     }
+
+    /// Rotates the session's DEK. Drops the session without persisting it if
+    /// the rotation fails with `DATA_LOSS`.
+    pub async fn rotate_dek_handler(
+        &self,
+        _request: RotateDekRequest,
+    ) -> tonic::Result<RotateDekResponse> {
+        let mut mutex_guard = self.session_context().await;
+        let result = dek_rotation::rotate_dek(mutex_guard.as_mut(), &self.metrics).await;
+        discard_session_on_data_loss(&mut mutex_guard, &result);
+        result
+    }
+}
+
+/// Drops the session without persisting if `result` is `DATA_LOSS` (which
+/// indicates a partially repointed index that must not be written to storage).
+fn discard_session_on_data_loss<T>(
+    session: &mut Option<UserSessionContext>,
+    result: &tonic::Result<T>,
+) {
+    if matches!(result, Err(status) if status.code() == tonic::Code::DataLoss) {
+        warn!("Discarding session after unrecoverable DEK rotation failure");
+        *session = None;
+    }
 }
 
 fn sync_error_to_status(error: anyhow::Error) -> tonic::Status {
@@ -1085,6 +1110,9 @@ impl SealedMemorySessionHandler {
             sealed_memory_request::Request::SyncDatabaseRequest(request) => {
                 self.sync_database_handler(request).await?.into_response()
             }
+            sealed_memory_request::Request::RotateDekRequest(request) => {
+                self.rotate_dek_handler(request).await?.into_response()
+            }
         };
         Ok(response)
     }
@@ -1205,7 +1233,9 @@ mod tests {
     use encryption::generate_nonce;
     use metrics_testing::{Attrs, attrs};
     use oak_private_memory_database::clock::system_time_to_timestamp;
-    use private_memory_test_database_server_lib::service::SealedMemoryDatabaseServiceTestImpl;
+    use private_memory_test_database_server_lib::service::{
+        CLOCK_SKEW_MARGIN, SealedMemoryDatabaseServiceTestImpl,
+    };
     use sealed_memory_rust_proto::oak::private_memory::{
         MetadataBlobNotModified, ReadMetadataBlobStreamResponse, SessionConfig,
         read_metadata_blob_stream_response,
@@ -1216,7 +1246,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::test_util::*;
+    use crate::{dek::FAIL_UNDO_REPOINT, test_util::*};
 
     #[test]
     fn sync_error_to_status_maps_row_locked_to_aborted() {
@@ -2266,6 +2296,11 @@ mod tests {
                 RequestVariant::SyncDatabaseRequest(Default::default()),
                 FAILED_PRECONDITION,
             ),
+            (
+                "RotateDekRequest",
+                RequestVariant::RotateDekRequest(Default::default()),
+                FAILED_PRECONDITION,
+            ),
         ];
 
         // The cases cover every variant: every request type that failures are
@@ -3171,5 +3206,126 @@ mod tests {
             let stored = service.metadata_database.lock().await;
             assert_eq!(stored["drain_twice"].version.len(), 1);
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rotation_that_cannot_restore_the_session_discards_it() {
+        let service = Arc::new(SealedMemoryDatabaseServiceTestImpl::default());
+        let db_addr = start_test_db_with_service(service.clone()).await;
+        let pm_uid = "data_loss_user";
+        let (handler, mut persistence_rx) = connect_handler(db_addr);
+        handler.user_registration_handler(registration_request(pm_uid)).await.unwrap();
+        handler.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        let memory_id = add_tagged(&handler, "kept").await;
+        handler.sync_database_handler(SyncDatabaseRequest::default()).await.unwrap();
+        let stored_blobs_before = sorted_stored_blob_ids(&service).await;
+        // Let the lock lapse while the commit is in flight, so the host refuses it
+        // and the rotation has to roll back, which then fails.
+        let (arrived, release) = service.hold_next_metadata_write().await;
+        let lose_the_lock = async {
+            arrived.await.unwrap();
+            let lapsed = dek_rotation::DEFAULT_LOCK_LEASE + CLOCK_SKEW_MARGIN;
+            service.lock_state.advance(lapsed + Duration::from_secs(1));
+            release.send(()).unwrap();
+        };
+
+        let (result, ()) = FAIL_UNDO_REPOINT
+            .scope((), async {
+                tokio::join!(handler.rotate_dek_handler(RotateDekRequest {}), lose_the_lock)
+            })
+            .await;
+
+        assert_eq!(result.unwrap_err().code(), tonic::Code::DataLoss);
+        assert!(handler.session_context().await.is_none());
+        assert_eq!(sorted_stored_blob_ids(&service).await, stored_blobs_before);
+        drop(handler);
+        assert!(persistence_rx.try_recv().is_err(), "discarded session was persisted");
+        let (reader, _reader_rx) = connect_handler(db_addr);
+        reader.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        assert_eq!(tags_of(&reader, &memory_id).await, Some(vec!["kept".to_string()]));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rotate_dek_without_key_sync_is_a_failed_precondition() {
+        let harness = test_metrics();
+        let (handler, _persistence_rx) =
+            connect_handler_with_metrics(start_test_db().await, harness.metrics.clone());
+        let status = handler.rotate_dek_handler(RotateDekRequest {}).await.unwrap_err();
+        assert_eq!(status.code(), tonic::Code::FailedPrecondition);
+        let snapshot = harness.collect();
+        assert_eq!(
+            snapshot.counter("dek_rotation_count", &[("response_type", "unauthenticated")]),
+            1
+        );
+        let latency = snapshot.histogram(
+            "dek_rotation_latency_ms",
+            &[("status", "failure"), ("bytes_tier", "unknown"), ("blobs_tier", "unknown")],
+        );
+        assert_eq!(latency.count, 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rotate_dek_keeps_memories_readable() {
+        let db_addr = start_test_db().await;
+        let pm_uid = "rotate_dek_user";
+        let harness = test_metrics();
+        let (handler, _persistence_rx) =
+            connect_handler_with_metrics(db_addr, harness.metrics.clone());
+        handler.user_registration_handler(registration_request(pm_uid)).await.unwrap();
+        handler.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        let ids = [add_memory(&handler).await, add_memory(&handler).await];
+        handler.sync_database_handler(SyncDatabaseRequest::default()).await.unwrap();
+        let old_dek = handler.session_context().await.as_ref().unwrap().dek.clone();
+
+        let response = handler.rotate_dek_handler(RotateDekRequest {}).await.unwrap();
+
+        assert_eq!(response.reencrypted_memories_count, 2);
+        assert!(response.reencrypted_bytes > 0);
+        assert_eq!(harness.collect().counter("dek_rotation_count", &[("response_type", "ok")]), 1);
+        assert_ne!(handler.session_context().await.as_ref().unwrap().dek, old_dek);
+        for id in &ids {
+            assert!(memory_is_readable(&handler, id).await);
+        }
+
+        let (fresh, _persistence_rx) = connect_handler(db_addr);
+        let key_sync = fresh.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        assert_eq!(key_sync.status(), key_sync_response::Status::Success);
+        assert_ne!(fresh.session_context().await.as_ref().unwrap().dek, old_dek);
+        for id in &ids {
+            assert!(memory_is_readable(&fresh, id).await);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn persist_after_concurrent_rotation_switches_dek() {
+        let db_addr = start_test_db().await;
+        let pm_uid = "rebase_across_rotation_user";
+        let (rotator, _rotator_rx) = connect_handler(db_addr);
+        rotator.user_registration_handler(registration_request(pm_uid)).await.unwrap();
+        rotator.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        let persisted_id = add_memory(&rotator).await;
+        rotator.sync_database_handler(SyncDatabaseRequest::default()).await.unwrap();
+
+        let (writer, _writer_rx) = connect_handler(db_addr);
+        writer.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        let pending_id = add_memory(&writer).await;
+        let deleted_id = add_memory(&writer).await;
+        writer
+            .delete_memory_handler(DeleteMemoryRequest { ids: vec![deleted_id.clone()] })
+            .await
+            .unwrap();
+
+        rotator.rotate_dek_handler(RotateDekRequest {}).await.unwrap();
+        let dek_new = rotator.session_context().await.as_ref().unwrap().dek.clone();
+
+        writer.sync_database_handler(SyncDatabaseRequest::default()).await.unwrap();
+        assert_eq!(writer.session_context().await.as_ref().unwrap().dek, dek_new);
+        assert!(memory_is_readable(&writer, &pending_id).await);
+
+        let (fresh, _fresh_rx) = connect_handler(db_addr);
+        fresh.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        assert!(memory_is_readable(&fresh, &persisted_id).await);
+        assert!(memory_is_readable(&fresh, &pending_id).await);
+        assert!(!memory_is_readable(&fresh, &deleted_id).await);
     }
 }

@@ -1199,6 +1199,7 @@ impl RequestMetricName {
             sealed_memory_request::Request::SearchMemoriesRequest(r) => get_name(r),
             sealed_memory_request::Request::GetDatabaseMetricsRequest(r) => get_name(r),
             sealed_memory_request::Request::SyncDatabaseRequest(r) => get_name(r),
+            sealed_memory_request::Request::RotateDekRequest(r) => get_name(r),
         }))
     }
 
@@ -1221,6 +1222,7 @@ impl RequestMetricName {
             Request::SearchMemoriesRequest(Default::default()),
             Request::GetDatabaseMetricsRequest(Default::default()),
             Request::SyncDatabaseRequest(Default::default()),
+            Request::RotateDekRequest(Default::default()),
         ];
         [
             Self::total(),
@@ -1428,6 +1430,7 @@ mod value_tests {
         "SearchMemoriesRequest",
         "GetDatabaseMetricsRequest",
         "SyncDatabaseRequest",
+        "RotateDekRequest",
     ];
 
     #[test]
@@ -1451,7 +1454,7 @@ mod value_tests {
             .iter()
             .map(|request_type| (failure_series(request_type, "INTERNAL"), 0))
             .collect();
-        assert_eq!(failures.len(), 19);
+        assert_eq!(failures.len(), 20);
         assert_eq!(snapshot.counter_points("rpc_failure_count"), &failures);
         let zeroed_counters = UNIT_COUNTERS
             .iter()
@@ -1935,6 +1938,7 @@ mod value_tests {
                 "GetDatabaseMetricsRequest",
             ),
             (request(R::SyncDatabaseRequest(Default::default())), "SyncDatabaseRequest"),
+            (request(R::RotateDekRequest(Default::default())), "RotateDekRequest"),
         ];
 
         let harness = test_metrics();

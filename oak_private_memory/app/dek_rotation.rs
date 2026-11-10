@@ -89,7 +89,7 @@ fn rotation_error_code(error: &anyhow::Error) -> Code {
 }
 
 /// How long each row lock lease lasts unless [`LockTiming`] says otherwise.
-const DEFAULT_LOCK_LEASE: Duration = Duration::from_secs(90);
+pub(crate) const DEFAULT_LOCK_LEASE: Duration = Duration::from_secs(90);
 
 /// How long [`read_back_metadata`] waits for the host to return the stored
 /// metadata blob after an ambiguous commit.

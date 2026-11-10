@@ -100,3 +100,5 @@ impl_packing!(Request => SyncDatabaseRequest);
 impl_packing!(Response => SyncDatabaseResponse);
 impl_packing!(Request => AddMemoriesRequest);
 impl_packing!(Response => AddMemoriesResponse);
+impl_packing!(Request => RotateDekRequest);
+impl_packing!(Response => RotateDekResponse);

@@ -626,6 +626,8 @@ message SealedMemoryRequest {
 
     AddMemoriesRequest add_memories_request = 15;
 
+    RotateDekRequest rotate_dek_request = 16;
+
     // Use SearchMemoriesRequest instead.
     GetMemoriesRequest get_memories_request = 2 [deprecated = true];
   }
@@ -658,6 +660,8 @@ message SealedMemoryResponse {
     SyncDatabaseResponse sync_database_response = 14;
 
     AddMemoriesResponse add_memories_response = 15;
+
+    RotateDekResponse rotate_dek_response = 16;
 
     GetMemoriesResponse get_memories_response = 2 [deprecated = true];
 
