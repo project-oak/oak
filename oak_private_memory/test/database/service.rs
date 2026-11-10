@@ -70,6 +70,9 @@ pub struct SealedMemoryDatabaseServiceTestImpl {
     pub unencrypted_database: Mutex<HashMap<String, DataBlob>>,
     pub held_unencrypted_write: Mutex<Option<HeldWrite>>,
     pub held_metadata_write: Mutex<Option<HeldWrite>>,
+    /// If set, the next `ReadMetadataBlobStream` blocks before reading the row;
+    /// see [`Self::hold_next_metadata_read`].
+    pub held_metadata_read: Mutex<Option<HeldWrite>>,
     /// Statuses that the next streamed metadata blob writes fail with, in
     /// order. See [`Self::fail_next_metadata_writes`].
     pub metadata_write_failures: Mutex<VecDeque<tonic::Status>>,
@@ -112,6 +115,9 @@ pub struct SealedMemoryDatabaseServiceTestImpl {
     /// order. See [`Self::fail_next_unencrypted_reads`].
     pub unencrypted_read_failures: Mutex<VecDeque<tonic::Status>>,
     pub lock_state: Arc<LockState>,
+    /// When set, the next `WriteMetadataBlobStream` commits and then returns
+    /// `UNAVAILABLE`.
+    pub fail_next_stream_write_after_commit: AtomicBool,
     /// When set, `DeleteBlobs` leaves the blobs readable, like the host, which
     /// only marks them to expire later.
     pub soft_delete_blobs: AtomicBool,
@@ -130,6 +136,7 @@ impl Default for SealedMemoryDatabaseServiceTestImpl {
             unencrypted_database: Mutex::new(HashMap::new()),
             held_unencrypted_write: Mutex::new(None),
             held_metadata_write: Mutex::new(None),
+            held_metadata_read: Mutex::new(None),
             metadata_write_failures: Mutex::new(VecDeque::new()),
             metadata_read_failures: Mutex::new(VecDeque::new()),
             metadata_write_calls: AtomicUsize::new(0),
@@ -147,6 +154,7 @@ impl Default for SealedMemoryDatabaseServiceTestImpl {
             data_blobs_read_failures: Mutex::new(VecDeque::new()),
             unencrypted_read_failures: Mutex::new(VecDeque::new()),
             lock_state: LockState::new(),
+            fail_next_stream_write_after_commit: AtomicBool::new(false),
             soft_delete_blobs: AtomicBool::new(false),
         }
     }
@@ -170,6 +178,16 @@ impl SealedMemoryDatabaseServiceTestImpl {
         let (arrived_tx, arrived_rx) = oneshot::channel();
         let (release_tx, release_rx) = oneshot::channel();
         *self.held_metadata_write.lock().await =
+            Some(HeldWrite { arrived: arrived_tx, release: release_rx });
+        (arrived_rx, release_tx)
+    }
+
+    /// Blocks the next streamed metadata blob read before reading the row until
+    /// the returned sender is triggered.
+    pub async fn hold_next_metadata_read(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (arrived_tx, arrived_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel();
+        *self.held_metadata_read.lock().await =
             Some(HeldWrite { arrived: arrived_tx, release: release_rx });
         (arrived_rx, release_tx)
     }
@@ -370,6 +388,9 @@ impl SealedMemoryDatabaseService for SealedMemoryDatabaseServiceTestImpl {
         if let Some(unencrypted) = unencrypted_data_blob {
             self.unencrypted_database.lock().await.insert(unencrypted.id.clone(), unencrypted);
         }
+        if self.fail_next_stream_write_after_commit.swap(false, Ordering::SeqCst) {
+            return Err(tonic::Status::unavailable("response lost after the write committed"));
+        }
         Ok(tonic::Response::new(WriteMetadataBlobStreamResponse {
             version_conflict: false,
             committed_version: self.reported_committed_version(version),
@@ -381,6 +402,11 @@ impl SealedMemoryDatabaseService for SealedMemoryDatabaseServiceTestImpl {
         request: tonic::Request<ReadMetadataBlobStreamRequest>,
     ) -> Result<tonic::Response<Self::ReadMetadataBlobStreamStream>, tonic::Status> {
         self.metadata_read_calls.fetch_add(1, Ordering::SeqCst);
+        let held = self.held_metadata_read.lock().await.take();
+        if let Some(HeldWrite { arrived, release }) = held {
+            let _ = arrived.send(());
+            let _ = release.await;
+        }
         if let Some(status) = self.metadata_read_failures.lock().await.pop_front() {
             return Err(status);
         }

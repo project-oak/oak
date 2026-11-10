@@ -27,7 +27,7 @@ use std::{
     time::Duration,
 };
 
-use external_db_client::{BlobId, DataBlobHandler, MetadataPersistResult};
+use external_db_client::{BlobId, DataBlobHandler, MetadataBlobRead, MetadataPersistResult};
 use log::{error, info, warn};
 use metrics::{DekRotationResponseType, DekRotationRun, Metrics};
 use sealed_memory_grpc_proto::oak::private_memory::sealed_memory_database_service_client::SealedMemoryDatabaseServiceClient;
@@ -90,6 +90,10 @@ fn rotation_error_code(error: &anyhow::Error) -> Code {
 
 /// How long each row lock lease lasts unless [`LockTiming`] says otherwise.
 const DEFAULT_LOCK_LEASE: Duration = Duration::from_secs(90);
+
+/// How long [`read_back_metadata`] waits for the host to return the stored
+/// metadata blob after an ambiguous commit.
+const READ_BACK_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long each row lock lease lasts, how often the heartbeat renews it, and
 /// how long a rotation may hold the lock in total.
@@ -261,10 +265,9 @@ impl RowLockGuard {
         Self { uid, lock_token, db_client: Some(db_client) }
     }
 
-    async fn release(mut self) {
-        if let Some(db_client) = self.db_client.take() {
-            release_row_lock(db_client, &self.uid, &self.lock_token).await;
-        }
+    async fn release(&mut self) -> bool {
+        let Some(db_client) = self.db_client.take() else { return true };
+        release_row_lock(db_client, &self.uid, &self.lock_token).await
     }
 }
 
@@ -275,7 +278,9 @@ impl Drop for RowLockGuard {
         let lock_token = std::mem::take(&mut self.lock_token);
         match tokio::runtime::Handle::try_current() {
             Ok(runtime) => {
-                runtime.spawn(async move { release_row_lock(db_client, &uid, &lock_token).await });
+                runtime.spawn(async move {
+                    release_row_lock(db_client, &uid, &lock_token).await;
+                });
             }
             Err(_) => warn!("No runtime to release the row lock for user {uid}; it expires"),
         }
@@ -286,10 +291,12 @@ async fn release_row_lock(
     mut db_client: SealedMemoryDatabaseServiceClient<Channel>,
     uid: &BlobId,
     lock_token: &str,
-) {
+) -> bool {
     if let Err(e) = db_client.release_unencrypted_blob_lock(uid, lock_token).await {
         warn!("Failed to release row lock: {e:?}");
+        return false;
     }
+    true
 }
 
 /// Acquires the exclusive lock on the user's `UnencryptedDataBlobs` row for
@@ -395,6 +402,17 @@ fn repoint_and_export_metadata(
         .into_internal_error("failed to encrypt metadata")
 }
 
+/// Why [`commit_rotation`] failed, and whether its write may have reached
+/// storage anyway.
+enum CommitFailure {
+    /// Storage rejected the write (a version mismatch or a lapsed lock), or
+    /// the rotation stopped before calling the host. Nothing was written.
+    NotApplied(tonic::Status),
+    /// The RPC to the host failed or timed out. The write may have landed in
+    /// storage before the response was lost, or may still be in flight.
+    Ambiguous(tonic::Status),
+}
+
 /// Writes the new metadata blob and the wrapped `DEK_new` in a single host
 /// transaction fenced by `lock_token`.
 async fn commit_rotation(
@@ -403,8 +421,8 @@ async fn commit_rotation(
     metadata_blob_new: EncryptedDataBlob,
     unencrypted_data_blob_new: DataBlob,
     heartbeat: &HeartbeatGuard,
-) -> tonic::Result<Option<String>> {
-    heartbeat.check(RotationStep::Committing)?;
+) -> Result<Option<String>, CommitFailure> {
+    heartbeat.check(RotationStep::Committing).map_err(CommitFailure::NotApplied)?;
     let metadata_blob = EncryptedMetadataBlob {
         encrypted_data_blob: Some(metadata_blob_new),
         version: user_context.database_version.clone(),
@@ -419,26 +437,97 @@ async fn commit_rotation(
         .await
         .into_rotation_error("atomic commit RPC failed")
     };
-    match before_deadline(heartbeat, RotationStep::Committing, commit).await? {
+    let result = before_deadline(heartbeat, RotationStep::Committing, commit)
+        .await
+        .map_err(CommitFailure::Ambiguous)?;
+    match result {
         MetadataPersistResult::Succeeded { committed_version } => Ok(committed_version),
-        MetadataPersistResult::RetryNeeded => {
-            Err(tonic::Status::aborted("version conflict during rotation commit"))
-        }
-        MetadataPersistResult::LockConflict => {
-            Err(tonic::Status::aborted("row lock lapsed before rotation commit"))
-        }
+        MetadataPersistResult::RetryNeeded => Err(CommitFailure::NotApplied(
+            tonic::Status::aborted("version conflict during rotation commit"),
+        )),
+        MetadataPersistResult::LockConflict => Err(CommitFailure::NotApplied(
+            tonic::Status::aborted("row lock lapsed before rotation commit"),
+        )),
     }
 }
 
-/// Points the index back at the `DEK_old` blobs and soft-deletes the copies.
-/// Returns `status`, or `DATA_LOSS` if the index cannot be restored.
+/// What [`read_back_metadata`] found in storage after an ambiguous commit.
+enum ReadBack {
+    /// Storage holds the metadata blob just sent (`nonce == written_nonce`);
+    /// its version has been adopted into `user_context.database_version`.
+    Committed,
+    /// Storage is still at the pre-commit `user_context.database_version` (or
+    /// still has no metadata blob when `database_version` was empty).
+    Unchanged,
+    /// Storage holds a different metadata version (`refreshed.version !=
+    /// user_context.database_version`) whose nonce is not `written_nonce`:
+    /// another writer committed after the lock was released (or after it
+    /// lapsed), possibly rebasing onto our rotation.
+    Changed,
+}
+
+/// Re-reads the stored metadata blob, waiting at most [`READ_BACK_TIMEOUT`],
+/// and classifies its state against `written_nonce` and the pre-commit
+/// `user_context.database_version`.
+async fn read_back_metadata(
+    user_context: &mut UserSessionContext,
+    written_nonce: &[u8],
+) -> anyhow::Result<ReadBack> {
+    let expiration = user_context.database.calculate_coarsened_blanket_ttl();
+    let read = user_context.database_service_client.get_metadata_blob_stream(
+        &user_context.uid,
+        expiration,
+        /* known_version= */ None,
+    );
+    let refreshed = match tokio::time::timeout(READ_BACK_TIMEOUT, read)
+        .await
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("reading back the metadata blob timed out")))?
+    {
+        MetadataBlobRead::Blob(blob) => blob,
+        MetadataBlobRead::NotFound if user_context.database_version.is_empty() => {
+            return Ok(ReadBack::Unchanged);
+        }
+        MetadataBlobRead::NotFound => {
+            anyhow::bail!("metadata blob missing right after writing it")
+        }
+        MetadataBlobRead::NotModified => {
+            anyhow::bail!("got not_modified without a known version")
+        }
+    };
+    if refreshed.encrypted_data_blob.as_ref().is_some_and(|blob| blob.nonce == written_nonce) {
+        user_context.database_version = refreshed.version;
+        Ok(ReadBack::Committed)
+    } else if !user_context.database_version.is_empty()
+        && refreshed.version == user_context.database_version
+    {
+        Ok(ReadBack::Unchanged)
+    } else {
+        Ok(ReadBack::Changed)
+    }
+}
+
+/// What [`roll_back`] does with the `DEK_new` copies.
+enum Copies {
+    /// Soft-delete them, because storage certainly doesn't reference them.
+    Discard,
+    /// Leave them to expire, because whether the commit landed could not be
+    /// confirmed.
+    Keep,
+}
+
+/// Points the index back at the `DEK_old` blobs, then soft-deletes the copies
+/// if `copies` is [`Copies::Discard`]. Returns `status`, or `DATA_LOSS` if the
+/// index can't be restored.
 async fn roll_back(
     user_context: &mut UserSessionContext,
     reencryption: &Reencryption,
     status: tonic::Status,
+    copies: Copies,
 ) -> tonic::Status {
     let restored = reencryption.undo_repoint(&mut user_context.database);
-    reencryption.discard(&mut user_context.database).await;
+    if let Copies::Discard = copies {
+        reencryption.discard(&mut user_context.database).await;
+    }
     if let Err(e) = restored {
         error!("Failed to roll back index after aborted DEK rotation: {e:?}");
         return tonic::Status::data_loss(
@@ -448,11 +537,25 @@ async fn roll_back(
     status
 }
 
-/// Repoints the index at the copies and commits the new metadata blob and
-/// wrapped DEK, rolling back the index and discarding the copies on failure.
+/// Runs [`repoint_and_export_metadata`] and [`commit_rotation`], and returns
+/// once storage holds the new metadata blob, adopting the committed version.
+///
+/// If the commit fails ambiguously, the row lock is released first so an
+/// in-flight write can no longer land, and the stored metadata blob is
+/// re-read:
+/// - [`ReadBack::Committed`]: the commit landed before the lock was released
+///   and counts as a success.
+/// - [`ReadBack::Unchanged`] with `lock_released`: storage is still at the
+///   pre-commit version and the lock release succeeded, so the commit did not
+///   land and cannot land later; the index is restored to `DEK_old` and the
+///   `DEK_new` copies are soft-deleted ([`Copies::Discard`]).
+/// - [`ReadBack::Changed`], `!lock_released`, or a read-back error: another
+///   writer may have rebased onto the rotation after lock release or the commit
+///   outcome remains unconfirmed, so the index is restored to `DEK_old` and the
+///   `DEK_new` copies are left to expire with their TTL ([`Copies::Keep`]).
 async fn commit_or_roll_back(
     user_context: &mut UserSessionContext,
-    lock_token: &str,
+    row_lock: &mut RowLockGuard,
     dek_new: &[u8],
     unencrypted_data_blob_new: DataBlob,
     reencryption: &Reencryption,
@@ -462,25 +565,51 @@ async fn commit_or_roll_back(
         match repoint_and_export_metadata(user_context, dek_new, reencryption, heartbeat) {
             Ok(metadata_blob_new) => metadata_blob_new,
             Err(status) => {
-                return Err(roll_back(user_context, reencryption, status).await);
+                return Err(roll_back(user_context, reencryption, status, Copies::Discard).await);
             }
         };
-    match commit_rotation(
+    let written_nonce = metadata_blob_new.nonce.clone();
+    let commit = commit_rotation(
         user_context,
-        lock_token,
+        &row_lock.lock_token,
         metadata_blob_new,
         unencrypted_data_blob_new,
         heartbeat,
     )
-    .await
-    {
+    .await;
+    match commit {
         Ok(committed_version) => {
             if let Some(committed_version) = committed_version {
                 user_context.database_version = committed_version;
             }
             Ok(())
         }
-        Err(status) => Err(roll_back(user_context, reencryption, status).await),
+        Err(CommitFailure::NotApplied(status)) => {
+            Err(roll_back(user_context, reencryption, status, Copies::Discard).await)
+        }
+        Err(CommitFailure::Ambiguous(status)) => {
+            heartbeat.task_handle.abort();
+            let lock_released = row_lock.release().await;
+            match read_back_metadata(user_context, &written_nonce).await {
+                Ok(ReadBack::Committed) => {
+                    warn!(
+                        "DEK rotation commit for user {} landed despite {status:?}",
+                        user_context.uid
+                    );
+                    Ok(())
+                }
+                Ok(ReadBack::Unchanged) if lock_released => {
+                    Err(roll_back(user_context, reencryption, status, Copies::Discard).await)
+                }
+                Ok(ReadBack::Unchanged | ReadBack::Changed) => {
+                    Err(roll_back(user_context, reencryption, status, Copies::Keep).await)
+                }
+                Err(e) => {
+                    warn!("Couldn't tell whether the DEK rotation commit landed: {e:?}");
+                    Err(roll_back(user_context, reencryption, status, Copies::Keep).await)
+                }
+            }
+        }
     }
 }
 
@@ -530,9 +659,12 @@ fn response_type<T>(result: &tonic::Result<T>) -> DekRotationResponseType {
 ///    the old blobs.
 ///
 /// The lock is released on every path, including cancellation. If the rotation
-/// fails, the session and storage keep working under `DEK_old`. Returns
-/// `DATA_LOSS` if a failed commit could not be rolled back; the session must
-/// then be discarded without persisting it.
+/// fails, the session keeps working under `DEK_old`. Storage keeps `DEK_old`
+/// too, unless a commit landed before its outcome could be confirmed (e.g.
+/// when the follow-up read also failed); the session's next persist then
+/// switches to the stored DEK. Returns `DATA_LOSS` if a failed commit could
+/// not be rolled back; the session must then be discarded without persisting
+/// it.
 pub(crate) async fn rotate_dek(
     user_context: Option<&mut UserSessionContext>,
     metrics: &Arc<Metrics>,
@@ -578,7 +710,7 @@ async fn run_rotation(
     info!("Starting DEK rotation for user {}", user_context.uid);
 
     let (lock_token, heartbeat) = acquire_row_lock(user_context, metrics, timing).await?;
-    let row_lock = RowLockGuard::new(
+    let mut row_lock = RowLockGuard::new(
         user_context.uid.clone(),
         lock_token.clone(),
         user_context.database_service_client.clone(),
@@ -596,7 +728,7 @@ async fn run_rotation(
         let reencryption = reencrypt_all_memory_blobs(user_context, &dek_new, &heartbeat).await?;
         commit_or_roll_back(
             user_context,
-            &lock_token,
+            &mut row_lock,
             &dek_new,
             unencrypted_blob_new,
             &reencryption,
@@ -783,10 +915,10 @@ mod tests {
         let (token, heartbeat) =
             acquire_row_lock(ctx, &harness.metrics, LockTiming::default()).await.unwrap();
         drop(heartbeat);
-        let row_lock =
+        let mut row_lock =
             RowLockGuard::new(ctx.uid.clone(), token, ctx.database_service_client.clone());
 
-        row_lock.release().await;
+        assert!(row_lock.release().await);
 
         assert_eq!(service.lock_state.held_token(pm_uid).await, None);
         acquire_row_lock(ctx, &harness.metrics, LockTiming::default()).await.unwrap();
@@ -1003,6 +1135,7 @@ mod tests {
         sync_persist_database(handler.session_context().await.as_mut().unwrap(), &harness.metrics)
             .await
             .unwrap();
+        let stored_blobs_before = sorted_stored_blob_ids(&service).await;
         let (_arrived, release) = service.hold_next_metadata_write().await;
         let timing = LockTiming {
             heartbeat_interval: Duration::from_millis(20),
@@ -1035,10 +1168,13 @@ mod tests {
             );
             assert_eq!(*ctx.dek, *dek_old);
             assert_eq!(sorted_blob_ids(ctx), blobs_before);
+            assert_eq!(sorted_stored_blob_ids(&service).await, stored_blobs_before);
             assert_eq!(*stored_dek(&service, pm_uid, &ctx.kek).await, *dek_old);
             wait_for_lock_release(&service, pm_uid).await;
         }
-        drop(release);
+        // Even if the in-flight commit unblocks on the host afterwards, the
+        // lock was already released, so the host rejects it with LockConflict.
+        let _ = release.send(());
         assert_fresh_session_reads(db_addr, pm_uid, &memories).await;
     }
 
@@ -1243,6 +1379,11 @@ mod tests {
             let ctx = guard.as_mut().unwrap();
             let dek_old = ctx.dek.clone();
             let (token, heartbeat) = acquire_row_lock(ctx, &metrics, timing).await.unwrap();
+            let mut row_lock = RowLockGuard::new(
+                ctx.uid.clone(),
+                token.clone(),
+                ctx.database_service_client.clone(),
+            );
             catch_up_with_storage(ctx, &metrics, &token).await.unwrap();
             let blobs_before = sorted_blob_ids(ctx);
             let stored_before = service.metadata_database.lock().await.get(pm_uid).cloned();
@@ -1257,10 +1398,16 @@ mod tests {
             service.lock_state.advance(timing.lease + CLOCK_SKEW_MARGIN + Duration::from_secs(1));
             service.lock_state.lock(pm_uid).await;
 
-            let error =
-                commit_or_roll_back(ctx, &token, &dek_new, data_blob, &reencryption, &heartbeat)
-                    .await
-                    .unwrap_err();
+            let error = commit_or_roll_back(
+                ctx,
+                &mut row_lock,
+                &dek_new,
+                data_blob,
+                &reencryption,
+                &heartbeat,
+            )
+            .await
+            .unwrap_err();
 
             assert_eq!(error.code(), Code::Aborted, "{error:?}");
             assert_eq!(sorted_blob_ids(ctx), blobs_before);
@@ -1281,6 +1428,205 @@ mod tests {
             .unwrap();
         for (id, tag) in &memories {
             assert_eq!(tags_of(&handler, id).await, Some(vec![tag.to_string()]));
+        }
+        assert_fresh_session_reads(db_addr, pm_uid, &memories).await;
+    }
+
+    /// When the commit lands in storage but its response is lost
+    /// (`UNAVAILABLE`), the rotation sees its own blob in storage and succeeds.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ambiguous_commit_that_landed_counts_as_a_success() {
+        let pm_uid = "ambiguous_commit_user";
+        let Setup { service, db_addr, handler, harness, _persistence_rx: _rx } =
+            setup(pm_uid).await;
+        let memories = vec![(add_tagged(&handler, "before").await, "before")];
+        sync_persist_database(handler.session_context().await.as_mut().unwrap(), &harness.metrics)
+            .await
+            .unwrap();
+        service.fail_next_stream_write_after_commit.store(true, Ordering::SeqCst);
+
+        {
+            let mut guard = handler.session_context().await;
+            let ctx = guard.as_mut().unwrap();
+            let dek_old = ctx.dek.clone();
+            let old_blobs = sorted_blob_ids(ctx);
+
+            rotate_dek(Some(&mut *ctx), &harness.metrics).await.expect("rotation failed");
+
+            assert_eq!(
+                harness.collect().counter("dek_rotation_count", &[("response_type", "ok")]),
+                1
+            );
+            assert_ne!(*ctx.dek, *dek_old);
+            assert_eq!(*stored_dek(&service, pm_uid, &ctx.kek).await, *ctx.dek);
+            assert_eq!(service.lock_state.held_token(pm_uid).await, None);
+            let stored_blobs = service.database.lock().await;
+            for (memory_id, blob_id) in old_blobs {
+                assert!(!stored_blobs.contains_key(&blob_id), "{memory_id}'s old blob was kept");
+            }
+        }
+        assert_fresh_session_reads(db_addr, pm_uid, &memories).await;
+    }
+
+    /// When the commit RPC fails without writing to storage (`UNAVAILABLE`) and
+    /// the follow-up read confirms the old metadata blob is still stored, the
+    /// rotation rolls back and soft-deletes the `DEK_new` copies.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ambiguous_commit_that_did_not_land_discards_copies() {
+        let pm_uid = "ambiguous_commit_not_landed_user";
+        let Setup { service, db_addr, handler, harness, _persistence_rx: _rx } =
+            setup(pm_uid).await;
+        let memories = vec![(add_tagged(&handler, "before").await, "before")];
+        sync_persist_database(handler.session_context().await.as_mut().unwrap(), &harness.metrics)
+            .await
+            .unwrap();
+        let stored_blobs_before = sorted_stored_blob_ids(&service).await;
+        service.fail_next_metadata_writes(Code::Unavailable, 1).await;
+
+        {
+            let mut guard = handler.session_context().await;
+            let ctx = guard.as_mut().unwrap();
+            let dek_old = ctx.dek.clone();
+            let blobs_before = sorted_blob_ids(ctx);
+
+            let status = rotate_dek(Some(&mut *ctx), &harness.metrics).await.unwrap_err();
+
+            assert_eq!(status.code(), Code::Unavailable);
+            assert_eq!(
+                harness
+                    .collect()
+                    .counter("dek_rotation_count", &[("response_type", "retry_error")]),
+                1
+            );
+            assert_eq!(*ctx.dek, *dek_old);
+            assert_eq!(sorted_blob_ids(ctx), blobs_before);
+            assert_eq!(sorted_stored_blob_ids(&service).await, stored_blobs_before);
+            assert_eq!(*stored_dek(&service, pm_uid, &ctx.kek).await, *dek_old);
+            assert_eq!(service.lock_state.held_token(pm_uid).await, None);
+        }
+        assert_fresh_session_reads(db_addr, pm_uid, &memories).await;
+    }
+
+    /// When the commit lands with a lost response and another writer rebases
+    /// onto `DEK_new` and overwrites the metadata blob between lock release and
+    /// `read_back_metadata`, the changed version keeps the `DEK_new` copies
+    /// alive instead of discarding blobs now referenced by storage.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ambiguous_commit_overwritten_before_read_back_keeps_copies() {
+        let pm_uid = "ambiguous_commit_overwritten_user";
+        let Setup { service, db_addr, handler, harness, _persistence_rx: _rx } =
+            setup(pm_uid).await;
+        let mut memories = vec![(add_tagged(&handler, "before").await, "before")];
+        sync_persist_database(handler.session_context().await.as_mut().unwrap(), &harness.metrics)
+            .await
+            .unwrap();
+
+        let (writer, _writer_rx) = connect_handler_with_metrics(db_addr, harness.metrics.clone());
+        writer.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        memories.push((add_tagged(&writer, "concurrent").await, "concurrent"));
+
+        let (write_arrived, release_write) = service.hold_next_metadata_write().await;
+
+        let dek_old = {
+            let mut guard = handler.session_context().await;
+            let ctx = guard.as_mut().unwrap();
+            let dek_old = ctx.dek.clone();
+            let overwrite_between_unlock_and_read_back = async {
+                write_arrived.await.unwrap();
+                service.fail_next_stream_write_after_commit.store(true, Ordering::SeqCst);
+                let (read_arrived, release_read) = service.hold_next_metadata_read().await;
+                release_write.send(()).unwrap();
+
+                read_arrived.await.unwrap();
+                assert_eq!(service.lock_state.held_token(pm_uid).await, None);
+                sync_persist_database(
+                    writer.session_context().await.as_mut().unwrap(),
+                    &harness.metrics,
+                )
+                .await
+                .unwrap();
+                release_read.send(()).unwrap();
+            };
+
+            let (result, ()) = tokio::join!(
+                rotate_dek(Some(&mut *ctx), &harness.metrics),
+                overwrite_between_unlock_and_read_back,
+            );
+
+            assert_eq!(result.unwrap_err().code(), Code::Unavailable);
+            assert_eq!(*ctx.dek, *dek_old);
+            assert_ne!(*stored_dek(&service, pm_uid, &ctx.kek).await, *dek_old);
+            dek_old
+        };
+
+        assert_fresh_session_reads(db_addr, pm_uid, &memories).await;
+
+        memories.push((add_tagged(&handler, "after").await, "after"));
+        {
+            let mut guard = handler.session_context().await;
+            let ctx = guard.as_mut().unwrap();
+            sync_persist_database(ctx, &harness.metrics).await.unwrap();
+            assert_ne!(*ctx.dek, *dek_old);
+            assert_eq!(*stored_dek(&service, pm_uid, &ctx.kek).await, *ctx.dek);
+        }
+        assert_fresh_session_reads(db_addr, pm_uid, &memories).await;
+    }
+
+    /// When the commit lands but neither its response nor the follow-up read
+    /// gets through, the rotation rolls the session back and keeps the copies;
+    /// the next persist detects the new stored DEK and switches to it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn unconfirmed_commit_is_resolved_by_the_next_persist() {
+        let pm_uid = "unconfirmed_commit_user";
+        let Setup { service, db_addr, handler, harness, _persistence_rx: _rx } =
+            setup(pm_uid).await;
+        let mut memories = vec![(add_tagged(&handler, "before").await, "before")];
+        sync_persist_database(handler.session_context().await.as_mut().unwrap(), &harness.metrics)
+            .await
+            .unwrap();
+        let (arrived, release) = service.hold_next_metadata_write().await;
+
+        let dek_old = {
+            let mut guard = handler.session_context().await;
+            let ctx = guard.as_mut().unwrap();
+            let dek_old = ctx.dek.clone();
+            let fail_commit_and_check = async {
+                arrived.await.unwrap();
+                service.fail_next_stream_write_after_commit.store(true, Ordering::SeqCst);
+                service.fail_next_metadata_reads(Code::Unavailable, 1).await;
+                release.send(()).unwrap();
+            };
+
+            let (result, ()) =
+                tokio::join!(rotate_dek(Some(&mut *ctx), &harness.metrics), fail_commit_and_check);
+
+            assert_eq!(result.unwrap_err().code(), Code::Unavailable);
+            let snapshot = harness.collect();
+            assert_eq!(
+                snapshot.counter("dek_rotation_count", &[("response_type", "retry_error")]),
+                1
+            );
+            assert_eq!(snapshot.counter("dek_rotation_blobs_reencrypted_total", &[]), 0);
+            assert_eq!(
+                rotation_latency_count(
+                    &harness,
+                    &[("status", "failure"), ("bytes_tier", "unknown"), ("blobs_tier", "unknown")]
+                ),
+                1
+            );
+            assert_eq!(*ctx.dek, *dek_old);
+            assert_ne!(*stored_dek(&service, pm_uid, &ctx.kek).await, *dek_old);
+            assert_eq!(service.lock_state.held_token(pm_uid).await, None);
+            dek_old
+        };
+
+        memories.push((add_tagged(&handler, "after").await, "after"));
+        {
+            let mut guard = handler.session_context().await;
+            let ctx = guard.as_mut().unwrap();
+            sync_persist_database(ctx, &harness.metrics).await.unwrap();
+            assert_ne!(*ctx.dek, *dek_old);
+            assert_eq!(*stored_dek(&service, pm_uid, &ctx.kek).await, *ctx.dek);
         }
         assert_fresh_session_reads(db_addr, pm_uid, &memories).await;
     }
