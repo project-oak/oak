@@ -68,11 +68,14 @@ pub struct SealedMemoryDatabaseServiceTestImpl {
     pub database: Mutex<HashMap<String, DataBlob>>,
     pub metadata_database: Mutex<HashMap<String, MetadataBlob>>,
     pub unencrypted_database: Mutex<HashMap<String, DataBlob>>,
-    pub held_unencrypted_write: Mutex<Option<HeldWrite>>,
-    pub held_metadata_write: Mutex<Option<HeldWrite>>,
+    pub held_unencrypted_write: Mutex<Option<HeldRequest>>,
+    pub held_metadata_write: Mutex<Option<HeldRequest>>,
     /// If set, the next `ReadMetadataBlobStream` blocks before reading the row;
     /// see [`Self::hold_next_metadata_read`].
-    pub held_metadata_read: Mutex<Option<HeldWrite>>,
+    pub held_metadata_read: Mutex<Option<HeldRequest>>,
+    /// If set, the next `ReadUnencryptedDataBlob` blocks after reading the row;
+    /// see [`Self::hold_next_unencrypted_read`].
+    pub held_unencrypted_read: Mutex<Option<HeldRequest>>,
     /// Statuses that the next streamed metadata blob writes fail with, in
     /// order. See [`Self::fail_next_metadata_writes`].
     pub metadata_write_failures: Mutex<VecDeque<tonic::Status>>,
@@ -123,7 +126,7 @@ pub struct SealedMemoryDatabaseServiceTestImpl {
     pub soft_delete_blobs: AtomicBool,
 }
 
-pub struct HeldWrite {
+pub struct HeldRequest {
     arrived: oneshot::Sender<()>,
     release: oneshot::Receiver<()>,
 }
@@ -149,6 +152,7 @@ impl Default for SealedMemoryDatabaseServiceTestImpl {
             metadata_blob_downloads: AtomicUsize::new(0),
             metadata_not_modified_replies: AtomicUsize::new(0),
             metadata_write_conflicts: AtomicUsize::new(0),
+            held_unencrypted_read: Mutex::new(None),
             blob_expirations: Mutex::new(HashMap::new()),
             fail_next_read_data_blobs: AtomicBool::new(false),
             data_blobs_read_failures: Mutex::new(VecDeque::new()),
@@ -167,7 +171,7 @@ impl SealedMemoryDatabaseServiceTestImpl {
         let (arrived_tx, arrived_rx) = oneshot::channel();
         let (release_tx, release_rx) = oneshot::channel();
         *self.held_unencrypted_write.lock().await =
-            Some(HeldWrite { arrived: arrived_tx, release: release_rx });
+            Some(HeldRequest { arrived: arrived_tx, release: release_rx });
         (arrived_rx, release_tx)
     }
 
@@ -178,7 +182,17 @@ impl SealedMemoryDatabaseServiceTestImpl {
         let (arrived_tx, arrived_rx) = oneshot::channel();
         let (release_tx, release_rx) = oneshot::channel();
         *self.held_metadata_write.lock().await =
-            Some(HeldWrite { arrived: arrived_tx, release: release_rx });
+            Some(HeldRequest { arrived: arrived_tx, release: release_rx });
+        (arrived_rx, release_tx)
+    }
+
+    /// Blocks the next unencrypted blob read after reading the row until the
+    /// returned sender is triggered.
+    pub async fn hold_next_unencrypted_read(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (arrived_tx, arrived_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel();
+        *self.held_unencrypted_read.lock().await =
+            Some(HeldRequest { arrived: arrived_tx, release: release_rx });
         (arrived_rx, release_tx)
     }
 
@@ -188,7 +202,7 @@ impl SealedMemoryDatabaseServiceTestImpl {
         let (arrived_tx, arrived_rx) = oneshot::channel();
         let (release_tx, release_rx) = oneshot::channel();
         *self.held_metadata_read.lock().await =
-            Some(HeldWrite { arrived: arrived_tx, release: release_rx });
+            Some(HeldRequest { arrived: arrived_tx, release: release_rx });
         (arrived_rx, release_tx)
     }
 
@@ -362,7 +376,7 @@ impl SealedMemoryDatabaseService for SealedMemoryDatabaseServiceTestImpl {
         check_unencrypted_blob_id(unencrypted_data_blob.as_ref(), &id)?;
 
         let held = self.held_metadata_write.lock().await.take();
-        if let Some(HeldWrite { arrived, release }) = held {
+        if let Some(HeldRequest { arrived, release }) = held {
             let _ = arrived.send(());
             let _ = release.await;
         }
@@ -403,7 +417,7 @@ impl SealedMemoryDatabaseService for SealedMemoryDatabaseServiceTestImpl {
     ) -> Result<tonic::Response<Self::ReadMetadataBlobStreamStream>, tonic::Status> {
         self.metadata_read_calls.fetch_add(1, Ordering::SeqCst);
         let held = self.held_metadata_read.lock().await.take();
-        if let Some(HeldWrite { arrived, release }) = held {
+        if let Some(HeldRequest { arrived, release }) = held {
             let _ = arrived.send(());
             let _ = release.await;
         }
@@ -444,7 +458,7 @@ impl SealedMemoryDatabaseService for SealedMemoryDatabaseServiceTestImpl {
         let request = request.into_inner();
         let data_blob = request.data_blob.expect("data_blob should be present");
         let held = self.held_unencrypted_write.lock().await.take();
-        if let Some(HeldWrite { arrived, release }) = held {
+        if let Some(HeldRequest { arrived, release }) = held {
             let _ = arrived.send(());
             let _ = release.await;
         }
@@ -477,6 +491,11 @@ impl SealedMemoryDatabaseService for SealedMemoryDatabaseServiceTestImpl {
         }
         let request = request.into_inner();
         let blob = self.unencrypted_database.lock().await.get(&request.id).cloned();
+        let held = self.held_unencrypted_read.lock().await.take();
+        if let Some(HeldRequest { arrived, release }) = held {
+            let _ = arrived.send(());
+            let _ = release.await;
+        }
         if let Some(blob) = blob {
             Ok(tonic::Response::new(ReadUnencryptedDataBlobResponse { data_blob: Some(blob) }))
         } else {

@@ -48,6 +48,23 @@ use crate::{
     persistence_worker::{self, PersistenceQueue},
 };
 
+/// How many times KeySync re-reads the stored DEK after failing to decrypt the
+/// database, to follow rotations that commit between its reads.
+const MAX_KEY_SYNC_DEK_SWITCHES: u32 = 2;
+
+/// Why [`get_or_create_db`] failed. `Undecryptable` lets KeySync retry with a
+/// freshly read DEK.
+enum LoadDbError {
+    Undecryptable(anyhow::Error),
+    Status(tonic::Status),
+}
+
+impl From<tonic::Status> for LoadDbError {
+    fn from(status: tonic::Status) -> Self {
+        Self::Status(status)
+    }
+}
+
 // The implementation for one active Oak Private Memory session.
 // A new instances of this struct is created per-request.
 pub struct SealedMemorySessionHandler {
@@ -590,22 +607,57 @@ impl SealedMemorySessionHandler {
     async fn setup_user_session_context(
         &self,
         uid: String,
-        dek: Zeroizing<Vec<u8>>,
+        mut dek: Zeroizing<Vec<u8>>,
         kek: Zeroizing<Vec<u8>>,
         key_derivation_info: KeyDerivationInfo,
         mut db_client: SealedMemoryDatabaseServiceClient<Channel>,
         disable_persistence_on_close: bool,
     ) -> tonic::Result<()> {
-        let (database, database_version, initial_size) = get_or_create_db(
-            &self.metrics,
-            &mut db_client,
-            &uid,
-            &dek,
-            self.clock.clone(),
-            self.blanket_ttl_seconds,
-            self.enable_int8_embedding,
-        )
-        .await?;
+        let mut dek_switches = 0;
+        let (database, database_version, initial_size) = loop {
+            let decrypt_error = match get_or_create_db(
+                &self.metrics,
+                &mut db_client,
+                &uid,
+                &dek,
+                self.clock.clone(),
+                self.blanket_ttl_seconds,
+                self.enable_int8_embedding,
+            )
+            .await
+            {
+                Ok(loaded) => break loaded,
+                Err(LoadDbError::Status(status)) => return Err(status),
+                Err(LoadDbError::Undecryptable(decrypt_error)) => decrypt_error,
+            };
+            // A concurrent rotation may have committed between KeySync's DEK and
+            // metadata reads; re-read the stored DEK before counting a failure.
+            let rotated_dek = if dek_switches < MAX_KEY_SYNC_DEK_SWITCHES {
+                let stored_dek = crate::dek::read_stored_dek(&mut db_client, &uid, &kek)
+                    .await
+                    .inspect_err(|e| {
+                        error!(
+                            "Failed to decrypt database ({decrypt_error:?}) and to re-read the \
+                             stored DEK: {e:?}"
+                        )
+                    })
+                    .into_internal_error("failed to re-read the stored DEK")?;
+                (*stored_dek != *dek).then_some(stored_dek)
+            } else {
+                None
+            };
+            let Some(stored_dek) = rotated_dek else {
+                error!(
+                    "Failed to decrypt database after {dek_switches} DEK switches: \
+                     {decrypt_error:?}"
+                );
+                self.metrics.inc_db_decryption_failures();
+                return Err(decrypt_error).into_internal_error("failed to decrypt database");
+            };
+            info!("DEK rotated during key sync for user {uid}; retrying with the stored DEK");
+            dek = stored_dek;
+            dek_switches += 1;
+        };
 
         let mut mutex_guard = self.session_context().await;
         let database = Database::new(
@@ -1066,7 +1118,7 @@ async fn get_or_create_db(
     clock: Arc<dyn Clock>,
     blanket_ttl_seconds: i64,
     enable_int8_embedding: bool,
-) -> tonic::Result<(IcingMetaDatabase, String, usize)> {
+) -> Result<(IcingMetaDatabase, String, usize), LoadDbError> {
     let fetch_start = clock.now();
     let coarsened_expiration_timestamp =
         oak_private_memory_database::clock::calculate_coarsened_blanket_ttl(
@@ -1085,7 +1137,9 @@ async fn get_or_create_db(
         MetadataBlobRead::Blob(blob) => Some(blob),
         MetadataBlobRead::NotFound => None,
         MetadataBlobRead::NotModified => {
-            return Err(tonic::Status::internal("unexpected not_modified without a known version"));
+            return Err(
+                tonic::Status::internal("unexpected not_modified without a known version").into()
+            );
         }
     };
     let fetch_elapsed = fetch_start.elapsed().unwrap_or_default();
@@ -1102,12 +1156,8 @@ async fn get_or_create_db(
         metrics.record_db_size(encrypted_data_blob.data.len() as u64);
 
         let decrypt_start = clock.now();
-        let encrypted_info = decrypt_database(&encrypted_data_blob, dek)
-            .inspect_err(|e| {
-                error!("Failed to decrypt database: {e:?}");
-                metrics.inc_db_decryption_failures();
-            })
-            .into_internal_error("failed to decrypt database")?;
+        let encrypted_info =
+            decrypt_database(&encrypted_data_blob, dek).map_err(LoadDbError::Undecryptable)?;
         metrics.record_key_sync_decrypt_latency(
             decrypt_start.elapsed().unwrap_or_default().as_millis() as u64,
         );
@@ -1961,7 +2011,7 @@ mod tests {
     }
 
     /// A stored database that cannot be decrypted with the user's DEK fails
-    /// key sync and is counted.
+    /// key sync and is counted, since the stored DEK has not changed either.
     #[tokio::test(flavor = "multi_thread")]
     async fn undecryptable_database_counts_decryption_failure() {
         let service = Arc::new(SealedMemoryDatabaseServiceTestImpl::default());
@@ -1985,6 +2035,41 @@ mod tests {
         );
         assert_eq!(histogram_count(&harness, "db_load_speed"), 1);
         assert!(!harness.collect().names().contains("key_sync_decrypt_latency"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn key_sync_follows_a_rotation_between_its_reads() {
+        let service = Arc::new(SealedMemoryDatabaseServiceTestImpl::default());
+        let db_addr = start_test_db_with_service(service.clone()).await;
+        let pm_uid = "key_sync_rotation_race_user";
+        let (rotator, _rotator_rx) = connect_handler(db_addr);
+        rotator.user_registration_handler(registration_request(pm_uid)).await.unwrap();
+        rotator.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        let memory_id = add_tagged(&rotator, "rotated").await;
+
+        let harness = test_metrics();
+        let (syncer, _syncer_rx) = connect_handler_with_metrics(db_addr, harness.metrics.clone());
+        let (dek_read, release_dek_read) = service.hold_next_unencrypted_read().await;
+        let rotate_between_reads = async {
+            dek_read.await.unwrap();
+            let mut guard = rotator.session_context().await;
+            crate::dek_rotation::rotate_dek(guard.as_mut(), &metrics::get_global_metrics())
+                .await
+                .unwrap();
+            release_dek_read.send(()).unwrap();
+        };
+        let (response, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(
+                syncer.key_sync_handler(key_sync_request(pm_uid, None)),
+                rotate_between_reads
+            )
+        })
+        .await
+        .expect("key sync racing a DEK rotation did not finish within 10s");
+
+        assert_eq!(response.unwrap().status, key_sync_response::Status::Success as i32);
+        assert_eq!(tags_of(&syncer, &memory_id).await, Some(vec!["rotated".to_string()]));
+        assert_eq!(unlabeled_counter(&harness, "db_decryption_failures"), 0);
     }
 
     /// If the persistence worker is gone when a session ends, the session
@@ -2962,7 +3047,7 @@ mod tests {
             // A new user's database counts as changed until its first persist,
             // so a clean session is one that has synced.
             let (clean, _rx3) = key_synced_handler(db_addr, &drain, "drain_clean", None).await;
-            clean.sync_database_handler(SyncDatabaseRequest {}).await.unwrap();
+            clean.sync_database_handler(SyncDatabaseRequest::default()).await.unwrap();
             let (_not_synced, _rx4) = connect_draining_handler(db_addr, &drain);
             assert!(!is_persisted(db_addr, "drain_dirty", &id).await);
 
