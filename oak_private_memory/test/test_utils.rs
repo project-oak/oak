@@ -37,6 +37,7 @@ use private_memory_server_lib::{
     app::{ApplicationConfig, PersistenceQueue, run_persistence_service},
     metrics::Metrics,
 };
+use private_memory_test_database_server_lib::service::SealedMemoryDatabaseServiceTestImpl;
 use runfiles::Runfiles;
 use tokio::{net::TcpListener, sync::watch};
 
@@ -49,11 +50,19 @@ fn init_logging() {
 ///
 /// Returns the bound socket address and a handle to the spawned task.
 pub async fn start_test_database() -> Result<(SocketAddr, tokio::task::JoinHandle<Result<()>>)> {
+    start_test_database_with_service(Arc::default()).await
+}
+
+/// Like [`start_test_database`], but serves `service`, which the test can then
+/// control (e.g. to hold a write).
+pub async fn start_test_database_with_service(
+    service: Arc<SealedMemoryDatabaseServiceTestImpl>,
+) -> Result<(SocketAddr, tokio::task::JoinHandle<Result<()>>)> {
     let db_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0);
     let db_listener = TcpListener::bind(db_addr).await?;
     let db_addr = db_listener.local_addr()?;
     let db_handle =
-        tokio::spawn(private_memory_test_database_server_lib::service::create(db_listener));
+        tokio::spawn(private_memory_test_database_server_lib::service::serve(db_listener, service));
     Ok((db_addr, db_handle))
 }
 
@@ -182,7 +191,43 @@ pub async fn start_server_with_meminfo_reader(
     init_logging();
 
     let (db_addr, db_handle) = start_test_database().await?;
+    let (addr, server_handle, persistence_handle) =
+        spawn_server(db_addr, config_fn, clock, session_config_factory, meminfo_reader, metrics)
+            .await?;
+    Ok((addr, server_handle, db_handle, persistence_handle))
+}
 
+/// Starts the Private Memory server in host mode with default configuration,
+/// on the test database at `db_addr`, which other servers may share.
+///
+/// Returns the server address and join handles for the server and the
+/// persistence worker.
+pub async fn start_server_with_database(
+    db_addr: SocketAddr,
+) -> Result<(SocketAddr, tokio::task::JoinHandle<Result<()>>, tokio::task::JoinHandle<()>)> {
+    init_logging();
+
+    spawn_server(
+        db_addr,
+        default_test_application_config,
+        None,
+        Arc::new(attestation_testing::dummy_server_session_config),
+        ample_memory_reader(),
+        private_memory_server_lib::metrics::get_global_metrics(),
+    )
+    .await
+}
+
+/// Spawns the server and its persistence worker, on the test database at
+/// `db_addr`.
+async fn spawn_server(
+    db_addr: SocketAddr,
+    config_fn: fn(SocketAddr) -> ApplicationConfig,
+    clock: Option<Arc<dyn Clock>>,
+    session_config_factory: Arc<dyn Fn() -> SessionConfig + Send + Sync>,
+    meminfo_reader: app::meminfo::MemInfoReader,
+    metrics: Arc<Metrics>,
+) -> Result<(SocketAddr, tokio::task::JoinHandle<Result<()>>, tokio::task::JoinHandle<()>)> {
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0);
     let listener = TcpListener::bind(addr).await?;
     let addr = listener.local_addr()?;
@@ -207,7 +252,6 @@ pub async fn start_server_with_meminfo_reader(
             clock,
             meminfo_reader,
         )),
-        db_handle,
         persistence_join_handle,
     ))
 }

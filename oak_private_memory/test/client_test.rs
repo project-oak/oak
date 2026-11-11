@@ -16,6 +16,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
+    net::SocketAddr,
     sync::Arc,
     time::{Duration, SystemTime},
 };
@@ -39,16 +40,22 @@ use private_memory_server_lib::{
     app::{ApplicationConfig, admission::ADMISSION_REJECTED_METADATA_KEY},
     metrics::Metrics,
 };
+use private_memory_test_database_server_lib::service::SealedMemoryDatabaseServiceTestImpl;
 use private_memory_test_utils::{
     default_test_application_config, start_server, start_server_with_config,
-    start_server_with_metrics, start_server_with_session_config_factory, system_time_to_timestamp,
+    start_server_with_database, start_server_with_metrics,
+    start_server_with_session_config_factory, start_test_database_with_service,
+    system_time_to_timestamp,
 };
 use prost::Message;
-use sealed_memory_grpc_proto::oak::private_memory::sealed_memory_service_client::SealedMemoryServiceClient;
+use sealed_memory_grpc_proto::oak::private_memory::{
+    sealed_memory_host_service_client::SealedMemoryHostServiceClient,
+    sealed_memory_service_client::SealedMemoryServiceClient,
+};
 use sealed_memory_rust_proto::{
     oak::private_memory::{
-        LlmView, LlmViews, MemorySource, TextView, TextViewSort, TextViews, TlsSessionFrame,
-        search_memories_sort::Sort as SortValue,
+        DrainRequest, DrainResponse, LlmView, LlmViews, MemorySource, TextView, TextViewSort,
+        TextViews, TlsSessionFrame, search_memories_sort::Sort as SortValue,
     },
     prelude::v1::*,
 };
@@ -2041,4 +2048,93 @@ async fn test_low_memory_rejects_followup_requests_on_open_sessions() {
         assert_eq!(error_code(&response), tonic::Code::FailedPrecondition, "{rpc:?}");
         session.close().await;
     }
+}
+
+/// Starts a server on the test database at `db_addr`, and returns its URL.
+async fn start_server_on(db_addr: SocketAddr) -> String {
+    let (addr, _server, _persistence) = start_server_with_database(db_addr).await.unwrap();
+    format!("http://{addr}")
+}
+
+/// Calls `Drain` on the server at `url`, as the host does before stopping it.
+async fn drain(url: &str) -> tonic::Result<DrainResponse> {
+    let mut host = SealedMemoryHostServiceClient::connect(url.to_string()).await.unwrap();
+    let timeout = prost_types::Duration { seconds: 30, nanos: 0 };
+    host.drain(DrainRequest { timeout: Some(timeout) }).await.map(tonic::Response::into_inner)
+}
+
+/// Whether `id` is persisted for `pm_uid`, as seen from a new server on the
+/// test database at `db_addr`.
+async fn is_persisted(db_addr: SocketAddr, pm_uid: &str, id: &str) -> bool {
+    let url = start_server_on(db_addr).await;
+    let mut client =
+        PrivateMemoryClient::create_with_start_session(&url, pm_uid, TEST_EK).await.unwrap();
+    client.get_memory_by_id(id, None).await.unwrap().success
+}
+
+/// Through the real server, a drain persists a write the client never synced,
+/// and while it is in progress and after it ends the server refuses requests
+/// on open sessions, new sessions and another drain.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_drain_persists_unsynced_writes_and_refuses_work() {
+    let database = Arc::new(SealedMemoryDatabaseServiceTestImpl::default());
+    let (db_addr, _db) = start_test_database_with_service(database.clone()).await.unwrap();
+    let url = start_server_on(db_addr).await;
+    let pm_uid = "test_drain_user";
+    let mut client =
+        PrivateMemoryClient::create_with_start_session(&url, pm_uid, TEST_EK).await.unwrap();
+    let id = client.add_memory(make_test_memory("", "drain")).await.unwrap().id;
+    // Keeps the drain in progress until released: it waits for this persist.
+    let (persisting, release_persist) = database.hold_next_metadata_write().await;
+    let draining = tokio::spawn({
+        let url = url.clone();
+        async move { drain(&url).await }
+    });
+    tokio::time::timeout(Duration::from_secs(30), persisting).await.unwrap().unwrap();
+
+    assert_refuses_work(&url, &mut client, "while draining").await;
+
+    release_persist.send(()).unwrap();
+    let response = draining.await.unwrap().unwrap();
+    assert_eq!(
+        response,
+        DrainResponse { sessions_saved: 1, ..Default::default() },
+        "the drain should report the open session as saved"
+    );
+    assert!(
+        is_persisted(db_addr, pm_uid, &id).await,
+        "the unsynced write should be readable from a new server"
+    );
+    assert_refuses_work(&url, &mut client, "after draining").await;
+}
+
+/// Asserts that the server at `url` refuses a request on `client`'s open
+/// session and a new session with `UNAVAILABLE`, and a drain with
+/// `FAILED_PRECONDITION`. `when` names the phase in failure messages.
+async fn assert_refuses_work(url: &str, client: &mut PrivateMemoryClient, when: &str) {
+    let request = GetMemoryByIdRequest { id: "id".to_string(), result_mask: None };
+    match client.invoke(sealed_memory_request::Request::GetMemoryByIdRequest(request)).await {
+        Ok(sealed_memory_response::Response::Error(status)) => {
+            assert_eq!(
+                tonic::Code::from(status.code),
+                tonic::Code::Unavailable,
+                "request on an open session {when}: {status:?}"
+            )
+        }
+        other => panic!("request on an open session {when}: expected an error, got {other:?}"),
+    }
+    let error = PrivateMemoryClient::create_with_start_session(url, "test_drain_new_user", TEST_EK)
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("new session {when}: should have been refused"));
+    assert_eq!(
+        error.downcast_ref::<tonic::Status>().map(tonic::Status::code),
+        Some(tonic::Code::Unavailable),
+        "new session {when}: {error:?}"
+    );
+    assert_eq!(
+        drain(url).await.unwrap_err().code(),
+        tonic::Code::FailedPrecondition,
+        "another drain {when}"
+    );
 }
