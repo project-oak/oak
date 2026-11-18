@@ -2013,7 +2013,10 @@ impl IcingMetaDatabase {
                     ),
                     ..Default::default()
                 }),
-                ..Default::default()
+                result_spec: Some(icing::ResultSpecProto {
+                    num_to_score: Some(i32::MAX),
+                    ..Default::default()
+                }),
             })),
             ..Default::default()
         }));
@@ -5847,6 +5850,30 @@ mod tests {
                 ),
             ])
         );
+        Ok(())
+    }
+
+    #[gtest]
+    fn build_embedding_sort_sets_nested_num_to_score_to_i32_max() -> anyhow::Result<()> {
+        let sort = EmbeddingSort {
+            order: SortOrder::OrderDescending as i32,
+            embedding: Some(Embedding {
+                model_signature: "test_model".to_string(),
+                values: vec![1.0, 0.0, 0.0],
+            }),
+            view_type: String::new(),
+        };
+        let mut search_spec = icing::SearchSpecProto::default();
+
+        IcingMetaDatabase::build_embedding_sort(&sort, &mut search_spec)?;
+
+        let num_to_score = search_spec
+            .join_spec
+            .as_deref()
+            .and_then(|j| j.nested_spec.as_deref())
+            .and_then(|n| n.result_spec.as_ref())
+            .and_then(|r| r.num_to_score);
+        assert_that!(num_to_score, some(eq(i32::MAX)));
         Ok(())
     }
 }

@@ -1433,6 +1433,53 @@ fn test_search_memories_v2_filter_tag_and_sort_embedding() -> anyhow::Result<()>
 }
 
 #[gtest]
+fn test_search_memories_v2_sort_embedding_scores_over_30k_child_docs() -> anyhow::Result<()> {
+    let mut db = IcingMetaDatabase::new(IcingDatabaseConfig {
+        base_dir: IcingTempDir::new("v2-sort-emb-30k-test"),
+        enable_int8_embedding: false,
+    })?;
+
+    // Icing's default `num_to_score` is 30,000. Place high-scoring needle
+    // memories before and after 30,000 lower-scoring child views so that
+    // capping the nested join query at 30,000 drops a needle regardless of scan
+    // order (while keeping only 3 parent memories so the outer cap is not hit).
+    db.add_memory(&mem_embedded("needle_first", &[1.0, 0.0, 0.0]), "blob_needle_first".into())?;
+
+    let haystack_views =
+        (0..30_000).map(|i| llm_view(&format!("haystack_view_{i}"), &[0.1, 0.0, 0.0])).collect();
+    let haystack = Memory {
+        id: "haystack".to_string(),
+        views: Some(LlmViews { llm_views: haystack_views }),
+        ..Default::default()
+    };
+    db.add_memory(&haystack, "blob_haystack".into())?;
+
+    db.add_memory(&mem_embedded("needle_last", &[0.9, 0.0, 0.0]), "blob_needle_last".into())?;
+
+    let req = SearchMemoriesRequest {
+        sort: vec![SearchMemoriesSort {
+            sort: Some(SortValue::EmbeddingSort(EmbeddingSort {
+                order: SortOrder::OrderDescending as i32,
+                embedding: Some(Embedding {
+                    model_signature: "test_model".to_string(),
+                    values: vec![1.0, 0.0, 0.0],
+                }),
+                view_type: "".to_string(),
+            })),
+        }],
+        page_size: 10,
+        ..Default::default()
+    };
+
+    assert_that!(
+        search_blob_ids(&db, &req)?,
+        elements_are![eq("blob_needle_first"), eq("blob_needle_last"), eq("blob_haystack")]
+    );
+
+    Ok(())
+}
+
+#[gtest]
 fn test_search_memories_v2_exact_name_matching() -> anyhow::Result<()> {
     let _ = env_logger::builder().filter(None, log::LevelFilter::Trace).try_init();
 
