@@ -49,6 +49,14 @@ use tokio_stream::{StreamExt, wrappers::TcpListenerStream};
 use crate::lock_state::LockError;
 pub use crate::lock_state::{CLOCK_SKEW_MARGIN, LockState};
 
+const READ_METADATA_CHUNK_SIZE: usize = 1024 * 1024;
+
+fn require_coarsened_expiration_timestamp(
+    ts: Option<prost_types::Timestamp>,
+) -> Result<prost_types::Timestamp, tonic::Status> {
+    ts.ok_or_else(|| tonic::Status::invalid_argument("Coarsened expiration timestamp is required"))
+}
+
 impl From<LockError> for tonic::Status {
     fn from(error: LockError) -> Self {
         match error {
@@ -82,6 +90,9 @@ pub struct SealedMemoryDatabaseServiceTestImpl {
     /// Statuses that the next streamed metadata blob reads fail with, in
     /// order. See [`Self::fail_next_metadata_reads`].
     pub metadata_read_failures: Mutex<VecDeque<tonic::Status>>,
+    /// Statuses that the next `DeleteBlobs` calls fail with, in order. See
+    /// [`Self::fail_next_delete_blobs`].
+    pub delete_blobs_failures: Mutex<VecDeque<tonic::Status>>,
     /// Number of streamed metadata blob writes received, including failed
     /// ones.
     pub metadata_write_calls: AtomicUsize,
@@ -142,6 +153,7 @@ impl Default for SealedMemoryDatabaseServiceTestImpl {
             held_metadata_read: Mutex::new(None),
             metadata_write_failures: Mutex::new(VecDeque::new()),
             metadata_read_failures: Mutex::new(VecDeque::new()),
+            delete_blobs_failures: Mutex::new(VecDeque::new()),
             metadata_write_calls: AtomicUsize::new(0),
             metadata_write_payloads: Mutex::new(Vec::new()),
             metadata_read_calls: AtomicUsize::new(0),
@@ -246,6 +258,15 @@ impl SealedMemoryDatabaseServiceTestImpl {
             .extend((0..count).map(|_| tonic::Status::new(code, "injected read failure")));
     }
 
+    /// Makes the next `count` `DeleteBlobs` calls fail with `code` without
+    /// deleting anything.
+    pub async fn fail_next_delete_blobs(&self, code: tonic::Code, count: usize) {
+        self.delete_blobs_failures
+            .lock()
+            .await
+            .extend((0..count).map(|_| tonic::Status::new(code, "injected delete failure")));
+    }
+
     pub async fn add_blob_inner(&self, id: String, blob: DataBlob) {
         self.database.lock().await.insert(id, blob);
     }
@@ -311,11 +332,14 @@ impl SealedMemoryDatabaseService for SealedMemoryDatabaseServiceTestImpl {
     ) -> Result<tonic::Response<WriteDataBlobResponse>, tonic::Status> {
         tokio::time::sleep(Duration::from_millis(150)).await;
         let request = request.into_inner();
-        let id = request.data_blob.as_ref().unwrap().id.clone();
-        if let Some(expiration) = request.coarsened_expiration_timestamp {
-            self.blob_expirations.lock().await.insert(id.clone(), expiration);
-        }
-        self.add_blob_inner(id, request.data_blob.unwrap()).await;
+        let expiration =
+            require_coarsened_expiration_timestamp(request.coarsened_expiration_timestamp)?;
+        let data_blob = request
+            .data_blob
+            .ok_or_else(|| tonic::Status::invalid_argument("data_blob is required"))?;
+        let id = data_blob.id.clone();
+        self.blob_expirations.lock().await.insert(id.clone(), expiration);
+        self.add_blob_inner(id, data_blob).await;
         Ok(tonic::Response::new(WriteDataBlobResponse {}))
     }
 
@@ -352,6 +376,7 @@ impl SealedMemoryDatabaseService for SealedMemoryDatabaseServiceTestImpl {
             .next()
             .await
             .ok_or_else(|| tonic::Status::invalid_argument("empty WriteMetadataBlobStream"))??;
+        require_coarsened_expiration_timestamp(first.coarsened_expiration_timestamp)?;
         let lock_token = first.lock_token;
         let unencrypted_data_blob = first.unencrypted_data_blob;
         let Some(write_metadata_blob_stream_request::Request::MetadataBlob(metadata)) =
@@ -425,6 +450,7 @@ impl SealedMemoryDatabaseService for SealedMemoryDatabaseServiceTestImpl {
             return Err(status);
         }
         let request = request.into_inner();
+        require_coarsened_expiration_timestamp(request.coarsened_expiration_timestamp)?;
         self.metadata_stream_known_versions.lock().await.push(request.known_version.clone());
         let reply = |messages: Vec<ReadMetadataBlobStreamResponse>| {
             let stream: Self::ReadMetadataBlobStreamStream =
@@ -438,17 +464,36 @@ impl SealedMemoryDatabaseService for SealedMemoryDatabaseServiceTestImpl {
             return Err(tonic::Status::not_found("Blob not found"));
         };
 
-        let response = if !request.known_version.is_empty()
+        if !request.known_version.is_empty()
             && request.known_version == blob.version
             && !self.ignore_known_version.load(Ordering::SeqCst)
         {
             self.metadata_not_modified_replies.fetch_add(1, Ordering::SeqCst);
-            read_metadata_blob_stream_response::Response::NotModified(MetadataBlobNotModified {})
-        } else {
-            self.metadata_blob_downloads.fetch_add(1, Ordering::SeqCst);
-            read_metadata_blob_stream_response::Response::MetadataBlob(blob)
+            return reply(vec![ReadMetadataBlobStreamResponse {
+                response: Some(read_metadata_blob_stream_response::Response::NotModified(
+                    MetadataBlobNotModified {},
+                )),
+            }]);
+        }
+
+        let Some(data_blob) = blob.data_blob.filter(|d| !d.blob.is_empty()) else {
+            return Err(tonic::Status::not_found("Blob not found"));
         };
-        reply(vec![ReadMetadataBlobStreamResponse { response: Some(response) }])
+        self.metadata_blob_downloads.fetch_add(1, Ordering::SeqCst);
+        let mut messages = vec![ReadMetadataBlobStreamResponse {
+            response: Some(read_metadata_blob_stream_response::Response::MetadataBlob(
+                MetadataBlob {
+                    data_blob: Some(DataBlob { id: data_blob.id, blob: Vec::new() }),
+                    version: blob.version,
+                },
+            )),
+        }];
+        for chunk in data_blob.blob.chunks(READ_METADATA_CHUNK_SIZE) {
+            messages.push(ReadMetadataBlobStreamResponse {
+                response: Some(read_metadata_blob_stream_response::Response::Chunk(chunk.to_vec())),
+            });
+        }
+        reply(messages)
     }
 
     async fn write_unencrypted_data_blob(
@@ -518,13 +563,17 @@ impl SealedMemoryDatabaseService for SealedMemoryDatabaseServiceTestImpl {
         &self,
         request: tonic::Request<DeleteBlobsRequest>,
     ) -> Result<tonic::Response<DeleteBlobsResponse>, tonic::Status> {
+        if let Some(status) = self.delete_blobs_failures.lock().await.pop_front() {
+            return Err(status);
+        }
         let request = request.into_inner();
         let soft_delete = self.soft_delete_blobs.load(Ordering::SeqCst);
         let mut db = self.database.lock().await;
         for id in request.ids {
-            let found = if soft_delete { db.contains_key(&id) } else { db.remove(&id).is_some() };
-            if !found {
-                return Err(tonic::Status::not_found(format!("Blob {} not found", id)));
+            // SpannerDb::DeleteDataBlobs ignores NOT_FOUND so deleting a
+            // missing or already-deleted blob is idempotent.
+            if !soft_delete {
+                db.remove(&id);
             }
         }
         Ok(tonic::Response::new(DeleteBlobsResponse {}))
@@ -560,12 +609,12 @@ impl SealedMemoryDatabaseService for SealedMemoryDatabaseServiceTestImpl {
         request: tonic::Request<WriteDataBlobsRequest>,
     ) -> Result<tonic::Response<WriteDataBlobsResponse>, tonic::Status> {
         let request = request.into_inner();
+        let expiration =
+            require_coarsened_expiration_timestamp(request.coarsened_expiration_timestamp)?;
         let mut db = self.database.lock().await;
         let mut expirations = self.blob_expirations.lock().await;
         for data_blob in request.data_blobs {
-            if let Some(expiration) = request.coarsened_expiration_timestamp {
-                expirations.insert(data_blob.id.clone(), expiration);
-            }
+            expirations.insert(data_blob.id.clone(), expiration);
             db.insert(data_blob.id.clone(), data_blob);
         }
         Ok(tonic::Response::new(WriteDataBlobsResponse { failed_ids: Default::default() }))

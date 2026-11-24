@@ -408,9 +408,12 @@ rust_test(
         ":external_db_client",
         ":private_memory_test_database_server_lib",
         "//proto:sealed_memory_rust_proto",
+        "//proto/grpc:sealed_memory_grpc_proto",
         "@oak_crates_index//:anyhow",
+        "@oak_crates_index//:futures",
         "@oak_crates_index//:prost-types",
         "@oak_crates_index//:tokio",
+        "@oak_crates_index//:tokio-stream",
         "@oak_crates_index//:tonic",
     ],
 )

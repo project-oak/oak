@@ -2643,8 +2643,8 @@ mod tests {
         handler.sync_database_handler(SyncDatabaseRequest::default()).await.unwrap();
 
         handler.delete_memory_handler(DeleteMemoryRequest { ids: vec![id] }).await.unwrap();
-        // Lose the memory's blob, so that the deferred blob delete fails.
-        service.database.lock().await.clear();
+        // Inject a host DeleteBlobs failure so the deferred blob delete fails.
+        service.fail_next_delete_blobs(tonic::Code::Unavailable, 1).await;
         handler.sync_database_handler(SyncDatabaseRequest::default()).await.unwrap();
 
         assert_eq!(unlabeled_counter(&harness, "orphaned_blob_deletes"), 1);

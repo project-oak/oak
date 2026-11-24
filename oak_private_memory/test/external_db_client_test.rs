@@ -20,11 +20,15 @@ use external_db_client::{
     DataBlobHandler, ExternalDbClient, MetadataBlobRead, MetadataPersistResult,
 };
 use private_memory_test_database_server_lib::service::SealedMemoryDatabaseServiceTestImpl;
+use sealed_memory_grpc_proto::oak::private_memory::sealed_memory_database_service_client::SealedMemoryDatabaseServiceClient;
 use sealed_memory_rust_proto::oak::private_memory::{
-    EncryptedDataBlob, EncryptedMetadataBlob, MetadataBlob, MetadataBlobNotModified,
-    ReadMetadataBlobStreamResponse, read_metadata_blob_stream_response::Response,
+    DataBlob, EncryptedDataBlob, EncryptedMetadataBlob, MetadataBlob, MetadataBlobNotModified,
+    ReadMetadataBlobStreamRequest, ReadMetadataBlobStreamResponse, WriteDataBlobRequest,
+    WriteDataBlobsRequest, WriteMetadataBlobStreamRequest,
+    read_metadata_blob_stream_response::Response, write_metadata_blob_stream_request,
 };
 use tokio::net::TcpListener;
+use tokio_stream::StreamExt;
 use tonic::transport::Channel;
 
 #[tokio::test]
@@ -878,4 +882,144 @@ mod lock {
         assert_eq!(status_code(&error), Code::InvalidArgument);
         assert_eq!(read_unencrypted(&mut client).await, b"wrapped-dek-v1");
     }
+}
+
+#[tokio::test]
+async fn test_delete_blobs_is_idempotent_for_missing_ids() {
+    let service = Arc::new(SealedMemoryDatabaseServiceTestImpl::default());
+    let mut client = connect(service).await;
+
+    let id = client
+        .add_blob(
+            EncryptedDataBlob { nonce: vec![1, 2, 3], data: vec![4, 5, 6] },
+            Some("blob_1".to_string()),
+            expiration(),
+        )
+        .await
+        .unwrap();
+
+    // Deleting an existing blob and a non-existent blob succeeds, and
+    // deleting the same blob a second time is idempotent.
+    DataBlobHandler::delete_blobs(&mut client, &[id.clone(), "missing_blob".to_string()])
+        .await
+        .unwrap();
+    DataBlobHandler::delete_blobs(&mut client, &[id]).await.unwrap();
+}
+
+#[tokio::test]
+async fn test_rpcs_require_coarsened_expiration_timestamp() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        private_memory_test_database_server_lib::service::create(listener).await.unwrap();
+    });
+    let channel =
+        Channel::from_shared(format!("http://{}", addr)).unwrap().connect().await.unwrap();
+    let mut raw_client = SealedMemoryDatabaseServiceClient::new(channel);
+
+    let err = raw_client
+        .write_data_blob(WriteDataBlobRequest {
+            data_blob: Some(DataBlob { id: "b1".to_string(), blob: vec![1] }),
+            coarsened_expiration_timestamp: None,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), tonic::Code::InvalidArgument);
+
+    let err = raw_client
+        .write_data_blobs(WriteDataBlobsRequest {
+            data_blobs: vec![DataBlob { id: "b2".to_string(), blob: vec![1] }],
+            coarsened_expiration_timestamp: None,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), tonic::Code::InvalidArgument);
+
+    let err = raw_client
+        .write_metadata_blob_stream(futures::stream::iter(vec![WriteMetadataBlobStreamRequest {
+            request: Some(write_metadata_blob_stream_request::Request::MetadataBlob(
+                MetadataBlob {
+                    data_blob: Some(DataBlob { id: "m1".to_string(), blob: vec![1] }),
+                    version: String::new(),
+                },
+            )),
+            coarsened_expiration_timestamp: None,
+            lock_token: String::new(),
+            unencrypted_data_blob: None,
+        }]))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), tonic::Code::InvalidArgument);
+
+    let err = raw_client
+        .read_metadata_blob_stream(ReadMetadataBlobStreamRequest {
+            id: "m1".to_string(),
+            coarsened_expiration_timestamp: None,
+            known_version: String::new(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), tonic::Code::InvalidArgument);
+}
+
+#[tokio::test]
+async fn test_read_metadata_blob_stream_chunks_payload() {
+    let service = Arc::new(SealedMemoryDatabaseServiceTestImpl::default());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let service_for_server = service.clone();
+    tokio::spawn(async move {
+        private_memory_test_database_server_lib::service::serve(listener, service_for_server)
+            .await
+            .unwrap();
+    });
+    let channel =
+        Channel::from_shared(format!("http://{}", addr)).unwrap().connect().await.unwrap();
+    let mut raw_client = SealedMemoryDatabaseServiceClient::new(channel);
+
+    // ReadMetadataBlobStream streams an empty MetadataBlob header followed by
+    // 1 MiB Chunk messages.
+    let payload = vec![0x5Au8; 1024 * 1024 + 128];
+    let resp = raw_client
+        .write_metadata_blob_stream(futures::stream::iter(vec![WriteMetadataBlobStreamRequest {
+            request: Some(write_metadata_blob_stream_request::Request::MetadataBlob(
+                MetadataBlob {
+                    data_blob: Some(DataBlob { id: "user_1".to_string(), blob: payload.clone() }),
+                    version: String::new(),
+                },
+            )),
+            coarsened_expiration_timestamp: Some(expiration()),
+            lock_token: String::new(),
+            unencrypted_data_blob: None,
+        }]))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(!resp.version_conflict);
+
+    let mut read_stream = raw_client
+        .read_metadata_blob_stream(ReadMetadataBlobStreamRequest {
+            id: "user_1".to_string(),
+            coarsened_expiration_timestamp: Some(expiration()),
+            known_version: String::new(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let first = read_stream.next().await.unwrap().unwrap();
+    let Some(Response::MetadataBlob(header)) = first.response else {
+        panic!("expected MetadataBlob header, got {first:?}");
+    };
+    assert!(header.data_blob.unwrap().blob.is_empty());
+    let second = read_stream.next().await.unwrap().unwrap();
+    let Some(Response::Chunk(chunk_1)) = second.response else {
+        panic!("expected first Chunk, got {second:?}");
+    };
+    assert_eq!(chunk_1.len(), 1024 * 1024);
+    let third = read_stream.next().await.unwrap().unwrap();
+    let Some(Response::Chunk(chunk_2)) = third.response else {
+        panic!("expected second Chunk, got {third:?}");
+    };
+    assert_eq!(chunk_2.len(), 128);
+    assert!(read_stream.next().await.is_none());
 }
