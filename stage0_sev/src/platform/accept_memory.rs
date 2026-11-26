@@ -277,9 +277,13 @@ impl<S: NotGiantPageSize> PageStateChange for PhysFrameRange<S> {
     }
 }
 
-/// Virtual pages temporarily used as the base of SEV-SNP `PVALIDATE` mappings:
-/// `[1 GiB, 2 GiB)` for 2 MiB pages (`PDPT[1]`) and `[2 MiB, 4 MiB)` for 4 KiB
-/// pages (`PD_0[1]`).
+/// Virtual pages in unused `PDPT` slots reserved temporarily for SEV-SNP
+/// `PVALIDATE` mappings.
+///
+/// Virtual addresses `[1 GiB, 2 GiB)` (`PDPT[1]`) and `[2 GiB, 3 GiB)`
+/// (`PDPT[2]`) are unused by stage0, so mounting validation tables here avoids
+/// colliding with `PD_0[1..512]` (which `paging::map_additional_memory`
+/// populates for `[2 MiB, 1 GiB)`).
 const VALIDATION_2M_PAGE: Page<Size2MiB> = Page::from_page_table_indices_2mib(
     PageTableIndex::new(0),
     PageTableIndex::new(1),
@@ -287,8 +291,8 @@ const VALIDATION_2M_PAGE: Page<Size2MiB> = Page::from_page_table_indices_2mib(
 );
 const VALIDATION_4K_PAGE: Page<Size4KiB> = Page::from_page_table_indices(
     PageTableIndex::new(0),
+    PageTableIndex::new(2),
     PageTableIndex::new(0),
-    PageTableIndex::new(1),
     PageTableIndex::new(0),
 );
 
@@ -300,40 +304,48 @@ static VALIDATION_PAGE_TABLES: Spinlock<ValidationPageTables> =
 /// `PVALIDATE`.
 struct ValidationPageTables {
     pd_2m: PageTable<PD>,
+    pd_for_4k: PageTable<PD>,
     pt_4k: PageTable<PT>,
 }
 
 impl ValidationPageTables {
     const fn new() -> Self {
-        Self { pd_2m: PageTable::new(), pt_4k: PageTable::new() }
+        Self { pd_2m: PageTable::new(), pd_for_4k: PageTable::new(), pt_4k: PageTable::new() }
     }
 
     /// Mounts the singleton validation page tables into `PAGE_TABLE_REFS` and
     /// returns an RAII guard that unmounts them and flushes the TLB on drop.
     fn mount() -> MountedValidationPageTables {
-        let tables =
+        let mut tables =
             VALIDATION_PAGE_TABLES.try_lock().expect("validation page tables already mounted");
-        let pdpt_idx = VALIDATION_2M_PAGE.p3_index();
-        let pd0_idx = VALIDATION_4K_PAGE.p2_index();
+        let pdpt_2m_idx = VALIDATION_2M_PAGE.p3_index();
+        let pdpt_4k_idx = VALIDATION_4K_PAGE.p3_index();
+        {
+            let t = &mut *tables;
+            t.pd_for_4k[VALIDATION_4K_PAGE.p2_index()].set_lower_level_table::<Sev>(
+                Pin::new(&t.pt_4k),
+                PageTableFlags::PRESENT | PageTableFlags::NO_EXECUTE,
+            );
+        }
 
         let mut page_tables = oak_stage0::paging::PAGE_TABLE_REFS.get().unwrap().lock();
         assert!(
-            !page_tables.pdpt[pdpt_idx].flags().contains(PageTableFlags::PRESENT),
+            !page_tables.pdpt[pdpt_2m_idx].flags().contains(PageTableFlags::PRESENT),
             "PDPT[{}] is in use",
-            u16::from(pdpt_idx),
+            u16::from(pdpt_2m_idx),
         );
         assert!(
-            !page_tables.pd_0[pd0_idx].flags().contains(PageTableFlags::PRESENT),
-            "PD_0[{}] is in use",
-            u16::from(pd0_idx),
+            !page_tables.pdpt[pdpt_4k_idx].flags().contains(PageTableFlags::PRESENT),
+            "PDPT[{}] is in use",
+            u16::from(pdpt_4k_idx),
         );
 
-        page_tables.pdpt[pdpt_idx].set_lower_level_table::<Sev>(
+        page_tables.pdpt[pdpt_2m_idx].set_lower_level_table::<Sev>(
             Pin::new(&tables.pd_2m),
             PageTableFlags::PRESENT | PageTableFlags::NO_EXECUTE,
         );
-        page_tables.pd_0[pd0_idx].set_lower_level_table::<Sev>(
-            Pin::new(&tables.pt_4k),
+        page_tables.pdpt[pdpt_4k_idx].set_lower_level_table::<Sev>(
+            Pin::new(&tables.pd_for_4k),
             PageTableFlags::PRESENT | PageTableFlags::NO_EXECUTE,
         );
 
@@ -393,8 +405,8 @@ impl MountedValidationPageTables {
 impl Drop for MountedValidationPageTables {
     fn drop(&mut self) {
         let mut page_tables = oak_stage0::paging::PAGE_TABLE_REFS.get().unwrap().lock();
-        page_tables.pd_0[VALIDATION_4K_PAGE.p2_index()].set_unused();
         page_tables.pdpt[VALIDATION_2M_PAGE.p3_index()].set_unused();
+        page_tables.pdpt[VALIDATION_4K_PAGE.p3_index()].set_unused();
         tlb::flush_all();
         self.tables.pt_4k.zero();
         self.tables.pd_2m.zero();
