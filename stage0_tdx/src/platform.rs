@@ -17,7 +17,7 @@
 extern crate alloc;
 
 use alloc::{alloc::Allocator, boxed::Box};
-use core::{pin::pin, ptr::addr_of, sync::atomic::Ordering};
+use core::{ptr::addr_of, sync::atomic::Ordering};
 
 use log::info;
 use oak_hal::{MsrAccess, PageAssignment, Platform};
@@ -26,7 +26,6 @@ use oak_stage0::{
     AcpiTable, AcpiTables, BOOT_ALLOC, HIGH_MEMORY_ALLOCATOR, Madt, MultiprocessorWakeup,
     hal::{FirmwarePlatform, PortFactory},
     mailbox::{FirmwareMailbox, OsMailbox},
-    paging::{self, PageTableRefs},
 };
 use oak_tdx_guest::{
     tdcall::{accept_memory, get_td_info},
@@ -35,10 +34,9 @@ use oak_tdx_guest::{
 use serial::Debug;
 use x86_64::{
     PhysAddr, VirtAddr,
-    instructions::tlb,
     structures::{
         mem_encrypt::{MemoryEncryptionConfiguration, enable_memory_encryption},
-        paging::{Page, PageSize, PageTableFlags, PhysFrame, Size4KiB},
+        paging::{Page, PageSize, PhysFrame, Size4KiB},
     },
 };
 use zerocopy::IntoBytes;
@@ -127,37 +125,8 @@ fn setup_mailbox() {
     debug_print_td_mailbox();
 }
 
-fn init_tdx_page_tables() -> lock_api::MutexGuard<'static, spinning_top::RawSpinlock, PageTableRefs>
-{
-    let mut page_tables = paging::PAGE_TABLE_REFS.get().unwrap().lock();
-    let accept_pd_pt = pin!(oak_stage0::paging::PageTable::new());
-    if page_tables.pdpt[1].flags().contains(PageTableFlags::PRESENT) {
-        panic!("PDPT[1] is in use");
-    }
-
-    page_tables.pdpt[1].set_lower_level_table::<Tdx>(
-        accept_pd_pt.as_ref(),
-        PageTableFlags::PRESENT | PageTableFlags::NO_EXECUTE,
-    );
-    info!("added pdpt[1]");
-
-    info!("adding pd_0[1]");
-    let accept_pt_pt = pin!(oak_stage0::paging::PageTable::new());
-    if page_tables.pd_0[1].flags().contains(PageTableFlags::PRESENT) {
-        panic!("PD_0[1] is in use");
-    }
-    page_tables.pd_0[1].set_lower_level_table::<Tdx>(
-        accept_pt_pt.as_ref(),
-        PageTableFlags::PRESENT | PageTableFlags::NO_EXECUTE,
-    );
-    info!("added pd_0[1]");
-    page_tables
-}
-
 fn accept_tdx_memory(e820_table: &[oak_linux_boot_params::BootE820Entry]) {
     info!("starting TDX memory acceptance");
-    // Initialize page tables for TDX memory acceptance.
-    let mut page_tables = init_tdx_page_tables();
     let min_addr = 0xA0000;
 
     // SECURITY: The stage0 firmware ROM (the BFV) is mapped just below 4 GiB
@@ -204,10 +173,6 @@ fn accept_tdx_memory(e820_table: &[oak_linux_boot_params::BootE820Entry]) {
         );
         accept_memory_range(start_address, limit_address);
     }
-
-    page_tables.pd_0[1].set_unused();
-    page_tables.pdpt[1].set_unused();
-    tlb::flush_all();
 
     log::info!("TDX memory acceptance complete.");
     log::info!("  Accepted using 2 MiB pages: {}", counters::ACCEPTED_2M.load(Ordering::SeqCst));
