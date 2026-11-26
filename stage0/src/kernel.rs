@@ -18,7 +18,10 @@ use alloc::{boxed::Box, ffi::CString, string::String, vec};
 use core::{ffi::c_void, slice};
 
 use oak_linux_boot_params::{BootE820Entry, E820EntryType};
-use x86_64::{PhysAddr, VirtAddr};
+use x86_64::{
+    PhysAddr, VirtAddr,
+    structures::paging::{PageSize, Size2MiB},
+};
 
 use crate::{Measured, fw_cfg::FwCfg};
 
@@ -39,16 +42,13 @@ unsafe extern "C" {
 /// The default location for loading a compressed (bzImage format) kerne.
 const DEFAULT_BZIMAGE_START: u64 = 0x2000000; // See b/359144829 before changing.
 
-/// Returns whether a kernel image of `size` bytes loaded at the fixed
-/// [`DEFAULT_BZIMAGE_START`] address is fully contained in a single region of
-/// guest RAM that stage0 has identity mapped.
+/// Returns whether a `size`-byte region at [`DEFAULT_BZIMAGE_START`] is fully
+/// contained in a single region of guest RAM that stage0 has identity mapped.
 ///
-/// The image size comes from the untrusted VMM (the fw_cfg `KernelSize` item),
-/// so it can be any `u32`. Without this bound a large value makes
-/// [`Kernel::try_load_kernel_image`] write past the load region, over unmapped
-/// memory or memory that does not back the kernel. The initrd path already
-/// bounds its host-supplied size via `find_suitable_dma_address`; this mirrors
-/// that for the fixed kernel address.
+/// Both the image size (`KernelSize`) and `hdr.init_size` come from the
+/// untrusted VMM. Checking the full reserved span before loading prevents
+/// [`Kernel::try_load_kernel_image`] from writing past mapped RAM and ensures
+/// in-place decompression at [`DEFAULT_BZIMAGE_START`] stays inside mapped RAM.
 fn kernel_fits_in_memory(size: usize, e820_table: &[BootE820Entry]) -> bool {
     let start = DEFAULT_BZIMAGE_START;
     let Some(end) = start.checked_add(size as u64) else {
@@ -70,8 +70,15 @@ fn kernel_fits_in_memory(size: usize, e820_table: &[BootE820Entry]) -> bool {
 }
 
 /// A bzImage-compatible kernel loaded into memory.
-#[repr(transparent)]
-pub struct Kernel(&'static [u8]);
+pub struct Kernel {
+    /// Full 2 MiB-aligned memory span reserved at [`DEFAULT_BZIMAGE_START`],
+    /// covering `max(image_len, init_size)`. For payloads that leave
+    /// `init_size == 0` (such as Restricted Kernel), this covers only the
+    /// loaded image rounded up to 2 MiB.
+    buf: &'static [u8],
+    /// Length of the loaded kernel image at the start of `buf`.
+    image_len: usize,
+}
 
 impl Kernel {
     /// Tries to load a kernel image from the QEMU fw_cfg device.
@@ -80,6 +87,10 @@ impl Kernel {
     /// compressed kernel using the bzImage format. We assume that a kernel file
     /// provided via the custom filename of "opt/stage0/elf_kernel" is an
     /// uncompressed ELF file.
+    ///
+    /// `init_size` is the kernel's `SetupHeader::init_size` (0 when absent or
+    /// zero-filled); the 2 MiB-aligned `max(image_len, init_size)` span at
+    /// [`DEFAULT_BZIMAGE_START`] must fit in a single mapped RAM region.
     ///
     /// If it finds a kernel it returns the information about the kernel,
     /// otherwise `None`.
@@ -92,45 +103,61 @@ impl Kernel {
     pub unsafe fn try_load_kernel_image<P: crate::Platform>(
         fw_cfg: &mut FwCfg<P>,
         e820_table: &[BootE820Entry],
+        init_size: usize,
     ) -> Option<Self> {
         let file = fw_cfg.get_kernel_file().expect("did not find kernel file");
         let size = file.size();
+        // Align up to 2 MiB to match the page-directory granularity used by
+        // `paging::remap_first_huge_page`, so the initramfs cannot share an
+        // executable tail hugepage with the kernel.
+        let reserved_len = size
+            .max(init_size)
+            .checked_next_multiple_of(Size2MiB::SIZE as usize)
+            .expect("kernel reserved footprint overflowed usize");
 
-        // The size is supplied by the untrusted VMM. Reject a kernel that would
-        // not fit at the fixed load address before forming the destination
-        // slice, so we never write past the mapped RAM that backs it.
+        // The size and init_size are supplied by the untrusted VMM. Reject a
+        // kernel whose loaded or decompressed footprint would not fit at the
+        // fixed load address before forming the destination slice, so we never
+        // write past the mapped RAM that backs it.
         assert!(
-            kernel_fits_in_memory(size, e820_table),
-            "kernel image of {size} bytes does not fit in mapped guest memory"
+            kernel_fits_in_memory(reserved_len, e820_table),
+            "kernel footprint of {reserved_len} bytes (image {size}, init_size {init_size}) does not fit in mapped guest memory"
         );
 
         let dma_address = PhysAddr::new(DEFAULT_BZIMAGE_START);
         let start_address = crate::phys_to_virt(dma_address);
         log::debug!("Kernel image size {}", size);
         log::debug!("Kernel image start address {:#018x}", start_address.as_u64());
-        // Safety: we checked above that `size` bytes at `DEFAULT_BZIMAGE_START`
-        // lie within mapped RAM.
-        let buf = unsafe { slice::from_raw_parts_mut::<u8>(start_address.as_mut_ptr(), size) };
-        let actual_size = fw_cfg.read_file(&file, buf).expect("could not read kernel file");
+        // Safety: we checked above that `reserved_len` bytes at
+        // `DEFAULT_BZIMAGE_START` lie within mapped RAM.
+        let buf =
+            unsafe { slice::from_raw_parts_mut::<u8>(start_address.as_mut_ptr(), reserved_len) };
+        let actual_size =
+            fw_cfg.read_file(&file, &mut buf[..size]).expect("could not read kernel file");
         assert_eq!(actual_size, size, "kernel size did not match expected size");
+        buf[size..].fill(0);
 
-        let kernel = Self(buf);
+        let kernel = Self { buf, image_len: size };
         log::debug!("Kernel entry point {:#018x}", kernel.entry());
         Some(kernel)
     }
 
     pub fn start(&self) -> VirtAddr {
-        VirtAddr::from_ptr(self.0.as_ptr())
+        VirtAddr::from_ptr(self.buf.as_ptr())
     }
 
     pub fn entry(&self) -> VirtAddr {
         // Safety: For a bzImage the 64-bit entry point is at offset 0x200 from
         // the start of the 64-bit kernel. See <https://www.kernel.org/doc/html/v6.3/x86/boot.html>.
-        VirtAddr::from_ptr(unsafe { self.0.as_ptr().add(0x200) })
+        VirtAddr::from_ptr(unsafe { self.buf.as_ptr().add(0x200) })
     }
 
     pub const fn len(&self) -> usize {
-        self.0.len()
+        self.buf.len()
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.buf[..self.image_len]
     }
 
     /// Passes control to the operating system kernel. No more code from the
@@ -188,7 +215,7 @@ impl Kernel {
 
 impl Measured for Kernel {
     fn measure(&self) -> crate::Measurement {
-        self.0.measure()
+        self.as_bytes().measure()
     }
 }
 
@@ -206,13 +233,6 @@ impl KernelCmdLine {
 impl Measured for KernelCmdLine {
     fn measure(&self) -> crate::Measurement {
         self.kernel_cmdline.as_bytes().measure()
-    }
-}
-
-impl Kernel {
-    #[allow(dead_code)]
-    pub fn as_bytes(&self) -> &[u8] {
-        self.0
     }
 }
 

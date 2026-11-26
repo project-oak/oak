@@ -205,9 +205,14 @@ pub fn rust64_start<P: hal::Platform + hal::FirmwarePlatform>() -> ! {
 
     // Safety: this is the only place where we try to load a kernel, so the
     // backing memory is unused.
-    let kernel =
-        unsafe { kernel::Kernel::try_load_kernel_image(&mut fwcfg, zero_page.e820_table()) }
-            .unwrap();
+    let kernel = unsafe {
+        kernel::Kernel::try_load_kernel_image(
+            &mut fwcfg,
+            zero_page.e820_table(),
+            zero_page.kernel_init_size(),
+        )
+    }
+    .unwrap();
     let kernel_sha2_256_digest = kernel.measure();
 
     let ram_disk_sha2_256_digest =
@@ -413,10 +418,7 @@ pub fn rust64_start<P: hal::Platform + hal::FirmwarePlatform>() -> ! {
     //  - Do not log anything any more.
     //  - Do not allocate memory.
     P::deinit_platform();
-    paging::remap_first_huge_page::<P>(
-        kernel.start(),
-        kernel.len().max(zero_page.kernel_init_size()),
-    );
+    paging::remap_first_huge_page::<P>(kernel.start(), kernel.len());
 
     unsafe {
         kernel.jump_to_kernel(zero_page);
