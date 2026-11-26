@@ -175,8 +175,11 @@ pub fn rust64_start<P: hal::Platform + hal::FirmwarePlatform>() -> ! {
     // allocator before this point will fail.
     allocator::init_global_allocator(zero_page.e820_table());
 
-    #[allow(unused_variables)]
+    #[cfg(feature = "sev_kernel_hashes")]
     let (setup_data, setup_data_sha2_256_digest) =
+        zero_page.try_fill_hdr_from_setup_data(&mut fwcfg).unwrap_or_default();
+    #[cfg(not(feature = "sev_kernel_hashes"))]
+    let (_, setup_data_sha2_256_digest) =
         zero_page.try_fill_hdr_from_setup_data(&mut fwcfg).unwrap_or_default();
 
     P::populate_zero_page(&mut zero_page);
@@ -225,13 +228,16 @@ pub fn rust64_start<P: hal::Platform + hal::FirmwarePlatform>() -> ! {
 
     #[cfg(feature = "sev_kernel_hashes")]
     {
+        // Move `setup_data` into this block so it is freed from the short-term
+        // heap as soon as validation finishes.
+        let setup_data = setup_data;
         // Before writing these values to the event log, if a kernel hashes
         // table was supplied, do a quick check to verify that the launch
         // primitives are valid via measured direct boot
         assert!(P::validate_measured_boot(
             kernel_cmdline.as_bytes(),
             &ram_disk_sha2_256_digest,
-            setup_data.as_bytes(),
+            &setup_data,
             kernel.as_bytes()
         ));
     }

@@ -14,19 +14,34 @@
 // limitations under the License.
 //
 
-use alloc::{ffi::CString, vec::Vec};
-use core::{mem::size_of, ops::Range, slice};
+use alloc::{boxed::Box, ffi::CString, vec, vec::Vec};
+use core::{mem::size_of, ops::Range};
 
 use oak_hal::{MAX_PHYS_ADDR, MAX_PHYS_ADDR_BITS};
 use oak_linux_boot_params::{BootE820Entry, BootParams, E820EntryType};
 use x86_64::PhysAddr;
 use zerocopy::{FromBytes, IntoBytes};
 
-use crate::{
-    BOOT_ALLOC, Measured,
-    cmos::Cmos,
-    fw_cfg::{FwCfg, find_suitable_dma_address},
-};
+use crate::{BOOT_ALLOC, Measured, cmos::Cmos, fw_cfg::FwCfg};
+
+/// Minimum setup data length indexed by stage0 (covers the `ramdisk_image` and
+/// `ramdisk_size` fields at offsets `0x218..0x220`).
+const MIN_SETUP_DATA_SIZE: usize = 0x220;
+
+/// Maximum size in bytes of a Linux x86 setup data blob buffered in the
+/// short-term heap.
+///
+/// The x86 boot protocol defines `setup_sects` as a `u8` count of 512-byte
+/// sectors, capping valid setup data at `(255 + 1) * 512 = 128 KiB`.
+/// See <https://www.kernel.org/doc/html/latest/arch/x86/boot.html#the-real-mode-kernel-header>.
+const MAX_SETUP_DATA_SIZE: usize = 128 * 1024;
+
+fn validate_setup_data_size(size: usize) {
+    assert!(
+        (MIN_SETUP_DATA_SIZE..=MAX_SETUP_DATA_SIZE).contains(&size),
+        "setup data size {size} out of bounds"
+    );
+}
 
 /// Top 16 MiB below 4 GiB reserved for the x86 PC firmware ROM decode window.
 ///
@@ -77,30 +92,31 @@ impl ZeroPage {
     ///
     /// See <https://www.kernel.org/doc/html/v6.3/x86/boot.html> for more information.
     ///
-    /// Returns the measurement (SHA2-384 digest) of the setup data if it was
-    /// found, otherwise the measurement is all zeros.
+    /// Buffers the setup data in the global short-term heap (which must already
+    /// be initialized) and panics if its size is outside
+    /// `[MIN_SETUP_DATA_SIZE, MAX_SETUP_DATA_SIZE]`. Returns the normalized
+    /// setup data buffer and its SHA2-256 digest if present, or `None`
+    /// otherwise.
     pub fn try_fill_hdr_from_setup_data<P: crate::Platform>(
         &mut self,
         fw_cfg: &mut FwCfg<P>,
-    ) -> Option<(&'static [u8], [u8; 32])> {
+    ) -> Option<(Box<[u8]>, [u8; 32])> {
         let file = fw_cfg.get_setup_file()?;
         let size = file.size();
-        // We temporarily copy the setup data to the end of available mapped
-        // virtual memory.
-        let start = find_suitable_dma_address(size, self.inner.e820_table())
-            .expect("no suitable DMA address available");
-        let address = crate::phys_to_virt(start);
-
-        // Safety: we have confirmed that the memory is backed by physical RAM
-        // and not currently used for anything else. We will overwrite all of
-        // it, so it does not have to be initialized.
-        let buf = unsafe { slice::from_raw_parts_mut::<u8>(address.as_mut_ptr(), size) };
-        let actual_size = fw_cfg.read_file(&file, buf).expect("could not read setup data");
+        validate_setup_data_size(size);
+        let mut buf = vec![0u8; size].into_boxed_slice();
+        let actual_size = fw_cfg.read_file(&file, &mut buf).expect("could not read setup data");
         assert_eq!(actual_size, size, "setup data did not match expected size");
+        let measurement = self.fill_hdr_from_setup_data(&mut buf);
+        Some((buf, measurement))
+    }
+
+    fn fill_hdr_from_setup_data(&mut self, buf: &mut [u8]) -> [u8; 32] {
+        validate_setup_data_size(buf.len());
         // The initial ram disk location and size are not constant. We will
         // overwrite it later anyway, so we overwrite it with zeros before
         // measuring so we can get consistent measurement. See <https://www.kernel.org/doc/html/v6.7/arch/x86/boot.html> for
-        // information on the  field offsets.
+        // information on the field offsets.
         *u32::mut_from_bytes(&mut buf[0x218..0x21C]).expect("invalid slice for initrd location") =
             0;
         *u32::mut_from_bytes(&mut buf[0x21C..0x220]).expect("invalid slice for initrd size") = 0;
@@ -125,7 +141,7 @@ impl ZeroPage {
         // header, so the resulting data stucture should still be understood
         // correctly by the kernel.
         dest[..src.len()].copy_from_slice(src);
-        Some((buf, measurement))
+        measurement
     }
 
     /// Fills the E820 memory map (layout of the physical memory of the machine)
@@ -861,5 +877,53 @@ mod tests {
         zero_page.inner.append_e820_entry(BootE820Entry::new(0x2000, 0x1000, E820EntryType::RAM));
         zero_page.inner.append_e820_entry(BootE820Entry::new(0x0, 0x1000, E820EntryType::RAM));
         zero_page.validate_e820_table(47);
+    }
+
+    #[googletest::test]
+    pub fn fill_hdr_from_setup_data_zeroes_initrd_fields_and_copies_header() {
+        use googletest::prelude::*;
+
+        let mut zero_page = ZeroPage::new();
+        let mut buf = vec![0u8; 0x1000];
+        // Declare a header extending to offset 0x202 + 0x6A = 0x26C (full
+        // SetupHeader).
+        buf[0x201] = 0x6A;
+        // Write non-zero initrd location and size that must be zeroed before
+        // measuring.
+        buf[0x218..0x21C].copy_from_slice(&0x1234_5678u32.to_le_bytes());
+        buf[0x21C..0x220].copy_from_slice(&0x9ABC_DEF0u32.to_le_bytes());
+        // Write init_size at offset 0x260.
+        buf[0x260..0x264].copy_from_slice(&0x0400_0000u32.to_le_bytes());
+
+        let measurement = zero_page.fill_hdr_from_setup_data(&mut buf);
+
+        expect_that!(&buf[0x218..0x220], eq(&[0u8; 8][..]));
+        expect_that!(measurement, eq(buf.measure()));
+        expect_that!(zero_page.kernel_init_size(), eq(0x0400_0000));
+
+        // Host-supplied header length byte past the buffer end must clamp
+        // cleanly.
+        let mut clamped_page = ZeroPage::new();
+        let mut min_buf = vec![0u8; MIN_SETUP_DATA_SIZE];
+        min_buf[0x201] = 0xFF;
+        min_buf[0x202..0x206].copy_from_slice(b"HdrS");
+        clamped_page.fill_hdr_from_setup_data(&mut min_buf);
+        expect_that!(clamped_page.inner.hdr.header, eq(u32::from_le_bytes(*b"HdrS")));
+    }
+
+    #[test]
+    #[should_panic(expected = "out of bounds")]
+    pub fn fill_hdr_from_setup_data_rejects_too_small() {
+        let mut zero_page = ZeroPage::new();
+        let mut buf = vec![0u8; MIN_SETUP_DATA_SIZE - 1];
+        zero_page.fill_hdr_from_setup_data(&mut buf);
+    }
+
+    #[test]
+    #[should_panic(expected = "out of bounds")]
+    pub fn fill_hdr_from_setup_data_rejects_too_large() {
+        let mut zero_page = ZeroPage::new();
+        let mut buf = vec![0u8; MAX_SETUP_DATA_SIZE + 1];
+        zero_page.fill_hdr_from_setup_data(&mut buf);
     }
 }
