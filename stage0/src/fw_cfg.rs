@@ -463,13 +463,14 @@ bitflags! {
     }
 }
 
-// Finds the highest section of RAM that is big enough to hold the DMA buffer,
-// and falls below 1GiB.
+/// Finds the highest 4 KiB-aligned section of RAM above `HEAP_END` that can
+/// hold `size` bytes (rounded up to 4 KiB) below `TOP_OF_VIRTUAL_MEMORY`.
 pub fn find_suitable_dma_address(
     size: usize,
     e820_table: &[BootE820Entry],
 ) -> Result<PhysAddr, &'static str> {
-    let padded_size = (size as u64).checked_next_multiple_of(Size4KiB::SIZE).unwrap();
+    let padded_size =
+        (size as u64).checked_next_multiple_of(Size4KiB::SIZE).ok_or("dma buffer size overflow")?;
     e820_table
         .iter()
         .filter_map(|entry| {
@@ -477,18 +478,19 @@ pub fn find_suitable_dma_address(
                 return None;
             }
             let start = entry.addr() as u64;
-            let end = crate::TOP_OF_VIRTUAL_MEMORY.min(start + entry.size() as u64);
-            if padded_size.checked_add(start).unwrap() > end {
+            let entry_end = start.checked_add(entry.size() as u64)?;
+            let end = crate::TOP_OF_VIRTUAL_MEMORY.min(entry_end);
+            if start >= end || start.checked_add(padded_size)? > end {
                 return None;
             }
 
             // Align the start address down in case the end was not aligned.
-            let candidate =
-                PhysAddr::new(end.checked_sub(padded_size).unwrap()).align_down(Size4KiB::SIZE);
-            // Never place host-supplied data over stage0's own memory (page
-            // tables, stack, EBDA, TDX mailboxes, short-term heap): everything
-            // firmware-owned lives below the end of the short-term heap.
-            if candidate.as_u64() < crate::allocator::HEAP_END.as_u64() {
+            let candidate = PhysAddr::new(end - padded_size).align_down(Size4KiB::SIZE);
+            // Verify alignment did not push the buffer before the entry's start
+            // or into stage0's own memory below the short-term heap.
+            if candidate.as_u64() < start
+                || candidate.as_u64() < crate::allocator::HEAP_END.as_u64()
+            {
                 return None;
             }
             Some(candidate)
@@ -616,5 +618,17 @@ mod tests {
         ];
         let res = find_suitable_dma_address(0x1000, &e820);
         expect_that!(res, ok(eq(PhysAddr::new(0x2FF000))));
+    }
+
+    #[gtest]
+    fn test_find_suitable_dma_address_rejects_overflow_and_align_underflow() {
+        // Entry is 4 KiB wide but starts at a non-4K-aligned address; aligning
+        // down would push the candidate before `entry.addr()`.
+        let e820 = [BootE820Entry::new(0x20_0800, 0x1000, E820EntryType::RAM)];
+        expect_that!(find_suitable_dma_address(0x1000, &e820), err(anything()));
+
+        // Overflowing size returns Err rather than panicking.
+        let valid = [BootE820Entry::new(0x20_0000, 0x10_0000, E820EntryType::RAM)];
+        expect_that!(find_suitable_dma_address(usize::MAX, &valid), err(anything()));
     }
 }
