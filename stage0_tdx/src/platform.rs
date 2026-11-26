@@ -17,7 +17,7 @@
 extern crate alloc;
 
 use alloc::{alloc::Allocator, boxed::Box};
-use core::{ptr::addr_of, sync::atomic::Ordering};
+use core::{ops::Range, ptr::addr_of, sync::atomic::Ordering};
 
 use log::info;
 use oak_hal::{MsrAccess, PageAssignment, Platform};
@@ -125,20 +125,16 @@ fn setup_mailbox() {
     debug_print_td_mailbox();
 }
 
-fn accept_tdx_memory(zero_page: &oak_stage0::ZeroPage) {
+fn accept_tdx_memory_ranges(ranges: impl IntoIterator<Item = Range<u64>>, min_addr: u64) {
     info!("starting TDX memory acceptance");
 
-    // TODO: b/360256588 - use TD-HoB to replace the e820_table here
-    for range in
-        zero_page.e820_ranges_in(E820EntryType::RAM, oak_stage0::PRE_ACCEPTED_LOW_MEMORY_END..)
-    {
+    for range in ranges {
         let aligned =
-            oak_stage0::validate_acceptance_range(range, oak_stage0::PRE_ACCEPTED_LOW_MEMORY_END)
-                .expect("invalid E820 RAM range");
+            oak_stage0::validate_acceptance_range(range, min_addr).expect("invalid E820 RAM range");
         accept_memory_range(aligned);
     }
 
-    log::info!("TDX memory acceptance complete.");
+    log::info!("TDX memory acceptance summary (cumulative):");
     log::info!("  Accepted using 2 MiB pages: {}", counters::ACCEPTED_2M.load(Ordering::SeqCst));
     log::info!("  Accepted using 4 KiB pages: {}", counters::ACCEPTED_4K.load(Ordering::SeqCst));
     log::info!(
@@ -299,10 +295,22 @@ impl FirmwarePlatform for Tdx {
         info!("{:?}", zero_page.e820_table());
 
         setup_mailbox();
-        accept_tdx_memory(zero_page);
+        accept_tdx_memory_ranges(
+            zero_page.e820_ranges_in(
+                E820EntryType::RAM,
+                oak_stage0::PRE_ACCEPTED_LOW_MEMORY_END..oak_stage0::LOW_MEMORY_ACCEPT_LIMIT,
+            ),
+            oak_stage0::PRE_ACCEPTED_LOW_MEMORY_END,
+        );
         handle_legacy_memory(zero_page.e820_table());
 
         info!("initialize platform completed");
+    }
+
+    fn accept_memory_ranges(ranges: &[Range<u64>]) {
+        if !ranges.is_empty() {
+            accept_tdx_memory_ranges(ranges.iter().cloned(), oak_stage0::LOW_MEMORY_ACCEPT_LIMIT);
+        }
     }
 
     fn prefill_e820_table(dest: &mut [BootE820Entry]) -> Result<Option<usize>, &'static str> {

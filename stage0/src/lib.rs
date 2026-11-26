@@ -106,6 +106,17 @@ core::arch::global_asm!(
     end = const PRE_ACCEPTED_LOW_MEMORY_END,
 );
 
+/// Exclusive upper bound (`4 GiB`) for guest RAM accepted eagerly during
+/// [`FirmwarePlatform::initialize_platform`].
+///
+/// All stage0 data structures, ACPI tables, kernel, initramfs, and legacy x86
+/// memory windows reside below `4 GiB`. RAM at or above this boundary is
+/// accepted separately via [`FirmwarePlatform::accept_memory_ranges`] (or left
+/// for the guest OS when unaccepted memory is enabled).
+pub const LOW_MEMORY_ACCEPT_LIMIT: u64 = 0x1_0000_0000;
+
+static_assertions::const_assert!(FIRMWARE_ROM_GUARD.end <= LOW_MEMORY_ACCEPT_LIMIT);
+
 type Measurement = [u8; 32];
 
 // Reserve 128K for boot data structures that will outlive Stage 0.
@@ -420,6 +431,8 @@ pub fn rust64_start<P: hal::Platform + hal::FirmwarePlatform>() -> ! {
     ));
     sensitive_attestation_data_length += DOUBLE_PAGE_SIZE;
 
+    accept_high_memory::<P>(&zero_page);
+
     // Append the DICE data address to the kernel command-line.
     // TODO: b/463325402 - Remove eventlog and dice data from kernel
     // command-line and only use the new DICE_DATA_ATTESTATION_PARAM arg with
@@ -471,6 +484,12 @@ pub fn panic(info: &PanicInfo) -> ! {
     loop {
         hlt();
     }
+}
+
+fn accept_high_memory<P: FirmwarePlatform>(zero_page: &ZeroPage) {
+    let high_ram_ranges: Vec<_> =
+        zero_page.e820_ranges_in(E820EntryType::RAM, LOW_MEMORY_ACCEPT_LIMIT..).collect();
+    P::accept_memory_ranges(&high_ram_ranges);
 }
 
 fn phys_to_virt(address: PhysAddr) -> VirtAddr {

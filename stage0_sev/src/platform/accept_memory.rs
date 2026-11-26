@@ -14,6 +14,7 @@
 // limitations under the License.
 
 use core::{
+    ops::Range,
     pin::Pin,
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -479,10 +480,29 @@ impl Drop for MountedValidationPageTables {
     }
 }
 
-/// Calls `PVALIDATE` on all memory ranges specified in the E820 table with type
-/// `RAM`.
-pub fn validate_memory(zero_page: &oak_stage0::ZeroPage) {
-    log::info!("starting SEV-SNP memory validation");
+fn log_validation_counters() {
+    log::info!("SEV-SNP memory validation summary (cumulative):");
+    log::info!("  Validated using 2 MiB pages: {}", counters::VALIDATED_2M.load(Ordering::SeqCst));
+    log::info!("  Validated using 4 KiB pages: {}", counters::VALIDATED_4K.load(Ordering::SeqCst));
+    log::info!(
+        "  Valid state not updated: {}",
+        counters::ERROR_VALIDATION_STATUS_NOT_UPDATED.load(Ordering::SeqCst)
+    );
+    log::info!(
+        "  RMP page size mismatch errors (fallback to 4K): {}",
+        counters::ERROR_FAIL_SIZE_MISMATCH.load(Ordering::SeqCst)
+    );
+    log::info!(
+        "  Page state change retries (interrupted): {}",
+        counters::PSC_RETRIES.load(Ordering::SeqCst)
+    );
+}
+
+/// Calls `PVALIDATE` on E820 `RAM` below
+/// [`oak_stage0::LOW_MEMORY_ACCEPT_LIMIT`] and validates and zeroizes the
+/// legacy `[0xC_0000, 0x10_0000)` range.
+pub fn validate_low_memory(zero_page: &oak_stage0::ZeroPage) {
+    log::info!("starting SEV-SNP low memory validation");
 
     let mut mounted = ValidationPageTables::mount();
 
@@ -490,19 +510,17 @@ pub fn validate_memory(zero_page: &oak_stage0::ZeroPage) {
     // assembly code. We avoid redoing this as calling pvalidate again on these
     // pages leads to unexpected results, such us removing the shared state from
     // the RMP for the fw_cfg DMA buffer.
-    for range in
-        zero_page.e820_ranges_in(E820EntryType::RAM, oak_stage0::PRE_ACCEPTED_LOW_MEMORY_END..)
-    {
+    for range in zero_page.e820_ranges_in(
+        E820EntryType::RAM,
+        oak_stage0::PRE_ACCEPTED_LOW_MEMORY_END..oak_stage0::LOW_MEMORY_ACCEPT_LIMIT,
+    ) {
         let aligned =
             oak_stage0::validate_acceptance_range(range, oak_stage0::PRE_ACCEPTED_LOW_MEMORY_END)
                 .expect("invalid E820 RAM range");
         if aligned.is_empty() {
             continue;
         }
-        let start_address = aligned.start.start_address();
-        let limit_address = aligned.end.start_address();
-
-        mounted.validate_range(start_address, limit_address);
+        mounted.validate_range(aligned.start.start_address(), aligned.end.start_address());
     }
 
     // Locate the legacy range [0xC_0000, 0x10_0000) (option ROM area and SMBIOS
@@ -543,21 +561,30 @@ pub fn validate_memory(zero_page: &oak_stage0::ZeroPage) {
     // Zeroize the legacy range bytes to avoid legacy code reading garbage.
     legacy_range_bytes.zeroize();
 
-    log::info!("SEV-SNP memory validation complete.");
-    log::info!("  Validated using 2 MiB pages: {}", counters::VALIDATED_2M.load(Ordering::SeqCst));
-    log::info!("  Validated using 4 KiB pages: {}", counters::VALIDATED_4K.load(Ordering::SeqCst));
-    log::info!(
-        "  Valid state not updated: {}",
-        counters::ERROR_VALIDATION_STATUS_NOT_UPDATED.load(Ordering::SeqCst)
-    );
-    log::info!(
-        "  RMP page size mismatch errors (fallback to 4K): {}",
-        counters::ERROR_FAIL_SIZE_MISMATCH.load(Ordering::SeqCst)
-    );
-    log::info!(
-        "  Page state change retries (interrupted): {}",
-        counters::PSC_RETRIES.load(Ordering::SeqCst)
-    );
+    log_validation_counters();
+}
+
+/// Calls `PVALIDATE` on the given half-open guest physical RAM ranges at or
+/// above [`oak_stage0::LOW_MEMORY_ACCEPT_LIMIT`].
+pub fn validate_memory_ranges(ranges: &[Range<u64>]) {
+    if ranges.is_empty() {
+        return;
+    }
+    log::info!("starting SEV-SNP high memory validation");
+    let mut mounted = ValidationPageTables::mount();
+    for range in ranges {
+        let aligned = oak_stage0::validate_acceptance_range(
+            range.clone(),
+            oak_stage0::LOW_MEMORY_ACCEPT_LIMIT,
+        )
+        .expect("invalid high RAM range");
+        if aligned.is_empty() {
+            continue;
+        }
+        mounted.validate_range(aligned.start.start_address(), aligned.end.start_address());
+    }
+    drop(mounted);
+    log_validation_counters();
 }
 
 pub fn change_frame_state(

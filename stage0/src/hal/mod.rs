@@ -16,6 +16,8 @@
 
 pub mod base;
 
+use core::ops::Range;
+
 pub use base::Base;
 #[cfg(test)]
 use mockall;
@@ -79,12 +81,20 @@ pub trait FirmwarePlatform {
     ///
     /// This gets executed after `early_initialize_platform()` and some other
     /// auxiliary services, such as logging, have been set up; the main purpose
-    /// is to accept all guest memory so that we can set up a heap
-    /// allocator.
+    /// is to accept guest RAM below [`crate::LOW_MEMORY_ACCEPT_LIMIT`] (4 GiB)
+    /// so that stage0 can set up its heap allocator, ACPI tables, kernel, and
+    /// initramfs.
     ///
     /// This does mean you do not have access to the heap allocator
     /// (BOOT_ALLOCATOR will still work).
     fn initialize_platform(zero_page: &ZeroPage);
+
+    /// Accepts the given guest physical RAM ranges (half-open `[start, end)`).
+    ///
+    /// Called after `initialize_platform` for RAM ranges at or above
+    /// [`crate::LOW_MEMORY_ACCEPT_LIMIT`] that are not deferred to the guest
+    /// OS. Platforms without hardware memory acceptance are a no-op.
+    fn accept_memory_ranges(ranges: &[Range<u64>]);
 
     /// Prefills the E820 table from a platform-specific source (such as the
     /// TDX HOB list), returning `Ok(Some(num_entries))` when populated or

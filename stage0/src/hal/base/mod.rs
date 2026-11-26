@@ -16,7 +16,10 @@
 
 pub mod mmio;
 
-use core::arch::x86_64::{__cpuid, CpuidResult};
+use core::{
+    arch::x86_64::{__cpuid, CpuidResult},
+    ops::Range,
+};
 
 pub use mmio::*;
 use oak_attestation::dice::DiceAttester;
@@ -101,6 +104,8 @@ impl crate::Platform for Base {
 
 impl super::FirmwarePlatform for Base {
     fn initialize_platform(_zero_page: &ZeroPage) {}
+
+    fn accept_memory_ranges(_ranges: &[Range<u64>]) {}
     type Attester = DiceAttester;
 
     fn prefill_e820_table(_: &mut [BootE820Entry]) -> Result<Option<usize>, &'static str> {

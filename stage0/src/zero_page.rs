@@ -76,8 +76,9 @@ pub enum AcceptanceRangeError {
 ///
 /// Returns an empty `PhysFrameRange<Size4KiB>` if the range is empty or
 /// contains no full 4 KiB page. Returns `Err` if the range is inverted, starts
-/// below `min_addr`, overlaps [`FIRMWARE_ROM_GUARD`], or has a non-canonical
-/// x86-64 physical address.
+/// below `min_addr` (such as [`crate::PRE_ACCEPTED_LOW_MEMORY_END`] or
+/// [`crate::LOW_MEMORY_ACCEPT_LIMIT`]), overlaps [`FIRMWARE_ROM_GUARD`], or
+/// has a non-canonical x86-64 physical address.
 pub fn validate_acceptance_range(
     range: Range<u64>,
     min_addr: u64,
@@ -618,6 +619,7 @@ fn build_e820_from_nvram<P: crate::Platform>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::LOW_MEMORY_ACCEPT_LIMIT;
 
     #[test]
     pub fn insert_e820_entry_empty_table() {
@@ -1134,7 +1136,10 @@ mod tests {
             ok(eq(&frame_range(0x10_0000, FIRMWARE_ROM_GUARD.start)))
         );
         expect_that!(
-            validate_acceptance_range(FIRMWARE_ROM_GUARD.end..0x2_0000_0000, 0x1_0000_0000),
+            validate_acceptance_range(
+                FIRMWARE_ROM_GUARD.end..0x2_0000_0000,
+                LOW_MEMORY_ACCEPT_LIMIT
+            ),
             ok(eq(&frame_range(FIRMWARE_ROM_GUARD.end, 0x2_0000_0000)))
         );
     }
@@ -1165,6 +1170,14 @@ mod tests {
             }))
         );
         expect_that!(
+            validate_acceptance_range(0x10_0000..0x20_0000, LOW_MEMORY_ACCEPT_LIMIT),
+            err(eq(&AcceptanceRangeError::BelowMinAddr {
+                start: 0x10_0000,
+                end: 0x20_0000,
+                min_addr: LOW_MEMORY_ACCEPT_LIMIT,
+            }))
+        );
+        expect_that!(
             validate_acceptance_range(0xFE00_0000..0xFF00_1000, 0xA_0000),
             err(eq(&AcceptanceRangeError::OverlapsFirmwareRom {
                 start: 0xFE00_0000,
@@ -1186,7 +1199,7 @@ mod tests {
             }))
         );
         expect_that!(
-            validate_acceptance_range(0x1_0000_0000..1u64 << 52, 0x1_0000_0000),
+            validate_acceptance_range(0x1_0000_0000..1u64 << 52, LOW_MEMORY_ACCEPT_LIMIT),
             err(eq(&AcceptanceRangeError::InvalidPhysAddr {
                 start: 0x1_0000_0000,
                 end: 1u64 << 52,

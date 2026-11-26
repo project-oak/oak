@@ -23,7 +23,7 @@ mod smp;
 mod kernel_hash_tables;
 
 use alloc::boxed::Box;
-use core::{arch::x86_64::CpuidResult, mem::MaybeUninit};
+use core::{arch::x86_64::CpuidResult, mem::MaybeUninit, ops::Range};
 
 use oak_attestation::dice::DiceAttester;
 use oak_core::sync::OnceCell;
@@ -291,7 +291,7 @@ impl FirmwarePlatform for Sev {
         if sev_status().contains(SevStatus::SNP_ACTIVE) {
             dice_attestation::init_guest_message_encryptor()
                 .expect("couldn't initialize guest message encryptor");
-            accept_memory::validate_memory(zero_page)
+            accept_memory::validate_low_memory(zero_page)
         }
 
         // Register the AP Jump Table, if required.
@@ -311,6 +311,12 @@ impl FirmwarePlatform for Sev {
                         .expect("failed to set AP Jump Table");
                 }
             }
+        }
+    }
+
+    fn accept_memory_ranges(ranges: &[Range<u64>]) {
+        if sev_status().contains(SevStatus::SNP_ACTIVE) {
+            accept_memory::validate_memory_ranges(ranges);
         }
     }
 
