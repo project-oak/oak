@@ -19,7 +19,7 @@
 load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 load("//bazel/tools/umoci:umoci_toolchain.bzl", "umoci_toolchain_repo")
 
-SYSROOT_SHA256 = "a0ee27427057a3d8f42820b745bbaa71da2628f9021582ebbe1ebdf756ad5da4"
+SYSROOT_SHA256 = "485dc0bd9c7052f395e8085d7f796019c72dfc85414e8cbb1ef24f4bdaa7b27a"
 
 def _oak_toolchains_impl(_ctx):
     umoci_toolchain_repo(name = "umoci")

@@ -2,7 +2,7 @@
 # Open a shell to this image with scripts/docker_sh.
 # Use a fixed snapshot of the base image to create a deterministic environment.
 # Snapshot tags can be found at https://hub.docker.com/_/debian/tags
-ARG image_digest=sha256:fbfb4059d2127120aa05b6e6064523d2102552f0cf0026ddf0701c12f1f8f3e0
+ARG image_digest=sha256:a64d9dbf633e2a2503afac76be521dc25d9b5765150b30d31a3914d4ae969cab
 FROM debian:stable-slim@${image_digest}
 
 # We need unzip for rules_android, which doesn't seem to find unzip in the nix path

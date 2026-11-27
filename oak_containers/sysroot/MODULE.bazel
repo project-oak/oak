@@ -24,15 +24,15 @@ apt = use_extension("@rules_distroless//apt:extensions.bzl", "apt")
 
 # Corresponding to the debian_snapshot version in
 # oak_containers/system_image/base/base_image.Dockerfile.
-# SHA256: fbfb4059d2127120aa05b6e6064523d2102552f0cf0026ddf0701c12f1f8f3e0
+# SHA256: a64d9dbf633e2a2503afac76be521dc25d9b5765150b30d31a3914d4ae969cab
 apt.sources_list(
     architectures = ["amd64"],
     components = ["main"],
     suites = ["trixie"],
     types = ["deb"],
     uris = [
-        "https://snapshot-cloudflare.debian.org/archive/debian/20261104T000000Z",
-        "https://snapshot.debian.org/archive/debian/20261104T000000Z",
+        "https://snapshot-cloudflare.debian.org/archive/debian/20261123T000000Z",
+        "https://snapshot.debian.org/archive/debian/20261123T000000Z",
     ],
 )
 apt.sources_list(
@@ -41,8 +41,8 @@ apt.sources_list(
     suites = ["trixie-security"],
     types = ["deb"],
     uris = [
-        "https://snapshot-cloudflare.debian.org/archive/debian-security/20261104T000000Z",
-        "https://snapshot.debian.org/archive/debian-security/20261104T000000Z",
+        "https://snapshot-cloudflare.debian.org/archive/debian-security/20261123T000000Z",
+        "https://snapshot.debian.org/archive/debian-security/20261123T000000Z",
     ],
 )
 apt.install(

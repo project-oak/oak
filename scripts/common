@@ -20,7 +20,7 @@ readonly DOCKER_IMAGE_NAME='europe-west2-docker.pkg.dev/oak-ci/oak-development/o
 # from a registry first.
 
 # Do not modify manually. This value is automatically updated by ./scripts/docker_build .
-readonly DOCKER_IMAGE_ID='sha256:b5511a794860124478844df8930e4485c90b844adfdda8403fa19f5664459bef'
+readonly DOCKER_IMAGE_ID='sha256:7c60c49871b985fabf545b76866ae4701f6364f12d3acf37b85c94b97b0f77d5'
 
 # Do not modify manually. This value is automatically updated by ./scripts/docker_push .
-readonly DOCKER_IMAGE_REPO_DIGEST='europe-west2-docker.pkg.dev/oak-ci/oak-development/oak-development@sha256:0536cfa23476383972910dd6bf14ed0ab21ca28cd016f3f64250002b86f06ed0'
+readonly DOCKER_IMAGE_REPO_DIGEST='europe-west2-docker.pkg.dev/oak-ci/oak-development/oak-development@sha256:3ffd898c4320dcb52cb09c91c6957ef6002f6fb699d729f8e44b7f6545232b17'
