@@ -14,8 +14,6 @@
 // limitations under the License.
 //
 
-#![feature(never_type)]
-#![feature(unwrap_infallible)]
 #![feature(custom_test_frameworks)]
 #![test_runner(criterion::runner)]
 

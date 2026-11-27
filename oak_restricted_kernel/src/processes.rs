@@ -100,11 +100,11 @@ impl ElfExecuteable {
                     .map_err(|err| anyhow!("failed to parse ELF file: {}", err))
             })?,
         };
-        // The binary is untrusted: it arrives via the host-supplied ramdisk or the
-        // `create_process` syscall. Validate every loadable segment here, before any
-        // of them are mapped, so `load_segment` never writes past the memory it
-        // allocates, reads past the end of the file, or maps at a non-canonical
-        // address.
+        // The binary is untrusted: it arrives via the host-supplied ramdisk or
+        // the `create_process` syscall. Validate every loadable segment here,
+        // before any of them are mapped, so `load_segment` never writes past
+        // the memory it allocates, reads past the end of the file, or maps at a
+        // non-canonical address.
         let blob_len = elf_executeable.binary.borrow_owner().len();
         for phdr in elf_executeable.program_headers().iter().filter(|&phdr| phdr.p_type == PT_LOAD)
         {
@@ -126,15 +126,15 @@ impl ElfExecuteable {
     }
 
     fn load_segment(&self, phdr: &ProgramHeader) -> Result<()> {
-        // In Oak Restricted Kernel, we prefer 2 MiB pages, so round down the segment
-        // address if it isn't aligned on a 2 MiB page boundary.
+        // In Oak Restricted Kernel, we prefer 2 MiB pages, so round down the
+        // segment address if it isn't aligned on a 2 MiB page boundary.
         let vaddr = VirtAddr::new(phdr.p_vaddr).align_down(Size2MiB::SIZE);
-        // As we've aligned the address down, we may need extra memory to account for
-        // the padding.
+        // As we've aligned the address down, we may need extra memory to
+        // account for the padding.
         let size = ((phdr.p_vaddr - vaddr.as_u64()) + phdr.p_memsz) as usize;
 
-        // PROT_READ is always implied; it's not possible to have a page that's, say,
-        // executable but not readable.
+        // PROT_READ is always implied; it's not possible to have a page that's,
+        // say, executable but not readable.
         let mut prot = MmapProtection::PROT_READ;
         if phdr.p_flags & PF_W > 0 {
             prot |= MmapProtection::PROT_WRITE;
@@ -143,10 +143,10 @@ impl ElfExecuteable {
             prot |= MmapProtection::PROT_EXEC;
         }
 
-        // As we need memory in the user space anyway, use the `mmap()` syscall that
-        // will allocate physical frames and sets up user-accessible page tables
-        // for us. Note that the expectation here is that all the sections are
-        // nicely 2 MiB-aligned, otherwise the mmap() will fail.
+        // As we need memory in the user space anyway, use the `mmap()` syscall
+        // that will allocate physical frames and sets up user-accessible page
+        // tables for us. Note that the expectation here is that all the
+        // sections are nicely 2 MiB-aligned, otherwise the mmap() will fail.
         mmap(
             Some(vaddr),
             size,
@@ -156,10 +156,10 @@ impl ElfExecuteable {
         .expect("failed to allocate user memory");
 
         // Safety: we've just allocated the target memory with mmap(), and
-        // `ElfExecuteable::new` validated every loadable segment: `p_filesz` does not
-        // exceed `p_memsz`, so copying `p_filesz` bytes stays within the mapped
-        // region, and the source range lies within the file, so `slice` stays in
-        // bounds.
+        // `ElfExecuteable::new` validated every loadable segment: `p_filesz`
+        // does not exceed `p_memsz`, so copying `p_filesz` bytes stays within
+        // the mapped region, and the source range lies within the file, so
+        // `slice` stays in bounds.
         unsafe {
             core::ptr::copy_nonoverlapping(
                 self.slice(phdr.p_offset, phdr.p_filesz).as_ptr(),
@@ -225,27 +225,29 @@ impl Process {
         elf_executeable: &ElfExecuteable,
     ) -> Result<Self, anyhow::Error> {
         let pml4 = crate::BASE_L4_PAGE_TABLE.get().context("base l4 table should be set")?.clone();
-        // Load the process's page table, so the application can be loaded into its
-        // memory. Hold onto the previous PT, so we can revert to it once the
-        // application has been mapped into the process pt.
+        // Load the process's page table, so the application can be loaded into
+        // its memory. Hold onto the previous PT, so we can revert to it once
+        // the application has been mapped into the process pt.
         let outer_prev_page_table = {
             let pml4_frame = identify_pml4_frame(&pml4).context("could not get pml4 frame")?;
-            // Safety: the new page table maintains the same mappings for kernel space.
+            // Safety: the new page table maintains the same mappings for kernel
+            // space.
             unsafe { crate::PAGE_TABLES.lock().replace(pml4_frame) }
                 .context("at this point there should be a previous root pt")?
         };
 
-        // Safety: caller ensured the application is a valid ELF file representing an
-        // Oak Restricted Application.
+        // Safety: caller ensured the application is a valid ELF file
+        // representing an Oak Restricted Application.
         let entry = unsafe { elf_executeable.map_into_memory() };
 
-        // We've mapped the memory into the process page tables. Let's revert to the
-        // previous page table.
+        // We've mapped the memory into the process page tables. Let's revert to
+        // the previous page table.
         {
             let prev_page_table = outer_prev_page_table.level_4_table();
             let pml4_frame =
                 identify_pml4_frame(prev_page_table).context("could not get pml4 frame")?;
-            // Safety: the new page table maintains the same mappings for kernel space.
+            // Safety: the new page table maintains the same mappings for kernel
+            // space.
             unsafe { crate::PAGE_TABLES.lock().replace(pml4_frame) };
         }
         Ok(Self { pml4, entry })

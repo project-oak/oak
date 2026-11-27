@@ -159,8 +159,8 @@ pub extern "C" fn __llvm_libc_stdio_write(
     if buf.is_null() {
         return -1;
     }
-    // SAFETY: `buf` is non-null and the caller must guarantee it points to at least
-    // `size` initialized bytes.
+    // SAFETY: `buf` is non-null and the caller must guarantee it points to at
+    // least `size` initialized bytes.
     let data = unsafe { core::slice::from_raw_parts(buf, size) };
     match oak_restricted_kernel_interface::syscall::write(fd, data) {
         Ok(n) => n as isize,

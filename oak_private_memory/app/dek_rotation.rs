@@ -167,8 +167,8 @@ impl HeartbeatGuard {
 
         let task_handle = tokio::spawn(async move {
             let mut interval = tokio::time::interval(timing.heartbeat_interval);
-            // The first tick completes immediately; skip it so the first renewal
-            // comes one interval after the lock was acquired.
+            // The first tick completes immediately; skip it so the first
+            // renewal comes one interval after the lock was acquired.
             interval.tick().await;
             let mut last_renewed = Instant::now();
             loop {

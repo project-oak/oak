@@ -786,8 +786,8 @@ impl BootParams {
         if self.hdr.cmdline_size == 0 {
             Default::default()
         } else {
-            // Safety: Linux boot protocol expects the pointer to be valid, even if there
-            // are no args.
+            // Safety: Linux boot protocol expects the pointer to be valid, even
+            // if there are no args.
             unsafe { CStr::from_ptr(self.hdr.cmd_line_ptr as *const c_char) }
         }
     }

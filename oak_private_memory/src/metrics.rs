@@ -446,9 +446,10 @@ impl Metrics {
             .with_description("Number of failures enqueueing sessions for persistence.")
             .build();
 
-        // Admission-control metrics. Keep these ahead of the icing_* instruments:
-        // the host OTel->streamz bridge drops every instrument after the first one
-        // that fails to export, so earlier instruments are more robust.
+        // Admission-control metrics. Keep these ahead of the icing_*
+        // instruments: the host OTel->streamz bridge drops every instrument
+        // after the first one that fails to export, so earlier instruments are
+        // more robust.
         let session_rejected_low_memory = meter
             .u64_counter("session_rejected_low_memory")
             .with_description("Number of sessions rejected due to low memory.")
@@ -1326,7 +1327,8 @@ mod tests {
             ..Default::default()
         };
 
-        // This should not panic and should record UNKNOWN for the unsupported code.
+        // This should not panic and should record UNKNOWN for the unsupported
+        // code.
         metrics.record_icing_initialization_stats(&result_proto);
     }
 }

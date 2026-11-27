@@ -16,8 +16,9 @@
 
 """Module extensions for Rust toolchains."""
 
-load("@rules_rust//rust/private:repositories.bzl", "rust_repository_set")
-load("//bazel/rust:defs.bzl", "ENCLAVE_TARGET_CPU", "ENCLAVE_TARGET_FEATURES", "RUST_EDITION", "RUST_NIGHTLY_DATE", "RUST_SHA256S", "RUST_VERSIONS", "STDLIBS_SHA256", "SUPPORTED_HOST_TRIPLES", "SUPPORTED_RUST_COMPONENTS", "SUPPORTED_TARGET_TRIPLES")
+load("@rules_rust//rust/platform:triple_mappings.bzl", "triple_to_constraint_set")
+load("@rules_rust//rust/private:repositories.bzl", "rust_repository_set", "rustfmt_toolchain_tools_repository", "toolchain_repository_proxy")
+load("//bazel/rust:defs.bzl", "ENCLAVE_TARGET_CPU", "ENCLAVE_TARGET_FEATURES", "RUST_EDITION", "RUST_NIGHTLY_DATE", "RUST_NIGHTLY_VERSION", "RUST_SHA256S", "RUST_VERSIONS", "STDLIBS_SHA256", "SUPPORTED_HOST_TRIPLES", "SUPPORTED_RUST_COMPONENTS", "SUPPORTED_TARGET_TRIPLES")
 load("//bazel/rust:stdlibs.bzl", "stdlibs")
 
 def _ensure_hashes():
@@ -207,6 +208,26 @@ def _rust_toolchains_impl(_ctx):
         versions = RUST_VERSIONS,
         sha256s = RUST_SHA256S,
     )
+
+    # Rustfmt toolchains matching the active nightly date so Bazel's
+    # --config=rustfmt matches the Nix-provided rustfmt binary.
+    for name, exec_triple in [
+        ("oak_rustfmt_linux", "x86_64-unknown-linux-gnu"),
+        ("oak_rustfmt_darwin", "aarch64-apple-darwin"),
+    ]:
+        rustfmt_toolchain_tools_repository(
+            name = name + "_tools",
+            exec_triple = exec_triple,
+            sha256s = RUST_SHA256S,
+            version = RUST_NIGHTLY_VERSION,
+        )
+        toolchain_repository_proxy(
+            name = name,
+            exec_compatible_with = triple_to_constraint_set(exec_triple),
+            target_compatible_with = [],
+            toolchain = "@{}_tools//:rustfmt_toolchain".format(name),
+            toolchain_type = "@rules_rust//rust/rustfmt:toolchain_type",
+        )
 
     # Download rust std library sources
     stdlibs(

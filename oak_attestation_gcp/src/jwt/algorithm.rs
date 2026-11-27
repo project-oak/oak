@@ -37,9 +37,9 @@ impl CertificateAlgorithm {
             oid: const_oid::db::rfc5912::SHA_256_WITH_RSA_ENCRYPTION,
             parameters: Some(x509_cert::der::Any::null()),
         };
-        // TODO: b/426463266 - Validate that the certificate public key algorithm is
-        // compatible with the the signature algorithm (e.g. RSA key is
-        // compatible with SHA_256_WITH_RSA signature algorithm).
+        // TODO: b/426463266 - Validate that the certificate public key
+        // algorithm is compatible with the the signature algorithm (e.g. RSA
+        // key is compatible with SHA_256_WITH_RSA signature algorithm).
         let verifying_key = VerifyingKey::try_from(certificate)?;
         Ok(Self { verifying_key, algorithm, algorithm_type: AlgorithmType::Rs256 })
     }
@@ -75,7 +75,7 @@ impl VerifyingAlgorithm for CertificateAlgorithm {
             signed_data.as_bytes().into(),
             Signature::new(&self.algorithm, signature),
         );
-        self.verifying_key.verify(&info).map_err(|_| jwt::error::Error::InvalidSignature)?;
+        self.verifying_key.verify(info).map_err(|_| jwt::error::Error::InvalidSignature)?;
         Ok(true)
     }
 }

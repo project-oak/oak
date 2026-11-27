@@ -47,7 +47,8 @@ impl FileDescriptor for DerivedKeyDescriptor {
                 let data_as_slice = read_state.data.as_mut_slice();
                 let length = copy_max_slice(&data_as_slice[read_state.index..], buf);
 
-                // Destroy the data that was read, to ensure that it can only be read once.
+                // Destroy the data that was read, to ensure that it can only be
+                // read once.
                 let slice_to_read =
                     &mut data_as_slice[read_state.index..(read_state.index + length)];
                 slice_to_read.zeroize();
@@ -67,7 +68,8 @@ impl FileDescriptor for DerivedKeyDescriptor {
 
                 if buf.len() > data_as_slice[write_state.index..].len() {
                     // the key has a known size. If the app keeps writing to
-                    // this FD after it has written all of it, it's doing something wrong.
+                    // this FD after it has written all of it, it's doing
+                    // something wrong.
                     return Err(Errno::EINVAL);
                 }
 

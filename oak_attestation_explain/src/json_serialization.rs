@@ -61,10 +61,10 @@ macro_rules! json {
 }
 
 pub fn serialize_root_layer_data(instance: &RootLayerData) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let RootLayerData { report } = instance;
     match report {
         Some(root_layer_data::Report::SevSnp(instance)) => {
@@ -81,10 +81,10 @@ pub fn serialize_root_layer_data(instance: &RootLayerData) -> serde_json::Value 
 }
 
 pub fn serialize_amd_attestation_report(instance: &AmdAttestationReport) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let AmdAttestationReport {
         report_data,
         current_tcb,
@@ -117,10 +117,10 @@ pub fn serialize_amd_attestation_report(instance: &AmdAttestationReport) -> serd
 pub fn serialize_intel_tdx_attestation_report(
     instance: &IntelTdxAttestationReport,
 ) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let IntelTdxAttestationReport {
         report_data,
         tee_tcb_svn,
@@ -147,10 +147,10 @@ pub fn serialize_intel_tdx_attestation_report(
 }
 
 pub fn serialize_fake_attestation_report(instance: &FakeAttestationReport) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let FakeAttestationReport { report_data } = instance;
 
     json!({
@@ -159,10 +159,10 @@ pub fn serialize_fake_attestation_report(instance: &FakeAttestationReport) -> se
 }
 
 pub fn serialize_kernel_layer_data(instance: &KernelLayerData) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let KernelLayerData {
         kernel_image,
         kernel_setup_data,
@@ -183,10 +183,10 @@ pub fn serialize_kernel_layer_data(instance: &KernelLayerData) -> serde_json::Va
 }
 
 pub fn serialize_application_layer_data(instance: &ApplicationLayerData) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let ApplicationLayerData { binary, config } = instance;
 
     json!({
@@ -196,10 +196,10 @@ pub fn serialize_application_layer_data(instance: &ApplicationLayerData) -> serd
 }
 
 pub fn serialize_system_layer_data(instance: &SystemLayerData) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let SystemLayerData { system_image } = instance;
 
     json!({
@@ -208,10 +208,10 @@ pub fn serialize_system_layer_data(instance: &SystemLayerData) -> serde_json::Va
 }
 
 pub fn serialize_container_layer_data(instance: &ContainerLayerData) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let ContainerLayerData {
         bundle,
         config,
@@ -230,10 +230,10 @@ pub fn serialize_container_layer_data(instance: &ContainerLayerData) -> serde_js
 }
 
 pub fn serialize_event_data(instance: &EventData) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let EventData { event } = instance;
 
     json!({
@@ -244,10 +244,10 @@ pub fn serialize_event_data(instance: &EventData) -> serde_json::Value {
 pub fn serialize_oak_restricted_kernel_data(
     instance: &OakRestrictedKernelData,
 ) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let OakRestrictedKernelData { root_layer, kernel_layer, application_layer } = instance;
 
     json!({
@@ -258,10 +258,10 @@ pub fn serialize_oak_restricted_kernel_data(
 }
 
 pub fn serialize_oak_containers_data(instance: &OakContainersData) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let OakContainersData { root_layer, kernel_layer, system_layer, container_layer } = instance;
 
     json!({
@@ -273,10 +273,10 @@ pub fn serialize_oak_containers_data(instance: &OakContainersData) -> serde_json
 }
 
 pub fn serialize_cb_data(instance: &CbData) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let CbData { root_layer, layers } = instance;
 
     json!({
@@ -292,10 +292,10 @@ pub fn serialize_oak_standalone_data(instance: &OakStandaloneData) -> serde_json
 }
 
 pub fn serialize_extracted_evidence(instance: &ExtractedEvidence) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let ExtractedEvidence { evidence_values, encryption_public_key, signing_public_key } = instance;
 
     match evidence_values {
@@ -321,10 +321,10 @@ pub fn serialize_extracted_evidence(instance: &ExtractedEvidence) -> serde_json:
 }
 
 pub fn serialize_tcb_version(instance: &TcbVersion) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let TcbVersion { boot_loader, tee, snp, microcode, fmc } = instance;
     json!({
         "boot_loader": boot_loader,
@@ -336,10 +336,10 @@ pub fn serialize_tcb_version(instance: &TcbVersion) -> serde_json::Value {
 }
 
 pub fn serialize_tdx_tcb_svn(instance: &TdxTcbSvn) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let TdxTcbSvn {
         svn_0,
         svn_1,
@@ -379,10 +379,10 @@ pub fn serialize_tdx_tcb_svn(instance: &TdxTcbSvn) -> serde_json::Value {
 }
 
 pub fn serialize_raw_digest(instance: &RawDigest) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let RawDigest {
         psha2,
         #[allow(deprecated)]
@@ -484,10 +484,10 @@ fn serialize_duration_to_millis(duration: &Duration) -> serde_json::Value {
 fn serialize_verifying_key_set(instance: &VerifyingKeySet) -> serde_json::Value {
     let mut result = json!({});
 
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let VerifyingKeySet { keys, signed_timestamp } = instance;
 
     result["keys"] =
@@ -503,10 +503,10 @@ fn serialize_verifying_key_set(instance: &VerifyingKeySet) -> serde_json::Value 
 fn serialize_verifying_key_reference_value(
     instance: &VerifyingKeyReferenceValue,
 ) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let VerifyingKeyReferenceValue { r#type } = instance;
     match r#type {
         Some(verifying_key_reference_value::Type::Skip(instance)) => {
@@ -530,10 +530,10 @@ fn serialize_pes_reference_value(_instance: &PesReferenceValue) -> serde_json::V
 }
 
 fn serialize_tlog_reference_values(instance: &TLogReferenceValues) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let TLogReferenceValues { strategy, rekor, c2sp, pes } = instance;
     let mut result = json!({});
 
@@ -572,10 +572,10 @@ fn serialize_claim(instance: &Claim) -> serde_json::Value {
 }
 
 fn serialize_claim_reference_value(instance: &ClaimReferenceValue) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     #[allow(deprecated)]
     let ClaimReferenceValue { claim_types, claims } = instance;
     json!({
@@ -587,10 +587,10 @@ fn serialize_claim_reference_value(instance: &ClaimReferenceValue) -> serde_json
 pub fn serialize_endorsement_reference_value(
     instance: &EndorsementReferenceValue,
 ) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     #[allow(deprecated)]
     let EndorsementReferenceValue { endorser, required_claims, rekor, tlog } = instance;
     json!({
@@ -649,10 +649,10 @@ pub fn serialize_pes_endorsement_reference_value(
 }
 
 pub fn serialize_binary_reference_value(instance: &BinaryReferenceValue) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let BinaryReferenceValue { r#type } = instance;
     match r#type {
         Some(binary_reference_value::Type::Skip(instance)) => {
@@ -672,10 +672,10 @@ pub fn serialize_binary_reference_value(instance: &BinaryReferenceValue) -> serd
 }
 
 pub fn serialize_mpm_reference_value(instance: &MpmReferenceValue) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let MpmReferenceValue { r#type } = instance;
     match r#type {
         Some(mpm_reference_value::Type::Skip(instance)) => {
@@ -695,10 +695,10 @@ pub fn serialize_mpm_reference_value(instance: &MpmReferenceValue) -> serde_json
 }
 
 pub fn serialize_kernel_digests(instance: &KernelDigests) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let KernelDigests { image, setup_data } = instance;
     json!({
         "image":  image.as_ref().map(serialize_digests),
@@ -709,10 +709,10 @@ pub fn serialize_kernel_digests(instance: &KernelDigests) -> serde_json::Value {
 pub fn serialize_kernel_binary_reference_value(
     instance: &KernelBinaryReferenceValue,
 ) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let KernelBinaryReferenceValue { r#type } = instance;
     match r#type {
         Some(kernel_binary_reference_value::Type::Skip(instance)) => {
@@ -741,28 +741,28 @@ pub fn serialize_certificate_authority_reference_value(
 }
 
 pub fn serialize_regex(instance: &Regex) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let Regex { value } = instance;
     json!(value)
 }
 
 pub fn serialize_string_literals(instance: &StringLiterals) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let StringLiterals { value } = instance;
     json!(value)
 }
 
 pub fn serialize_text_reference_value(instance: &TextReferenceValue) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let TextReferenceValue { r#type } = instance;
     match r#type {
         Some(text_reference_value::Type::Skip(instance)) => {
@@ -787,10 +787,10 @@ pub fn serialize_text_reference_value(instance: &TextReferenceValue) -> serde_js
 pub fn serialize_tcb_version_reference_value(
     instance: &TcbVersionReferenceValue,
 ) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let TcbVersionReferenceValue { r#type } = instance;
     match r#type {
         Some(tcb_version_reference_value::Type::Skip(instance)) => {
@@ -806,10 +806,10 @@ pub fn serialize_tcb_version_reference_value(
 pub fn serialize_tdx_tcb_svn_reference_value(
     instance: &TdxTcbSvnReferenceValue,
 ) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let TdxTcbSvnReferenceValue { r#type } = instance;
     match r#type {
         Some(tdx_tcb_svn_reference_value::Type::Skip(instance)) => {
@@ -825,10 +825,10 @@ pub fn serialize_tdx_tcb_svn_reference_value(
 pub fn serialize_root_layer_reference_values(
     instance: &RootLayerReferenceValues,
 ) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let RootLayerReferenceValues { amd_sev, intel_tdx, insecure } = instance;
     json!({
         "amd_sev":  amd_sev.as_ref().map(serialize_amd_sev_reference_values),
@@ -838,10 +838,10 @@ pub fn serialize_root_layer_reference_values(
 }
 
 pub fn serialize_amd_sev_reference_values(instance: &AmdSevReferenceValues) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     #[allow(deprecated)]
     let AmdSevReferenceValues {
         min_tcb_version,
@@ -888,19 +888,19 @@ pub fn serialize_insecure_reference_values(
 }
 
 pub fn serialize_digests(instance: &Digests) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let Digests { digests } = instance;
     json!(digests.iter().map(serialize_raw_digest).collect::<Vec<serde_json::Value>>())
 }
 
 pub fn serialize_mpm_version_ids(instance: &MpmVersionIds) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let MpmVersionIds { versions } = instance;
     json!(versions.iter().map(|v| json!(v)).collect::<Vec<serde_json::Value>>())
 }
@@ -908,10 +908,10 @@ pub fn serialize_mpm_version_ids(instance: &MpmVersionIds) -> serde_json::Value 
 pub fn serialize_kernel_layer_reference_values(
     instance: &KernelLayerReferenceValues,
 ) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let KernelLayerReferenceValues { kernel, kernel_cmd_line_text, init_ram_fs, memory_map, acpi } =
         instance;
     json!({
@@ -926,10 +926,10 @@ pub fn serialize_kernel_layer_reference_values(
 pub fn serialize_system_layer_reference_values(
     instance: &SystemLayerReferenceValues,
 ) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let SystemLayerReferenceValues { system_image } = instance;
     json!({
         "system_image":  system_image.as_ref().map(serialize_binary_reference_value),
@@ -939,10 +939,10 @@ pub fn serialize_system_layer_reference_values(
 pub fn serialize_application_layer_reference_values(
     instance: &ApplicationLayerReferenceValues,
 ) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let ApplicationLayerReferenceValues { binary, configuration } = instance;
     json!({
         "binary": binary.as_ref().map(serialize_binary_reference_value),
@@ -953,10 +953,10 @@ pub fn serialize_application_layer_reference_values(
 pub fn serialize_container_layer_reference_values(
     instance: &ContainerLayerReferenceValues,
 ) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let ContainerLayerReferenceValues { binary, configuration } = instance;
     json!({
         "binary":  binary.as_ref().map(serialize_binary_reference_value),
@@ -965,10 +965,10 @@ pub fn serialize_container_layer_reference_values(
 }
 
 pub fn serialize_event_reference_values(instance: &EventReferenceValues) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let EventReferenceValues { event } = instance;
     json!({
         "event":  event.as_ref().map(serialize_binary_reference_value),
@@ -1001,10 +1001,10 @@ pub fn serialize_oak_containers_reference_values(
 }
 
 pub fn serialize_cb_reference_values(instance: &CbReferenceValues) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let CbReferenceValues { root_layer, layers } = instance;
     json!({
         "root_layer":  root_layer.as_ref().map(serialize_root_layer_reference_values),
@@ -1107,10 +1107,10 @@ pub fn serialize_cosign_reference_values(instance: &CosignReferenceValues) -> se
 }
 
 pub fn serialize_reference_values(instance: &ReferenceValues) -> serde_json::Value {
-    // Exhaustive destructuring (e.g., without ", ..") ensures this function handles
-    // all fields. If a new field is added to the struct, this code won't
-    // compile unless this destructuring operation is updated, thereby reminding us
-    // to keep the serialization in sync manually.
+    // Exhaustive destructuring (e.g., without ", ..") ensures this function
+    // handles all fields. If a new field is added to the struct, this code
+    // won't compile unless this destructuring operation is updated, thereby
+    // reminding us to keep the serialization in sync manually.
     let ReferenceValues { r#type } = instance;
     match r#type {
         Some(reference_values::Type::OakRestrictedKernel(instance)) => {

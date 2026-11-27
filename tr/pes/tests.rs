@@ -770,7 +770,8 @@ fn build_test_time_stamp_token_der(
 
     use crate::time_stamp_token::verification_tests::{encode_signed_data, make_attr};
 
-    // 1. Build TSTInfo (using SHA-384 for messageImprint like PES SimpleTsaClient).
+    // 1. Build TSTInfo (using SHA-384 for messageImprint like PES
+    //    SimpleTsaClient).
     let imprint_hash = Sha384::from_contents(pes_signature);
     let tst_info = time_stamp_token::TstInfo {
         version: 1,
@@ -790,7 +791,8 @@ fn build_test_time_stamp_token_der(
     let tst_info_der = tst_info.to_der().unwrap();
 
     // 2. Build SignedAttributes (content-type = id-ct-TSTInfo, message-digest =
-    //    SHA-256(tst_info_der), id-aa-signingCertificateV2 = SHA-256(signer_cert)).
+    //    SHA-256(tst_info_der), id-aa-signingCertificateV2 =
+    //    SHA-256(signer_cert)).
     let tst_digest = Sha256::from_contents(&tst_info_der);
     let signer_cert_der = certs[0].to_der().unwrap();
     let signer_cert_digest = Sha256::from_contents(&signer_cert_der);
@@ -1269,8 +1271,8 @@ fn test_verify_time_stamp_token_fails_missing_time_stamping_eku() {
         Ok(())
     );
 
-    // Signer cert without ExtendedKeyUsage or with non-critical ExtendedKeyUsage
-    // fails per RFC 3161 Section 2.3.
+    // Signer cert without ExtendedKeyUsage or with non-critical
+    // ExtendedKeyUsage fails per RFC 3161 Section 2.3.
     for bad_exts in [
         vec![base_bc_ext.clone()],
         vec![base_bc_ext, make_ext(false, &ExtendedKeyUsage(vec![ID_KP_TIME_STAMPING]))],
@@ -1442,8 +1444,9 @@ fn test_verify_time_stamp_token_backtracks_across_cross_signed_intermediate() {
         Err(time_stamp_token::TimeStampTokenError::UntrustedCertificateChain)
     );
 
-    // Place the dead-end cross-signed intermediate before the valid intermediate;
-    // chain discovery backtracks and succeeds via pki.intermediate_cert.
+    // Place the dead-end cross-signed intermediate before the valid
+    // intermediate; chain discovery backtracks and succeeds via
+    // pki.intermediate_cert.
     let token_der = build_test_time_stamp_token_der(
         &pes_signature,
         make_instant!("2026-06-15T12:00:00Z"),
@@ -1766,8 +1769,8 @@ fn test_verify_pes_confirmation_multiple_time_stamp_tokens_all_invalid_fails() {
     let tsa_ref_value = make_tsa_ref_value(pki.root_cert.to_der().unwrap());
 
     let pes_sig_bytes = extract_pes_signature_bytes(&pes_confirmation_bytes);
-    // Token 0 is valid against the TSA chain (2026-01-01..2028-01-01) and covers
-    // the PES signature, but its genTime precedes the PES certificate's
+    // Token 0 is valid against the TSA chain (2026-01-01..2028-01-01) and
+    // covers the PES signature, but its genTime precedes the PES certificate's
     // notBefore (2026-05-07T15:52:37Z), so it fails with
     // IssuanceTimeOutsidePesCertValidity.
     let invalid_token_1 = build_test_time_stamp_token_der(
@@ -1946,8 +1949,8 @@ fn test_verify_pes_confirmation_tsa_verification() {
         skip_result.err()
     );
 
-    // Verifying a confirmation missing timeStampToken when tsa_ref_value selects
-    // time_stamp_token fails with MissingTimeStampToken.
+    // Verifying a confirmation missing timeStampToken when tsa_ref_value
+    // selects time_stamp_token fails with MissingTimeStampToken.
     let missing_token_err = verify_pes_confirmation(
         &pes_confirmation_bytes,
         &pes_key_set,
@@ -2214,13 +2217,13 @@ fn test_verify_pes_endorsement_with_globalsign_token_fails_mismatched_signatures
     let certs = signed_data.certificates.as_ref().unwrap();
     assert_eq!(certs.len(), 4);
     assert_eq!(certs[3].tbs_certificate.subject, certs[3].tbs_certificate.issuer);
-    // Extract GlobalSign Root CA - R6 (`certs[3]`) from the fixture to use as the
-    // trusted root anchor in `TsaReferenceValue`.
+    // Extract GlobalSign Root CA - R6 (`certs[3]`) from the fixture to use as
+    // the trusted root anchor in `TsaReferenceValue`.
     let tsa_ref_value = make_tsa_ref_value(certs[3].to_der().unwrap());
 
     // Also construct a variant of the GlobalSign token with the root CA removed
-    // from `SignedData.certificates` so root resolution must come exclusively from
-    // `tsa_ref_value`.
+    // from `SignedData.certificates` so root resolution must come exclusively
+    // from `tsa_ref_value`.
     let mut sd_without_bundled_root = signed_data.clone();
     sd_without_bundled_root.certificates = Some(certs[..3].to_vec());
     let token_without_bundled_root_der = encode_signed_data(&sd_without_bundled_root);
@@ -2244,10 +2247,11 @@ fn test_verify_pes_endorsement_with_globalsign_token_fails_mismatched_signatures
         let confirmation_with_token =
             attach_time_stamp_tokens(&pes_confirmation_bytes, &[token_der]);
 
-        // Verify via both `verify_pes_confirmation` and `verify_pes_endorsement`:
-        // all GlobalSign CMS signature, EKU, certificate chain (against GlobalSign
-        // Root CA - R6), and PES certificate validity window checks pass, and
-        // validation fails at the final step due to mismatched signature imprint.
+        // Verify via both `verify_pes_confirmation` and
+        // `verify_pes_endorsement`: all GlobalSign CMS signature, EKU,
+        // certificate chain (against GlobalSign Root CA - R6), and PES
+        // certificate validity window checks pass, and validation fails at the
+        // final step due to mismatched signature imprint.
         let confirmation_err = verify_pes_confirmation(
             &confirmation_with_token,
             &pes_key_set,
@@ -2276,10 +2280,10 @@ fn test_verify_pes_endorsement_with_globalsign_token_fails_mismatched_signatures
         );
     }
 
-    // Even though `globalsign_token_der` bundles the self-signed GlobalSign Root
-    // CA - R6 in `SignedData.certificates`, trusting a different root CA rejects
-    // the token with UntrustedCertificateChain rather than implicitly trusting
-    // the bundled root.
+    // Even though `globalsign_token_der` bundles the self-signed GlobalSign
+    // Root CA - R6 in `SignedData.certificates`, trusting a different root CA
+    // rejects the token with UntrustedCertificateChain rather than implicitly
+    // trusting the bundled root.
     let untrusted_pki = build_test_tsa_pki();
     let untrusted_tsa_ref = make_tsa_ref_value(untrusted_pki.root_cert.to_der().unwrap());
     let untrusted_ref_value =

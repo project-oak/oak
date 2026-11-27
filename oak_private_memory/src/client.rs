@@ -621,7 +621,8 @@ impl PrivateMemoryTlsClient {
 
         let transport = TlsFrameTransport { tx, rx };
 
-        // Wrap transport temporarily to resolve lifetime issues with async closures.
+        // Wrap transport temporarily to resolve lifetime issues with async
+        // closures.
         let shared_transport = Arc::new(Mutex::new(transport));
 
         // Let the oak_session_tls helper handle the entire handshake.
@@ -644,7 +645,8 @@ impl PrivateMemoryTlsClient {
 
         log::info!("TLS handshake completed");
 
-        // Recover exclusive ownership of the transport to continue app data logic.
+        // Recover exclusive ownership of the transport to continue app data
+        // logic.
         let transport =
             Arc::into_inner(shared_transport).expect("transport has multiple owners").into_inner();
 

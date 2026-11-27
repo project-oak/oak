@@ -38,8 +38,8 @@ pub struct EndorsedEvidenceAssertionGenerator {
     attester: Arc<dyn Attester>,
     // Endorser provides the endorsements for the evidence.
     endorser: Arc<dyn Endorser>,
-    // The private counterpart of the key contained in the evidence allow signing of the arbitrary
-    // data.
+    // The private counterpart of the key contained in the evidence allow
+    // signing of the arbitrary data.
     signer: Arc<dyn Signer>,
 }
 
@@ -54,11 +54,12 @@ impl EndorsedEvidenceAssertionGenerator {
 }
 
 impl AssertionGenerator for EndorsedEvidenceAssertionGenerator {
-    // Legacy asserters use a different evidence model where the asserted data can
-    // have complex structure (e.g., multiple application keys) and is defined as a
-    // part of the evidence, so the callers don't have a control over it. For that
-    // reason the symmetric verifier uses [`CompatAssertedDataExtractor`] to
-    // identify the particular piece of the asserted data that is being verified.
+    // Legacy asserters use a different evidence model where the asserted data
+    // can have complex structure (e.g., multiple application keys) and is
+    // defined as a part of the evidence, so the callers don't have a control
+    // over it. For that reason the symmetric verifier uses
+    // [`CompatAssertedDataExtractor`] to identify the particular piece of the
+    // asserted data that is being verified.
     fn generate(&self, data: &[u8]) -> Result<Assertion, AssertionGeneratorError> {
         let evidence = self.attester.quote()?;
         let endorsements = self.endorser.endorse(Some(&evidence))?;

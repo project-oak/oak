@@ -260,8 +260,9 @@ impl<'a> TableContents<'a> for AmlTable {
             .unwrap()
             .translate_physical(PhysAddr::new(self.address as u64))
             .unwrap();
-        // Safety: this address was specified in the ACPI tables by the firmware, so if
-        // the tables are correct and verified to be within ACPI memory, this is safe.
+        // Safety: this address was specified in the ACPI tables by the
+        // firmware, so if the tables are correct and verified to be within ACPI
+        // memory, this is safe.
         unsafe { core::slice::from_raw_parts(virt_addr.as_ptr(), self.length as usize) }
     }
 }
@@ -317,7 +318,8 @@ impl AcpiDevice {
         let hid = self.invoke("_HID", ctx);
 
         if let Ok(hid) = hid {
-            // If the name is an integer, it's a compressed EISA identifier (yes, really).
+            // If the name is an integer, it's a compressed EISA identifier
+            // (yes, really).
             let hid = match hid {
                 AmlValue::String(s) => Ok(s),
                 AmlValue::Integer(i) => name_from_eisa_id(i),
@@ -463,9 +465,9 @@ fn find_acpi_tables<'a>(params: &'a BootParams) -> Result<AcpiTables<Handler<'a>
         );
     }
 
-    // Safety: the EBDA area will be mapped and valid, so this is memory-safe, but
-    // we're still searching 1 KiB of memory for the signature that may not be
-    // there or match some random garbage.
+    // Safety: the EBDA area will be mapped and valid, so this is memory-safe,
+    // but we're still searching 1 KiB of memory for the signature that may not
+    // be there or match some random garbage.
     unsafe { AcpiTables::search_for_rsdp_bios(handler) }
         .map_err(|err| anyhow!("failed to load ACPI tables from EBDA: {:?}", err))
 }

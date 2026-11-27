@@ -51,8 +51,9 @@ impl UntrustedApp {
                 TrustedApplicationAddress::VirtioVsock(trusted_app_address) => {
                     // The common URI scheme would be `vsock:cid:port` (see
                     // https://grpc.github.io/grpc/cpp/md_doc_naming.html), but this is not palatable
-                    // to the URI class in Rust. The URL is ignored anyway as we're going to
-                    // override the connector so it doesn't matter what we pass in there.
+                    // to the URI class in Rust. The URL is ignored anyway as
+                    // we're going to override the connector so it doesn't
+                    // matter what we pass in there.
                     Endpoint::from_shared(format!(
                         "vsock://{}:{}",
                         trusted_app_address.cid(),

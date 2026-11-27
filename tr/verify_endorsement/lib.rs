@@ -439,7 +439,8 @@ fn compare_endorser_public_key(log_entry: &LogEntry, key: &VerifyingKey) -> anyh
     match key.r#type() {
         KeyType::Undefined => anyhow::bail!("Undefined key type"),
         KeyType::EcdsaP256Sha256 => log_entry.compare_public_key(&key.raw),
-        // TODO: b/485485449 - Support RSA keys when implementing PES verification.
+        // TODO: b/485485449 - Support RSA keys when implementing PES
+        // verification.
         KeyType::RsaSha2256 => anyhow::bail!("RSA keys are not supported yet"),
     }
 }
@@ -669,7 +670,8 @@ mod tests {
             SigningKey::Ed25519(ed25519_dalek::SigningKey::from_bytes(&[42u8; 32])),
         );
 
-        // Build a proof over `other`, then swap in `e`'s entry as the extra data.
+        // Build a proof over `other`, then swap in `e`'s entry as the extra
+        // data.
         let (proof_text, vkey) = make_test_tlog_proof(&other.entry, origin, &log_key);
         let mut proof = TLogProof::parse(&proof_text).unwrap();
         proof.extra_data = Some(e.entry.clone());
@@ -820,7 +822,8 @@ mod tests {
     fn verify_tlog_skip_succeeds_even_with_invalid_data() {
         let tlog = create_tlog_reference_values(
             t_log_reference_values::Strategy::Skip(SkipVerification {}),
-            // Populate invalid Rekor + C2SP refs to prove they are truly skipped.
+            // Populate invalid Rekor + C2SP refs to prove they are truly
+            // skipped.
             Some(make_dummy_rekor_key()),
             Some("bogus policy".into()),
         );

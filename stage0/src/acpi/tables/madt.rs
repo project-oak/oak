@@ -77,8 +77,9 @@ pub struct Madt {
     /// Multiple APIC flags.
     flags: MadtFlags,
 
-    // This is followed by a dynamic number of variable-length interrupt controller structures,
-    // which unfortunately can't be expressed in safe Rust. See ControllerHeader below.
+    // This is followed by a dynamic number of variable-length interrupt
+    // controller structures, which unfortunately can't be expressed in safe
+    // Rust. See ControllerHeader below.
     data: [u8],
 }
 
@@ -107,8 +108,9 @@ impl Debug for Madt {
 #[derive(Copy, Clone, Debug, FromBytes, IntoBytes, Immutable, KnownLayout)]
 #[repr(C, packed)]
 pub struct ControllerHeader<T> {
-    // There's only 17 possible types, the rest of the range is reserved. We need
-    // to use u8 (not enum) as we use this structure to parse existing memory.
+    // There's only 17 possible types, the rest of the range is reserved. We
+    // need to use u8 (not enum) as we use this structure to parse existing
+    // memory.
     pub structure_type: T,
     len: u8,
 }
@@ -221,8 +223,8 @@ impl AcpiTable for Madt {
     type Signature = Signature;
 
     fn try_from_bytes(buf: &[u8]) -> Result<(&Self, &[u8])> {
-        // As `Madt` is `?Sized`, we can't just do `size_of()` here. The basic MADT size
-        // is the size of the header + the two `u32` fields.
+        // As `Madt` is `?Sized`, we can't just do `size_of()` here. The basic
+        // MADT size is the size of the header + the two `u32` fields.
         // Hopefully there is a better way to do this.
         const MADT_SIZE: usize = size_of::<DescriptionHeader<Signature>>() + 4 + 4;
         // First, try to parse the header.
@@ -283,10 +285,10 @@ impl Madt {
             creator_id: 0,
             creator_revision: 0,
         };
-        // For now, we can't call `header.update_checksum()` here as that uses unsafe
-        // code that references `length` and would read beyond the buffer. However, as
-        // the zeroes in the entries slice won't change the checksum, for now we can do
-        // it by hand here.
+        // For now, we can't call `header.update_checksum()` here as that uses
+        // unsafe code that references `length` and would read beyond the
+        // buffer. However, as the zeroes in the entries slice won't change the
+        // checksum, for now we can do it by hand here.
         header.checksum = header
             .checksum
             .wrapping_sub(header.as_bytes().iter().fold(0u8, |lhs, &rhs| lhs.wrapping_add(rhs)));
@@ -301,8 +303,8 @@ impl Madt {
         let (madt, suffix) = Self::try_from_bytes_mut(buf.as_mut_bytes()).unwrap();
         assert!(suffix.is_empty());
 
-        // Safety: the memory was leaked from a Box; the pointer does not change, and
-        // the size does not change.
+        // Safety: the memory was leaked from a Box; the pointer does not
+        // change, and the size does not change.
         unsafe { Box::from_raw_in(madt, alloc) }
     }
 
@@ -416,9 +418,9 @@ impl<'a> Iterator for MadtIterator<'a> {
             header.len as usize
         };
 
-        // If the MADT has some zeroed space at the end, then we'll land somewhere that
-        // reports a 0-length header. The following clause prevents falling in
-        // an infinite loop in that case.
+        // If the MADT has some zeroed space at the end, then we'll land
+        // somewhere that reports a 0-length header. The following clause
+        // prevents falling in an infinite loop in that case.
         if len == 0 {
             return None; // Prevent infinite interation.
         }
@@ -447,9 +449,9 @@ impl<'a> Iterator for MadtIterMut<'a> {
             header.len as usize
         };
 
-        // If the MADT has some zeroed space at the end, then we'll land somewhere that
-        // reports a 0-length header. The following clause prevents falling in
-        // an infinite loop in that case.
+        // If the MADT has some zeroed space at the end, then we'll land
+        // somewhere that reports a 0-length header. The following clause
+        // prevents falling in an infinite loop in that case.
         if len == 0 {
             return None; // Prevent infinite interation.
         }
@@ -645,14 +647,15 @@ mod tests {
             std::alloc::Global,
         );
 
-        // Spot-check that the fields that we expect to stay the same are indeed the
-        // same.
+        // Spot-check that the fields that we expect to stay the same are indeed
+        // the same.
         assert_that!(new_madt.header.oem_id, eq(&madt.header.oem_id[..]));
         assert_that!(new_madt.header.revision, eq(madt.header.revision));
         assert_that!(new_madt.local_apic_address, eq(madt.local_apic_address));
 
-        // Strictly speaking, we're only interested that new_madt.data is contained
-        // within new_madt.data, but there is no convenient way to check that.
+        // Strictly speaking, we're only interested that new_madt.data is
+        // contained within new_madt.data, but there is no convenient way to
+        // check that.
         assert!(new_madt.data.starts_with(&madt.data));
 
         let mp_wakeup = new_madt.get_controller_structure::<MultiprocessorWakeup>().unwrap();

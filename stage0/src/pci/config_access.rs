@@ -47,27 +47,29 @@ impl CAM {
 
 impl ConfigAccess for CAM {
     fn read(&mut self, address: Bdf, offset: u8) -> Result<u32, &'static str> {
-        // Address register implemented per Section 3.2.2.3.2 of PCI spec, Rev 3.0.
+        // Address register implemented per Section 3.2.2.3.2 of PCI spec, Rev
+        // 3.0.
         let value =
             (1u32 << 31) | ((Into::<u16>::into(address) as u32) << 8) | ((offset as u32) << 2);
-        // Safety: PCI_PORT_CONFIGURATION_SPACE_ADDRESS is a well-known port and should
-        // be safe to write to even if we don't have a PCI bus.
+        // Safety: PCI_PORT_CONFIGURATION_SPACE_ADDRESS is a well-known port and
+        // should be safe to write to even if we don't have a PCI bus.
         unsafe { self.address_port.try_write(value) }?;
-        // Safety: PCI_PORT_CONFIGURATION_SPACE_DATA is a well-known port and should
-        // be safe to read from even if we don't have a PCI bus (it'll return
-        // 0xFFFFFFFF)
+        // Safety: PCI_PORT_CONFIGURATION_SPACE_DATA is a well-known port and
+        // should be safe to read from even if we don't have a PCI bus (it'll
+        // return 0xFFFFFFFF)
         unsafe { self.data_port.try_read() }
     }
 
     fn write(&mut self, address: Bdf, offset: u8, value: u32) -> Result<(), &'static str> {
-        // Address register implemented per Section 3.2.2.3.2 of PCI spec, Rev 3.0.
+        // Address register implemented per Section 3.2.2.3.2 of PCI spec, Rev
+        // 3.0.
         let address =
             (1u32 << 31) | ((Into::<u16>::into(address) as u32) << 8) | ((offset as u32) << 2);
-        // Safety: PCI_PORT_CONFIGURATION_SPACE_ADDRESS is a well-known port and should
-        // be safe to write to even if we don't have a PCI bus.
+        // Safety: PCI_PORT_CONFIGURATION_SPACE_ADDRESS is a well-known port and
+        // should be safe to write to even if we don't have a PCI bus.
         unsafe { self.address_port.try_write(address) }?;
-        // Safety: PCI_PORT_CONFIGURATION_SPACE_DATA is a well-known port and should
-        // be safe to write to even if we don't have a PCI bus.
+        // Safety: PCI_PORT_CONFIGURATION_SPACE_DATA is a well-known port and
+        // should be safe to write to even if we don't have a PCI bus.
         unsafe { self.data_port.try_write(value) }
     }
 }

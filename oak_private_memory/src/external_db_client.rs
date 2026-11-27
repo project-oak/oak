@@ -392,7 +392,8 @@ impl DataBlobHandler for ExternalDbClient {
         id: Option<BlobId>,
     ) -> anyhow::Result<BlobId> {
         let id = id.unwrap_or_else(|| data_blob.id.clone());
-        // Ensure the DataBlob has the correct ID if it was generated or overridden.
+        // Ensure the DataBlob has the correct ID if it was generated or
+        // overridden.
         let data_blob_with_id = DataBlob { id: id.clone(), blob: data_blob.blob };
         let db_response = self
             .write_unencrypted_data_blob(WriteUnencryptedDataBlobRequest {

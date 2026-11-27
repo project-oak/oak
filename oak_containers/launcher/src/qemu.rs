@@ -180,18 +180,19 @@ impl Qemu {
         cmd.stdin(Stdio::null());
         cmd.stdout(Stdio::inherit());
 
-        // Extract the raw file descriptor numbers from the streams before passing them
-        // to the child process, since that takes ownership of them.
+        // Extract the raw file descriptor numbers from the streams before
+        // passing them to the child process, since that takes ownership of
+        // them.
         let guest_socket_fd = guest_socket.as_raw_fd();
 
         cmd.preserved_fds(vec![guest_socket.into()]);
 
         // Construct the command-line arguments for `qemu`.
         cmd.arg("-enable-kvm");
-        // Needed to expose advanced CPU features. Specifically RDRAND which is required
-        // for remote attestation.
-        // We also cap the physical address bits to 46 to avoid issues with newer
-        // machines that may use 5-level paging.
+        // Needed to expose advanced CPU features. Specifically RDRAND which is
+        // required for remote attestation.
+        // We also cap the physical address bits to 46 to avoid issues with
+        // newer machines that may use 5-level paging.
         cmd.args(["-cpu", "host,host-phys-bits-limit=46"]);
         // Set memory size if given.
         if let Some(ref memory_size) = params.memory_size {
@@ -202,12 +203,14 @@ impl Qemu {
         // Disable a bunch of hardware we don't need.
         cmd.arg("-nodefaults");
         cmd.arg("-nographic");
-        // If the VM restarts, don't restart it (we're not expecting any restarts so any
-        // restart should be treated as a failure)
+        // If the VM restarts, don't restart it (we're not expecting any
+        // restarts so any restart should be treated as a failure)
         cmd.arg("-no-reboot");
-        // Use the `microvm` machine as the basis, and ensure ACPI and PCIe are enabled.
+        // Use the `microvm` machine as the basis, and ensure ACPI and PCIe are
+        // enabled.
         let microvm_common = "microvm,acpi=on,pcie=on".to_string();
-        // SEV, SEV-ES, SEV-SNP VMs need confidential guest support and private memory.
+        // SEV, SEV-ES, SEV-SNP VMs need confidential guest support and private
+        // memory.
         let sev_machine_suffix = ",confidential-guest-support=sev0,memory-backend=ram1";
         // Definition of the private memory.
         let sev_common_object = format!(
@@ -271,8 +274,8 @@ impl Qemu {
             cmd.args(["-chardev", format!("socket,id=consock,fd={guest_socket_fd}").as_str()]);
             cmd.args(["-serial", "chardev:consock"]);
         }
-        // Set up the networking. `rombar=0` is so that QEMU wouldn't bother with the
-        // `efi-virtio.rom` file, as we're not using EFI anyway.
+        // Set up the networking. `rombar=0` is so that QEMU wouldn't bother
+        // with the `efi-virtio.rom` file, as we're not using EFI anyway.
         let netdev_rules = match network {
             Network::Proxy {
                 launcher_service_port,
@@ -312,8 +315,9 @@ impl Qemu {
                 "script=no".to_string(),
             ],
             Network::None { .. } => {
-                // Create a fake network interface just to placate systemd. We don't set up any
-                // forwarding rules so this interface can't be used for anything meaningful.
+                // Create a fake network interface just to placate systemd. We
+                // don't set up any forwarding rules so this interface can't be
+                // used for anything meaningful.
                 vec!["user".to_string(), "id=netdev".to_string()]
             }
         };
@@ -324,12 +328,12 @@ impl Qemu {
             &format!("virtio-net-pci,disable-legacy=on,iommu_platform=true,netdev=netdev,romfile=,mac={}", network.guest_eth0_mac()),
         ]);
 
-        // The CID needs to be globally unique, so we default to the current thread ID
-        // (which should be unique on the system). This may have interesting
-        // interactions with async code though: if you start two VMMs in the same
-        // thread, it won't work. But we don't really have any other good sources of
-        // globally unique identifiers available for us, and starting multiple VMMs in
-        // one thread should be uncommon.
+        // The CID needs to be globally unique, so we default to the current
+        // thread ID (which should be unique on the system). This may have
+        // interesting interactions with async code though: if you start two
+        // VMMs in the same thread, it won't work. But we don't really have any
+        // other good sources of globally unique identifiers available for us,
+        // and starting multiple VMMs in one thread should be uncommon.
         let virtio_guest_cid = params
             .virtio_guest_cid
             .unwrap_or_else(|| nix::unistd::gettid().as_raw().unsigned_abs());
@@ -346,7 +350,7 @@ impl Qemu {
         let ramdrive_size = params.ramdrive_size;
 
         let mut cmdline = vec![
-            params.telnet_console.map_or_else(|| "", |_| "debug").to_string(),
+            params.telnet_console.map_or("", |_| "debug").to_string(),
             "console=ttyS0".to_string(),
             "panic=-1".to_string(),
             "brd.rd_nr=1".to_string(),

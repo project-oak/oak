@@ -119,10 +119,10 @@ async fn extend_at(rtmrs_path: &Path, index: RTMR, data: [u8; 48]) -> anyhow::Re
     // The corresponding directory exists and index file is ready
     // Next, write to the digest file. Must be a 384-bit data for TDX.
     //
-    // configfs only buffers writes to the `digest` binary attribute. The RTMR is
-    // extended when the file is closed and the result of that is discarded, so
-    // a failed extend (e.g. a busy TDCALL) is not reported by the write. Read the
-    // RTMR back and compare it with the expected value instead.
+    // configfs only buffers writes to the `digest` binary attribute. The RTMR
+    // is extended when the file is closed and the result of that is discarded,
+    // so a failed extend (e.g. a busy TDCALL) is not reported by the write.
+    // Read the RTMR back and compare it with the expected value instead.
     let digest_path = rtmr_dir.join("digest");
     let initial = read_digest(&digest_path).await?;
     let expected = Sha384::new().chain_update(&initial).chain_update(data).finalize().to_vec();
@@ -180,8 +180,9 @@ mod tests {
         let rtmrs = tempfile::tempdir()?;
         let rtmr_dir = rtmrs.path().join("rtmrs2");
         fs::create_dir(&rtmr_dir)?;
-        // Already holds the written data, so it keeps its value after the write,
-        // like an RTMR whose extend failed when configfs released the file.
+        // Already holds the written data, so it keeps its value after the
+        // write, like an RTMR whose extend failed when configfs released the
+        // file.
         fs::write(rtmr_dir.join("digest"), DATA)?;
 
         expect_that!(extend_at(rtmrs.path(), RTMR::RTMR2, DATA).await, err(anything()));

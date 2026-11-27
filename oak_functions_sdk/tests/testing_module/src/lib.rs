@@ -33,15 +33,17 @@ pub extern "C" fn main() {
         }
         "BLACKHOLE" => {
             // Keep in sync with test_blackhole in
-            // `workspace/oak_functions/sdk/oak_functions/tests/integration_test.rs`.
+            // `workspace/oak_functions/sdk/oak_functions/tests/
+            // integration_test.rs`.
             let blackhole_response = oak_functions_sdk::testing(request.as_bytes(), false)
                 .expect("couldn't invoke testing");
-            // We expect an empty response, because blackhole does not give back a result.
+            // We expect an empty response, because blackhole does not give back
+            // a result.
             assert!(blackhole_response.is_empty());
 
-            // If we reached here, the assert did not fail and we send a response back. This
-            // helps us to distinguish from a failure in the Wasm module, where
-            // also an empty response would be sent.
+            // If we reached here, the assert did not fail and we send a
+            // response back. This helps us to distinguish from a failure in the
+            // Wasm module, where also an empty response would be sent.
             oak_functions_sdk::write_response("Blackholed".as_bytes())
                 .expect("couldn't write response body");
         }

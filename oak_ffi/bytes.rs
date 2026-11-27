@@ -86,8 +86,8 @@ impl RustBytes {
     pub fn new(bytes: Box<[u8]>) -> RustBytes {
         let raw_bytes_ptr = Box::into_raw(bytes);
         if raw_bytes_ptr.is_empty() {
-            // Empty slices will return 0x01 for the pointer, so we need to make sure
-            // that C still gets a null pointer.
+            // Empty slices will return 0x01 for the pointer, so we need to make
+            // sure that C still gets a null pointer.
             RustBytes { data: core::ptr::null(), len: 0 }
         } else {
             RustBytes { data: raw_bytes_ptr as *const u8, len: raw_bytes_ptr.len() }
@@ -100,8 +100,8 @@ impl RustBytes {
     /// # Safety
     /// The instance contains a non-null, properly aligned, valid pointer.
     pub unsafe fn as_slice(&self) -> &[u8] {
-        // Empty slices will return 0x01 for the pointer, so we need to make sure
-        // that C still gets a null pointer.
+        // Empty slices will return 0x01 for the pointer, so we need to make
+        // sure that C still gets a null pointer.
         if self.data.is_null() {
             &[]
         } else {
@@ -112,8 +112,8 @@ impl RustBytes {
     /// Return a [`BytesView`] containing the Rust bytes.
     pub fn as_bytes_view(&self) -> BytesView {
         if self.data.is_null() {
-            // Empty slices will return 0x01 for the pointer, so we need to make sure
-            // that C still gets a null pointer.
+            // Empty slices will return 0x01 for the pointer, so we need to make
+            // sure that C still gets a null pointer.
             BytesView::new(std::ptr::null(), 0)
         } else {
             BytesView::new(self.data, self.len)

@@ -91,7 +91,8 @@ fn generate_ecdsa_key_pair() -> (SigningKey, VerifyingKey) {
     use zeroize::Zeroize;
 
     // Seed hashed to derive the fixed stage0 root ECA key. Changing this value
-    // changes the key, and any test that searches memory for it must be updated.
+    // changes the key, and any test that searches memory for it must be
+    // updated.
     const STAGE0_ROOT_ECA_KEY_SEED: &[u8] = b"oak stage0 root eca fixed test signing key seed v1";
     let mut hasher = Sha256::new();
     hasher.update(STAGE0_ROOT_ECA_KEY_SEED);
@@ -157,20 +158,22 @@ pub fn derive_sealing_cdi(
     uds: &DerivedKey,
     measurements: &oak_proto_rust::oak::attestation::v1::Stage0Measurements,
 ) -> DerivedKey {
-    // Mix in the measurements of the kernel, the kernel command-line, the kernel
-    // setup data and the initial RAM disk when deriving the CDI for Layer 1.
+    // Mix in the measurements of the kernel, the kernel command-line, the
+    // kernel setup data and the initial RAM disk when deriving the CDI for
+    // Layer 1.
     let salt: Vec<u8> = {
         let mut salt = Vec::with_capacity(128);
         salt.extend_from_slice(&measurements.kernel_measurement);
         salt.extend_from_slice(measurements.kernel_cmdline.as_bytes());
         salt.extend_from_slice(&measurements.setup_data_digest);
         salt.extend_from_slice(&measurements.ram_disk_digest);
-        // Ideally we'd also add the `memory_map_digest` and `acpi_digest` to the salt,
-        // but this may break users who depend on the sealing key being consistent.
-        // In any case, as the memory map and ACPI tables are data, all the executable
-        // code we load is correctly included in the salt above (with the caveat that
-        // e.g. Linux kernel may interpret AML in ACPI tables so that needs to be
-        // sandboxed properly; Restricted Kernel doesn't interpret AML at all).
+        // Ideally we'd also add the `memory_map_digest` and `acpi_digest` to
+        // the salt, but this may break users who depend on the sealing key
+        // being consistent. In any case, as the memory map and ACPI tables are
+        // data, all the executable code we load is correctly included in the
+        // salt above (with the caveat that e.g. Linux kernel may interpret AML
+        // in ACPI tables so that needs to be sandboxed properly; Restricted
+        // Kernel doesn't interpret AML at all).
         salt
     };
 
@@ -210,8 +213,8 @@ fn encode_event_with_tag_and_type<T: prost::Message>(
 
     // When an any type is deserialized, the `type_url` is missing the
     // `type.googleapis.com{}` suffix. But we depend on it being there for this
-    // attestation mechansim, so we manually create the Any struct rather than using
-    // a generated version.
+    // attestation mechansim, so we manually create the Any struct rather than
+    // using a generated version.
     let event = Some(prost_types::Any {
         type_url: type_url.to_string(),
         value: measurements.encode_to_vec(),
@@ -251,8 +254,8 @@ mod tests {
     #[googletest::test]
     #[cfg(feature = "fixed_root_key")]
     fn generate_ecdsa_key_pair_returns_fixed_key() -> Result<()> {
-        // Independently recompute the expected fixed private-key scalar from the
-        // same seed used by `generate_ecdsa_key_pair`.
+        // Independently recompute the expected fixed private-key scalar from
+        // the same seed used by `generate_ecdsa_key_pair`.
         let mut hasher = Sha256::new();
         hasher.update(b"oak stage0 root eca fixed test signing key seed v1");
         let expected = hasher.finalize();

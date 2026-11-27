@@ -336,7 +336,8 @@ fn ordered_crypter_forged_message_does_not_desync_channel() {
     // in transit behind the attacker's packet).
     let genuine_ciphertext = sender.encrypt(b"genuine payload").unwrap();
 
-    // A forged packet, with no knowledge of the key, reaches the receiver first.
+    // A forged packet, with no knowledge of the key, reaches the receiver
+    // first.
     let forged = vec![0u8; genuine_ciphertext.len()];
     assert!(matches!(receiver.decrypt(&forged), Err(Error::DecryptFailed)));
 

@@ -136,7 +136,8 @@ fn cb_dice_verify_succeeds() {
 
     let firmware_reference_values =
         ref_values.root_layer.as_ref().unwrap().amd_sev.as_ref().unwrap().stage0.as_ref().unwrap();
-    // TODO: b/375137648 - Use real reference once new endorsements are available.
+    // TODO: b/375137648 - Use real reference once new endorsements are
+    // available.
     let mut skip_firmware_reference_values = firmware_reference_values.clone();
     skip_firmware_reference_values.r#type =
         Some(binary_reference_value::Type::Skip(SkipVerification {}));
@@ -176,8 +177,7 @@ fn tdx_oc_generated_reference_values_verify_succeeds() {
     let platform_policy = IntelTdxPolicy::new(&platform_rv);
     let firmware_policy = Box::new(FirmwarePolicy::new(&firmware_rv));
 
-    let mut events =
-        evidence.event_log.as_ref().expect("no event log").encoded_events.as_slice().iter();
+    let mut events = evidence.event_log.as_ref().expect("no event log").encoded_events.iter();
     let kernel_policy = Box::new(KernelPolicy::new(
         &KernelPolicy::evidence_to_reference_values(events.next().expect("no kernel event"))
             .expect("invalid kernel event"),
@@ -274,8 +274,8 @@ fn tdx_transparent_dice_verifier_public_api_enforces_root_eca_key() {
     let err = verifier.verify(&d.evidence, &Endorsements::default()).unwrap_err();
     assert!(format!("{err:#}").contains("empty root ECA public key"), "unexpected error: {err:#}");
 
-    // Mismatched non-empty COSE_Key must fail root-key binding even with platform =
-    // None.
+    // Mismatched non-empty COSE_Key must fail root-key binding even with
+    // platform = None.
     let mut evidence_with_key = d.evidence.clone();
     let dummy_cose_key =
         CoseKey { kty: KeyType::Assigned(iana::KeyType::EC2), ..Default::default() };

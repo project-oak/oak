@@ -84,7 +84,8 @@ impl IcingGroundTruthFilesHelper for IcingGroundTruthFiles {
         };
 
         // Tar all non-ground-truth files (index, embedding index, etc.) into
-        // directory_snapshot so that import can restore them without rebuilding.
+        // directory_snapshot so that import can restore them without
+        // rebuilding.
         let directory_snapshot =
             create_directory_snapshot(base_path).context("creating directory snapshot")?;
 

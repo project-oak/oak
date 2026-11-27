@@ -63,8 +63,8 @@ pub fn shutdown_with_port_factory(port_factory: &PortFactory) -> ! {
 /// Last resort: load a garbage IDT and cause #UD, forcing a triple fault.
 fn halt() -> ! {
     let idt = DescriptorTablePointer { limit: 0, base: VirtAddr::new(0x0) };
-    // Safety: this is technically safe, as it will cause the machine to crash, and
-    // that's the intent.
+    // Safety: this is technically safe, as it will cause the machine to crash,
+    // and that's the intent.
     unsafe {
         lidt(&idt);
         asm! {

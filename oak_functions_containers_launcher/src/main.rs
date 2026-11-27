@@ -45,7 +45,8 @@ async fn main() -> Result<(), anyhow::Error> {
 
     let lookup_data_config = LookupDataConfig {
         lookup_data_path: args.functions_args.lookup_data,
-        // Hard-coded because we are not sure whether we want to configure the update interval.
+        // Hard-coded because we are not sure whether we want to configure the
+        // update interval.
         update_interval: Some(std::time::Duration::from_secs(60 * 10)),
         // gRPC messages are limited to 4 MiB.
         max_chunk_size: ByteUnit::Mebibyte(4),
@@ -56,7 +57,8 @@ async fn main() -> Result<(), anyhow::Error> {
         config.communication_channel =
             Some(CommunicationChannel::VsockChannel(VsockCommunicationChannel::default()));
 
-        // If no explicit CID was specified, override it to be the current process ID.
+        // If no explicit CID was specified, override it to be the current
+        // process ID.
         args.containers_args.qemu_params.virtio_guest_cid.get_or_insert_with(std::process::id);
     }
     args.containers_args.application_config = config.encode_to_vec();

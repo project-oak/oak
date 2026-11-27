@@ -102,8 +102,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     otel_logging::init();
 
     // This is a hack to get _some_ logging out of the binary, and should be
-    // replaced with proper OTLP logging (or logging to journald, or something) in
-    // the not too distant future. Debug logging is also only enabled for the
+    // replaced with proper OTLP logging (or logging to journald, or something)
+    // in the not too distant future. Debug logging is also only enabled for the
     // `oak_functions_service` module as Tonic tends to be rather chatty if
     // you enable debug logs everywhere; also, this could end up in a feedback
     // loop as if we create a RPC do do the debug logging, it'll mean the RPC
@@ -136,8 +136,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let bytes =
             client.get_application_config().await.context("failed to get application config")?;
 
-        // If we don't get a config at all, treat it as if it had defaults. Otherwise,
-        // try parsing the message and fail if it doesn't make sense.
+        // If we don't get a config at all, treat it as if it had defaults.
+        // Otherwise, try parsing the message and fail if it doesn't make sense.
         if bytes.is_empty() {
             ApplicationConfig::default()
         } else {

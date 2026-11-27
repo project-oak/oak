@@ -46,8 +46,8 @@ impl<H: FnOnce(Vec<u8>) -> Vec<u8>> EncryptionHandler<H> {
         let response = (self.request_handler)(request);
 
         // Encrypt and serialize response.
-        // The resulting decryptor for subsequent requests is discarded because we don't
-        // expect another message from the stream.
+        // The resulting decryptor for subsequent requests is discarded because
+        // we don't expect another message from the stream.
         server_encryptor
             .encrypt(&response, EMPTY_ASSOCIATED_DATA)
             .context("couldn't encrypt response")

@@ -56,8 +56,8 @@ impl Core {
                 continue;
             }
             // The segment's first file byte maps to guest-physical address
-            // `p_paddr`, so an offset within `haystack` is that same offset past
-            // `p_paddr`.
+            // `p_paddr`, so an offset within `haystack` is that same offset
+            // past `p_paddr`.
             let haystack = &self.raw[range];
             for (offset, window) in haystack.windows(needle.len()).enumerate() {
                 if window == needle {

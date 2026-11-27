@@ -79,9 +79,10 @@ impl HandshakeInitiator {
         }
         if let Some(self_priv_key) = self.self_identity_priv_key.as_ref() {
             if let Some(peer_identity_pub_key) = self.peer_identity_pub_key {
-                // ss: DH(s_initiator, s_responder) — requires the initiator's private key.
-                // Previously this incorrectly used sha256(pub_a || pub_b) which is computable
-                // from public information alone and defeats the mutual-authentication guarantee
+                // ss: DH(s_initiator, s_responder) — requires the initiator's
+                // private key. Previously this incorrectly used sha256(pub_a ||
+                // pub_b) which is computable from public information alone and
+                // defeats the mutual-authentication guarantee
                 // of the KK pattern.
                 let ss_ecdh_bytes = self_priv_key
                     .derive_dh_secret(peer_identity_pub_key.as_slice())
@@ -91,8 +92,8 @@ impl HandshakeInitiator {
                 return Err(Error::MissingPeerPublicKey);
             }
         }
-        // NOTE: the `se` DH term is NOT part of the first message (-> e, es, ss).
-        // It belongs to the response (<- e, ee, se) and is computed in
+        // NOTE: the `se` DH term is NOT part of the first message (-> e, es,
+        // ss). It belongs to the response (<- e, ee, se) and is computed in
         // `process_response` once the responder's ephemeral key is known.
         let ciphertext = self.noise.encrypt_and_hash(&[]);
         Ok(NoiseMessage { ciphertext, ephemeral_public_key: ephemeral_pub_key.to_vec() })

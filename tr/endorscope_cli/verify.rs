@@ -214,9 +214,9 @@ impl VerifyFileArgs {
     /// Loads endorsement package from disk into memory.
     pub fn load(&self) -> Result<Package> {
         let endorsement = fs::read(&self.endorsement)
-            .with_context(|| format!("reading endorsement from {}", &self.endorsement.display()))?;
+            .with_context(|| format!("reading endorsement from {}", self.endorsement.display()))?;
         let signature = fs::read(&self.signature)
-            .with_context(|| format!("reading signature from {}", &self.signature.display()))?;
+            .with_context(|| format!("reading signature from {}", self.signature.display()))?;
         let rekor_log_entry = match &self.rekor_log_entry {
             None => None,
             Some(path) => Some(

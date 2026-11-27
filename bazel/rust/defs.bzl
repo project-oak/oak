@@ -3,7 +3,7 @@
 # This should be kept in sync with the value in flake.nix
 # Chosen to match the current internal Rust nightly (go/current-rust-nightly)
 # You'll likely need to update the sha256 hashes below as well.
-RUST_NIGHTLY_DATE = "2026-04-11"
+RUST_NIGHTLY_DATE = "2026-11-19"
 
 RUST_NIGHTLY_VERSION = "nightly/" + RUST_NIGHTLY_DATE
 
@@ -48,34 +48,34 @@ SUPPORTED_RUST_COMPONENTS = [
 # We have some backup checks to try to help make sure all keys are present.
 RUST_SHA256S = {
     # Linux x86_64 Host
-    "2026-04-11/cargo-nightly-x86_64-unknown-linux-gnu.tar.xz": "b4c95336c94a70b33f5b7b471315c8b4ab0a10c5c936554d73101d8e9dd76444",
-    "2026-04-11/clippy-nightly-x86_64-unknown-linux-gnu.tar.xz": "658854d7dd8c4ed312ed703768578fed74509775a6053f3552663f4074c8c03f",
-    "2026-04-11/llvm-tools-nightly-x86_64-unknown-linux-gnu.tar.xz": "133a0d5c074964af93661ba86d1200b4363c16ab1cbcdb57d56818610a6d2ad7",
-    "2026-04-11/rust-std-nightly-x86_64-unknown-linux-gnu.tar.xz": "e438f81cb8340e1093d7e799c6e742eb76779b360146d178b7104b4f7a89b3e1",
-    "2026-04-11/rustc-nightly-x86_64-unknown-linux-gnu.tar.xz": "6c32f2c2bf33b2d45a5f969f5d30c764f3c5c35179af65f7dae3448779bdfa89",
-    "2026-04-11/rustfmt-nightly-x86_64-unknown-linux-gnu.tar.xz": "f64247b36ca1de77472e194027c1d28a0b8fe1fa27c7fd25dd0f8715ef051f7a",
+    "2026-11-19/cargo-nightly-x86_64-unknown-linux-gnu.tar.xz": "4455a1381f791013555bceb545298775b342c1701bbf9ce0f6b0d1415553b6a6",
+    "2026-11-19/clippy-nightly-x86_64-unknown-linux-gnu.tar.xz": "b848afaa3221f9115857969bac038b79fa5b480d33c1612ba144e19da2831c17",
+    "2026-11-19/llvm-tools-nightly-x86_64-unknown-linux-gnu.tar.xz": "ef9cc3579d05b40f1d81adb62472462d6661453e723f9c9f467d11461b604142",
+    "2026-11-19/rust-std-nightly-x86_64-unknown-linux-gnu.tar.xz": "bbf6ebd1769e9f47990f9b1861ffd18cc6c3fa7a8c04f20d61128e2e0f67d535",
+    "2026-11-19/rustc-nightly-x86_64-unknown-linux-gnu.tar.xz": "386eb7054ebead2afe21203e47da88784831688a22ad08b525fa8aafb48efdda",
+    "2026-11-19/rustfmt-nightly-x86_64-unknown-linux-gnu.tar.xz": "4f1e379405b930d763bc9a23aa36d9b653b8f7b4a7e067a862c5098998b0a360",
     # macOS ARM64 Host
-    "2026-04-11/cargo-nightly-aarch64-apple-darwin.tar.xz": "b52f3de5fbbfc96912798f7d41917cd8bb6e7d37b1445e8aab84aee55a64e6c0",
-    "2026-04-11/clippy-nightly-aarch64-apple-darwin.tar.xz": "556b6626673ad8264f0d9c3a4e94af7a1be0e151907a759c03b566e53bb08394",
-    "2026-04-11/llvm-tools-nightly-aarch64-apple-darwin.tar.xz": "9c0af22e6ce87c8ff8e27ce72d398a890197123cdd1f23eda144f88badb3ed15",
-    "2026-04-11/rust-std-nightly-aarch64-apple-darwin.tar.xz": "03b79ff37e48d7ef916ce453fc4f2d0f7e150552b9e02cd1b28377f3a4af1bed",
-    "2026-04-11/rustc-nightly-aarch64-apple-darwin.tar.xz": "07c67d50eab56d5e63329967bd25387beb5a53824583fdbe910ad1b41868499f",
-    "2026-04-11/rustfmt-nightly-aarch64-apple-darwin.tar.xz": "7a637a2a8757275cfec71c47d41d3f02480fefe31e029e17cf77c25162212afa",
+    "2026-11-19/cargo-nightly-aarch64-apple-darwin.tar.xz": "5b32d7f0466798832fb72a805b210602cb31b24c5444ca9737a9e40f4b7a58d8",
+    "2026-11-19/clippy-nightly-aarch64-apple-darwin.tar.xz": "e8aef1cdb1f576ebee6713ac2ed6e1a455f5384dfec6765bf46e4600aba73389",
+    "2026-11-19/llvm-tools-nightly-aarch64-apple-darwin.tar.xz": "01da7cd670235aacbe040bade68b6da6be75abc1ac2cea61db9a4cfb1291eac7",
+    "2026-11-19/rust-std-nightly-aarch64-apple-darwin.tar.xz": "18ee29a1d520b63208cb99426865bac02072daefe512bc02dc20aa6fa0d8b534",
+    "2026-11-19/rustc-nightly-aarch64-apple-darwin.tar.xz": "5f1c552c080a991839223b9466021de44ab63c53990374ed6170e513ce917346",
+    "2026-11-19/rustfmt-nightly-aarch64-apple-darwin.tar.xz": "eeda17f91c31a6f45119c94ba8a7c572af5f4a49061d5060c34a1e3a66d9c202",
     # Target-only triples
-    "2026-04-11/rust-std-nightly-wasm32-unknown-unknown.tar.xz": "72206748af37a2c9938fd9bb27d56b32dc6d92c3ad443dda5ee99351a4d59a94",
-    "2026-04-11/rust-std-nightly-wasm32-wasip2.tar.xz": "31f33c2374620a7365f40d46528997cd43c80cc14a14662ef316febefb0305b3",
-    "2026-04-11/rust-std-nightly-x86_64-unknown-none.tar.xz": "0b484e14e6a82f74062928210f7cba53470487265e52c6621b70dee0a024c3e2",
+    "2026-11-19/rust-std-nightly-wasm32-unknown-unknown.tar.xz": "107670899d2018f9e5cf1fafd2c41c5a915c410ab7670f6a67936dd545beebc7",
+    "2026-11-19/rust-std-nightly-wasm32-wasip2.tar.xz": "3db349c8668c13975428eca648fe96c20abfc73e0abb4804a3861848c71078d6",
+    "2026-11-19/rust-std-nightly-x86_64-unknown-none.tar.xz": "92a878671ed03ebbf49d67d08b4ec7d184fe67e528023dc3ae817bb791d9b07a",
 }
 
-STDLIBS_SHA256 = "7a45b8e66cc4a451684ce551bc43d17c3915a74bffd1dd1f01f17ffff8b5349a"
+STDLIBS_SHA256 = "c2285c184a6410c29f37daaa8a013bb606f177c8430dbae466058dd6407ecf67"
 
 # If updates change stdlib dependencies, you may need to update these. Hunt
 # around in your bazel cache's `$BAZEL_CACHE/external/stdlibs/vendor` path to see what's available.
 # Most likely you can just pick the latest one.
 STDLIBS_DEPS_VERSIONS = {
-    "cfg-if": "1.0.4",
-    "libc": "0.2.184",
-    "rustc-demangle": "0.1.27",
+    "cfg-if": "1.0.5",
+    "libc": "0.2.191",
+    "rustc-demangle": "0.1.28",
 }
 
 RUST_EDITION = "2024"

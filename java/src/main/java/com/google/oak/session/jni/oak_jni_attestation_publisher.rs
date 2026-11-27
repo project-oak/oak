@@ -81,10 +81,10 @@ impl JNIAttestationPublisher {
     }
 
     fn publish_impl(&self, attestation_evidence: AttestationEvidence) -> anyhow::Result<()> {
-        // Attaching an already attached thread is a no-op, so this should not be too
-        // expensive for typical use cases.
-        // If this fails, we can't do anything but bail, since we won't even have an env
-        // for throwing exceptions.
+        // Attaching an already attached thread is a no-op, so this should not
+        // be too expensive for typical use cases.
+        // If this fails, we can't do anything but bail, since we won't even
+        // have an env for throwing exceptions.
         let mut attached = self.jni_vm.attach_current_thread().context("failed to attach to VM")?;
 
         let ee_map = self.convert_map(&attestation_evidence.evidence)?;

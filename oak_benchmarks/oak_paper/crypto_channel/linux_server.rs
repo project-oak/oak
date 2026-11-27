@@ -87,7 +87,8 @@ pub fn init_rustls() {
 }
 
 pub fn load_certs_and_key() -> (Vec<CertificateDer<'static>>, PrivateKeyDer<'static>) {
-    // Try runfiles path first (when running under Bazel), then fallback to VM path.
+    // Try runfiles path first (when running under Bazel), then fallback to VM
+    // path.
     let cert_path =
         std::panic::catch_unwind(|| data_path("oak_benchmarks/oak_paper/crypto_channel/certs.pem"))
             .ok()

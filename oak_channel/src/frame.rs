@@ -96,11 +96,11 @@ impl Framed {
     ) -> anyhow::Result<(Frame<'a>, Timer)> {
         let mut padding_bytes = [0; PADDING_SIZE];
         self.inner.read_exact(&mut padding_bytes)?;
-        // As the read() above can block indefinitely we'll start measuring the time it
-        // took to read the data _after_ we've read the padding bytes. Strictly
-        // speaking we should start measuring the time as we're reading the
-        // first padding byte, but this should be close enough to get a rough
-        // idea.
+        // As the read() above can block indefinitely we'll start measuring the
+        // time it took to read the data _after_ we've read the padding bytes.
+        // Strictly speaking we should start measuring the time as we're reading
+        // the first padding byte, but this should be close enough to get a
+        // rough idea.
         let timer = Timer::new_rdtsc();
         if padding_bytes != [0; PADDING_SIZE] {
             anyhow::bail!("frame stream is desynchronised: header padding is {padding_bytes:02x?}");

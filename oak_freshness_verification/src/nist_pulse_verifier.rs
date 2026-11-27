@@ -39,8 +39,8 @@ pub enum ProofOfFreshnessVerificationError {
     ApiCallFailed(#[from] Box<dyn Error>),
     #[error("JSON parsing failed: {0}")]
     JsonParsingFailed(#[from] serde_json::Error),
-    // Utilize the error string since x509_cert::der::Error requires StdErr support and x509_cert
-    // in Oak is used for no-std crates.
+    // Utilize the error string since x509_cert::der::Error requires StdErr
+    // support and x509_cert in Oak is used for no-std crates.
     #[error("unable to parse certificate: {err}")]
     CertificateParsingFailed { err: String },
     #[error("signature verification not implemented")]
@@ -178,8 +178,9 @@ impl NistPulseVerifier {
 
         verify_output_value(&proof_of_freshness, &pulse_response.pulse.output_value)?;
 
-        // TODO: b/424736845 - Inject certificate code into the NistPulseVerifier type
-        // so the crate can be agnostic to how certificate is fetched.
+        // TODO: b/424736845 - Inject certificate code into the
+        // NistPulseVerifier type so the crate can be agnostic to how
+        // certificate is fetched.
         let nist_beacon_certificate_uri =
             create_nist_beacon_certificate_uri(&pulse_response.pulse.certificate_id);
         let certificate_str = self.data_fetcher.get(&nist_beacon_certificate_uri)?;

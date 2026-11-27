@@ -750,8 +750,9 @@ impl<'a> DecodeValue<'a> for EssCertIdV2 {
     fn decode_value<R: Reader<'a>>(reader: &mut R, header: Header) -> der::Result<Self> {
         reader.read_nested(header.length, |reader| {
             let decoded_alg: Option<AlgorithmIdentifierOwned> = reader.decode()?;
-            // RFC 5035 Section 4 defines `hashAlgorithm DEFAULT {algorithm id-sha256}`.
-            // Per ITU-T X.690 Section 11.5, default values MUST be omitted in DER.
+            // RFC 5035 Section 4 defines `hashAlgorithm DEFAULT {algorithm
+            // id-sha256}`. Per ITU-T X.690 Section 11.5, default values MUST be
+            // omitted in DER.
             if decoded_alg.as_ref().is_some_and(is_default_ess_hash_algorithm) {
                 return Err(Tag::Sequence.value_error());
             }
@@ -903,7 +904,8 @@ pub(crate) struct TstInfo<'a> {
     pub gen_time: Rfc3161GeneralizedTime,
     pub accuracy: Option<Accuracy>,
     // RFC 3161 Section 2.4.2 defines `ordering BOOLEAN DEFAULT FALSE`.
-    // Per X.690 Section 11.5 (DER), a DEFAULT FALSE value is omitted when false.
+    // Per X.690 Section 11.5 (DER), a DEFAULT FALSE value is omitted when
+    // false.
     pub ordering: bool,
     // RFC 3161 Section 2.4.2 defines `nonce INTEGER OPTIONAL` as an arbitrary
     // ASN.1 INTEGER without RFC 5280's 20-octet positive SerialNumber limit.
@@ -925,7 +927,8 @@ impl<'a> DecodeValue<'a> for TstInfo<'a> {
             let serial_number = reader.decode()?;
             let gen_time = reader.decode()?;
             let accuracy = reader.decode()?;
-            // Per X.690 Section 11.5 (DER), DEFAULT FALSE must be omitted when false.
+            // Per X.690 Section 11.5 (DER), DEFAULT FALSE must be omitted when
+            // false.
             let ordering = match reader.decode::<Option<bool>>()? {
                 Some(true) => true,
                 Some(false) => return Err(Tag::Boolean.value_error()),
@@ -1296,19 +1299,19 @@ fn verify_spki_signature(
                 })?
                 .decode_as::<ObjectIdentifier>()
                 .map_err(|e| TimeStampTokenError::SignatureVerification(format!("{e}")))?;
-            // Note: P-384 (`secp384r1`) is intentionally omitted for now to avoid
-            // adding a `p384` crate dependency to `pes`.
+            // Note: P-384 (`secp384r1`) is intentionally omitted for now to
+            // avoid adding a `p384` crate dependency to `pes`.
             match curve_oid {
                 SECP_256_R_1 => {
                     let vk = p256::ecdsa::VerifyingKey::try_from(spki_ref)
                         .map_err(|e| TimeStampTokenError::SignatureVerification(format!("{e}")))?;
                     let sig = p256::ecdsa::Signature::from_der(signature_bytes)
                         .map_err(|e| TimeStampTokenError::SignatureVerification(format!("{e}")))?;
-                    // `ecdsa::VerifyingKey::verify_prehash` converts `digest` to a field
-                    // element via `ecdsa::hazmat::bits2field` per RFC 6979 Section 2.3.2
-                    // (<https://www.rfc-editor.org/rfc/rfc6979#section-2.3.2>), truncating
-                    // digests wider than the curve's field (e.g. SHA-384 or SHA-512 with
-                    // P-256).
+                    // `ecdsa::VerifyingKey::verify_prehash` converts `digest`
+                    // to a field element via `ecdsa::hazmat::bits2field` per
+                    // RFC 6979 Section 2.3.2 (<https://www.rfc-editor.org/rfc/rfc6979#section-2.3.2>), truncating
+                    // digests wider than the curve's field (e.g. SHA-384 or
+                    // SHA-512 with P-256).
                     let digest = digest_alg.digest(message);
                     vk.verify_prehash(digest.as_ref(), &sig)
                         .map_err(|e| TimeStampTokenError::SignatureVerification(format!("{e}")))
@@ -1409,16 +1412,18 @@ pub fn verify_time_stamp_token(
         return Err(TimeStampTokenError::EmptyTrustedRoots);
     }
 
-    // 1. Parse CMS ContentInfo -> SignedData -> TSTInfo per RFC 3161 Section 2.4.2.
+    // 1. Parse CMS ContentInfo -> SignedData -> TSTInfo per RFC 3161 Section
+    //    2.4.2.
     let content_info = ContentInfo::from_der(token_der)?;
     if content_info.content_type != ID_SIGNED_DATA {
         return Err(TimeStampTokenError::UnexpectedContentType(content_info.content_type));
     }
     let signed_data = content_info.content.decode_as::<SignedData<'_>>()?;
     // RFC 3161 Section 2.4.2 & RFC 5652 Section 5.1: SignedData.version must be
-    // 5 when SignedData.crls contains any [1] IMPLICIT OtherRevocationInfoFormat
-    // entry, and 3 otherwise (because eContentType is id-ct-TSTInfo, other than
-    // id-data, and only X.509 certificates are permitted).
+    // 5 when SignedData.crls contains any [1] IMPLICIT
+    // OtherRevocationInfoFormat entry, and 3 otherwise (because eContentType is
+    // id-ct-TSTInfo, other than id-data, and only X.509 certificates are
+    // permitted).
     const OTHER_REVOCATION_INFO_TAG: Tag =
         Tag::ContextSpecific { constructed: true, number: TagNumber::N1 };
     let has_other_crl = signed_data
@@ -1453,8 +1458,9 @@ pub fn verify_time_stamp_token(
         return Err(TimeStampTokenError::InvalidTstInfoAccuracy);
     }
     // RFC 3161 Section 2.4.2 & RFC 5280 Section 4.2: Extensions (when present)
-    // is `SEQUENCE SIZE (1..MAX) OF Extension` without duplicate extension OIDs,
-    // and any unrecognized critical extension in TSTInfo must be rejected.
+    // is `SEQUENCE SIZE (1..MAX) OF Extension` without duplicate extension
+    // OIDs, and any unrecognized critical extension in TSTInfo must be
+    // rejected.
     if let Some(ref extensions) = tst_info.extensions {
         if extensions.is_empty() {
             return Err(TimeStampTokenError::Der(der::ErrorKind::Failed.into()));
@@ -1552,7 +1558,8 @@ pub fn verify_time_stamp_token(
         signer_info.signature.as_bytes(),
     )?;
 
-    // 5. Verify TSA certificate chain against tsa_root_certs at tst_info.gen_time.
+    // 5. Verify TSA certificate chain against tsa_root_certs at
+    //    tst_info.gen_time.
     let gen_time = tst_info.gen_time.0;
     verify_certificate_chain(signer_cert, certificates, tsa_root_certs, gen_time)?;
 
@@ -1563,8 +1570,8 @@ pub fn verify_time_stamp_token(
     verify_cert_validity_contains(pes_cert, gen_time)
         .map_err(|_| TimeStampTokenError::IssuanceTimeOutsidePesCertValidity)?;
 
-    // 7. Verify TSTInfo.messageImprint against the PES signature bytes per RFC 3161
-    //    Section 2.4.2.
+    // 7. Verify TSTInfo.messageImprint against the PES signature bytes per RFC
+    //    3161 Section 2.4.2.
     let imprint_digest_alg =
         DigestAlgorithm::from_algorithm(&tst_info.message_imprint.hash_algorithm)?;
     let expected_imprint = imprint_digest_alg.digest(pes_signature);
@@ -1950,8 +1957,8 @@ fn verify_certificate_chain_recursive<'a>(
         return Err(root_err.unwrap_or(TimeStampTokenError::UntrustedCertificateChain));
     }
 
-    // 2. Otherwise, try candidate intermediate issuers in token_certs with bounded
-    //    backtracking.
+    // 2. Otherwise, try candidate intermediate issuers in token_certs with
+    //    bounded backtracking.
     let mut verified_branch_err: Option<TimeStampTokenError> = None;
     let mut candidate_err: Option<TimeStampTokenError> = None;
     for candidate in token_certs {

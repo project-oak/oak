@@ -16,8 +16,6 @@
 
 //! Oak Functions test module.
 
-#![feature(unwrap_infallible)]
-
 use core::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 

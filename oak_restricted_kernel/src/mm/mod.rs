@@ -73,7 +73,8 @@ mod user_range_tests {
     fn accepts_normal_lower_half_range() {
         assert!(is_user_range(0x1000, 0x1000));
         assert!(is_user_range(0, 0)); // null, zero length
-        // A range ending exactly at the boundary (last byte = USERSPACE_VIRT_END-1).
+        // A range ending exactly at the boundary (last byte =
+        // USERSPACE_VIRT_END-1).
         assert!(is_user_range(USERSPACE_VIRT_END - 0x1000, 0x1000));
     }
 
@@ -148,9 +149,9 @@ impl UserSpacePtr {
     /// As [`Self::as_bytes`], and the range must be uniquely borrowed for `'a`.
     pub unsafe fn as_bytes_mut<'a>(self, len: usize) -> Option<&'a mut [u8]> {
         if len == 0 {
-            // A mutable empty-slice literal borrows a temporary and won't satisfy
-            // `'a`; a dangling, aligned, non-null pointer is the sound way to build
-            // a zero-length mutable slice.
+            // A mutable empty-slice literal borrows a temporary and won't
+            // satisfy `'a`; a dangling, aligned, non-null pointer is the sound
+            // way to build a zero-length mutable slice.
             return Some(unsafe {
                 core::slice::from_raw_parts_mut(core::ptr::NonNull::<u8>::dangling().as_ptr(), 0)
             });
@@ -229,8 +230,8 @@ pub fn init(memory_map: &[BootE820Entry], program_headers: &[ProgramHeader], ram
         })
         .filter(|e| e.entry_type() == Some(E820EntryType::RAM))
         .map(|e| {
-            // Clip both ends, if necessary, to make sure that we are aligned with 2 MiB
-            // pages.
+            // Clip both ends, if necessary, to make sure that we are aligned
+            // with 2 MiB pages.
             (
                 PhysAddr::new(align_up(e.addr() as u64, Size2MiB::SIZE)),
                 PhysAddr::new(align_down((e.addr() + e.size()) as u64, Size2MiB::SIZE)),
@@ -238,8 +239,8 @@ pub fn init(memory_map: &[BootE820Entry], program_headers: &[ProgramHeader], ram
         })
         .filter(|(start, limit)| limit > start)
         .map(|(start, limit)| {
-            // Safety: align_down/align_up guarantees we're aligned to 2 MiB boundaries,
-            // and we know there's _something_ in the memory range.
+            // Safety: align_down/align_up guarantees we're aligned to 2 MiB
+            // boundaries, and we know there's _something_ in the memory range.
             PhysFrame::range(
                 PhysFrame::from_start_address(start).unwrap(),
                 PhysFrame::from_start_address(limit).unwrap(),
@@ -264,8 +265,8 @@ pub fn init(memory_map: &[BootE820Entry], program_headers: &[ProgramHeader], ram
         .iter()
         .filter(|phdr| phdr.p_type == PT_LOAD)
         .map(|phdr| {
-            // Align the physical addresses to 2 MiB boundaries, making them larger if
-            // necessary.
+            // Align the physical addresses to 2 MiB boundaries, making them
+            // larger if necessary.
             PhysFrame::range(
                 PhysFrame::from_start_address(PhysAddr::new(align_down(
                     phdr.p_paddr,
@@ -336,12 +337,12 @@ pub fn initial_pml4(program_headers: &[ProgramHeader]) -> Result<PhysFrame, &'st
     let pml4 = unsafe { &mut *(pml4_frame.start_address().as_u64() as *mut PageTable) };
     pml4.zero();
 
-    // Populate all the kernel space entries of the level 4 page table. This means
-    // that these entries should never change, memory allocation will happen on
-    // lower level page tables. This is done to permit the kernel to switch
-    // between different level 4 page tables in the future. All page tables that
-    // include these mappings will point to the same lower level page tables /
-    // memory in kernel space.
+    // Populate all the kernel space entries of the level 4 page table. This
+    // means that these entries should never change, memory allocation will
+    // happen on lower level page tables. This is done to permit the kernel to
+    // switch between different level 4 page tables in the future. All page
+    // tables that include these mappings will point to the same lower level
+    // page tables / memory in kernel space.
     {
         let mut fa = FRAME_ALLOCATOR.lock();
         for entry in pml4.iter_mut().skip(256) {
@@ -355,11 +356,12 @@ pub fn initial_pml4(program_headers: &[ProgramHeader]) -> Result<PhysFrame, &'st
 
     let mut page_table = unsafe { OffsetPageTable::new(pml4, VirtAddr::new(0)) };
 
-    // Safety: these operations are safe as they're not done on active page tables.
+    // Safety: these operations are safe as they're not done on active page
+    // tables.
     unsafe {
-        // Create a direct map for all physical memory, marking it NO_EXECUTE. The size
-        // (128 GB) has been chosen go coincide with the amout of memory our
-        // frame allocator can track.
+        // Create a direct map for all physical memory, marking it NO_EXECUTE.
+        // The size (128 GB) has been chosen go coincide with the amout of
+        // memory our frame allocator can track.
         page_tables::create_offset_map(
             PhysFrame::<Size2MiB>::range(
                 PhysFrame::from_start_address(PhysAddr::new(0x00_0000_0000)).unwrap(),
@@ -377,8 +379,8 @@ pub fn initial_pml4(program_headers: &[ProgramHeader]) -> Result<PhysFrame, &'st
         )
         .map_err(|_| "couldn't set up paging for physical memory")?;
 
-        // Mapping for the kernel itself in the upper -2G of memory, based on the
-        // mappings (and permissions) in the program header.
+        // Mapping for the kernel itself in the upper -2G of memory, based on
+        // the mappings (and permissions) in the program header.
         page_tables::create_kernel_map(program_headers, &mut page_table)
             .map_err(|_| "couldn't set up paging for the kernel")?;
     }
@@ -396,8 +398,8 @@ pub fn initial_pml4(program_headers: &[ProgramHeader]) -> Result<PhysFrame, &'st
 /// The return address is usable as the stack pointer; that is, it points to the
 /// end of the allocated stack page.
 pub fn allocate_stack() -> VirtAddr {
-    // Of the two pages we allocate, the first will be the stack guard page, and the
-    // second will be the actual stack.
+    // Of the two pages we allocate, the first will be the stack guard page, and
+    // the second will be the actual stack.
     let pages = VMA_ALLOCATOR
         .lock()
         .allocate(2)

@@ -146,8 +146,8 @@ pub extern "C" fn alloc(len: u32) -> *mut u8 {
     // Create a new mutable buffer with capacity `len`.
     let mut buf = Vec::with_capacity(len as usize);
     let ptr = buf.as_mut_ptr();
-    // Take ownership of the buffer and ensure that it is not freed at the end of
-    // this function.
+    // Take ownership of the buffer and ensure that it is not freed at the end
+    // of this function.
     core::mem::forget(buf);
     // Return the pointer so the runtime can write data at this address.
     ptr

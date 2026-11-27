@@ -29,10 +29,12 @@ oak_rust = use_extension("@oak//bazel/rust:extensions.bzl", "rust_toolchains")
 use_repo(
     oak_rust,
     "oak_rust_linux__x86_64-unknown-linux-gnu__nightly",
+    "oak_rustfmt_linux",
 )
 
 register_toolchains(
     "@oak_rust_linux__x86_64-unknown-linux-gnu__nightly//:all",
+    "@oak_rustfmt_linux//:toolchain",
 )
 
 llvm = use_extension("@toolchains_llvm//toolchain/extensions:llvm.bzl", "llvm")

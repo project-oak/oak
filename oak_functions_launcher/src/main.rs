@@ -45,7 +45,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let lookup_data_config = LookupDataConfig {
         lookup_data_path: cli.functions_params.lookup_data,
-        // Hard-coded because we are not sure whether we want to configure the update interval.
+        // Hard-coded because we are not sure whether we want to configure the
+        // update interval.
         update_interval: Some(std::time::Duration::from_millis(1000 * 60 * 10)),
         // Fix the maximum size of a chunk to the proto limit size of 2 GiB.
         max_chunk_size: ByteUnit::Gibibyte(2),

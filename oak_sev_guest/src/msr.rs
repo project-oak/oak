@@ -516,7 +516,8 @@ pub struct TerminationRequest {
 impl From<TerminationRequest> for u64 {
     fn from(request: TerminationRequest) -> Self {
         let info = 0x100;
-        // We use the default reason set (0x0), so don't set any value for bits 12-15.
+        // We use the default reason set (0x0), so don't set any value for bits
+        // 12-15.
         let reason = (request.reason as u64) << 16;
         info | reason
     }

@@ -45,7 +45,7 @@ pub fn manipulate_kernel_image(rv: Option<&mut KernelBinaryReferenceValue>) {
         _ => None,
     }) {
         let d = kernel_digests.image.as_mut().expect("no kernel image");
-        let raw = d.digests.as_mut_slice().first_mut().expect("no digest");
+        let raw = d.digests.first_mut().expect("no digest");
         if !raw.sha2_256.is_empty() {
             raw.sha2_256.as_mut_slice()[5] ^= 255;
         }
@@ -58,7 +58,7 @@ pub fn manipulate_kernel_setup_data(rv: Option<&mut KernelBinaryReferenceValue>)
         _ => None,
     }) {
         let d = kernel_digests.setup_data.as_mut().expect("no kernel setup data");
-        let raw = d.digests.as_mut_slice().first_mut().expect("no digest");
+        let raw = d.digests.first_mut().expect("no digest");
         if !raw.sha2_256.is_empty() {
             raw.sha2_256.as_mut_slice()[5] ^= 255;
         }
@@ -86,7 +86,7 @@ pub fn manipulate_sha2_256(rv: Option<&mut BinaryReferenceValue>) {
         binary_reference_value::Type::Digests(d) => Some(d),
         _ => None,
     }) {
-        let raw = d.digests.as_mut_slice().first_mut().expect("no digest");
+        let raw = d.digests.first_mut().expect("no digest");
         if !raw.sha2_256.is_empty() {
             raw.sha2_256.as_mut_slice()[5] ^= 255;
         }
@@ -98,7 +98,7 @@ pub fn manipulate_sha2_384(rv: Option<&mut BinaryReferenceValue>) {
         binary_reference_value::Type::Digests(d) => Some(d),
         _ => None,
     }) {
-        let raw = d.digests.as_mut_slice().first_mut().expect("no digest");
+        let raw = d.digests.first_mut().expect("no digest");
         if !raw.sha2_384.is_empty() {
             raw.sha2_384.as_mut_slice()[5] ^= 255;
         }

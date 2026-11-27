@@ -18,9 +18,6 @@
 //! and provides an assertion that binds the Confidential Space Token to the
 //! manifest.
 
-#![macro_use]
-extern crate maplit;
-
 use std::collections::BTreeMap;
 
 use anyhow::Result;

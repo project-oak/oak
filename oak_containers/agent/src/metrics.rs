@@ -55,8 +55,8 @@ impl OakObserver {
             .build()?;
 
         // The default exporter period is 60s.
-        // It can be conifgured with OTEL_METRIC_EXPORT_INTERVAL environment variable.
-        // See:https://docs.rs/opentelemetry_sdk/0.28.0/opentelemetry_sdk/metrics/struct.MeterProviderBuilder.html#method.with_periodic_exporter
+        // It can be conifgured with OTEL_METRIC_EXPORT_INTERVAL environment
+        // variable. See:https://docs.rs/opentelemetry_sdk/0.28.0/opentelemetry_sdk/metrics/struct.MeterProviderBuilder.html#method.with_periodic_exporter
         let mut provider = SdkMeterProvider::builder().with_periodic_exporter(exporter);
 
         // drop [base] metrics marked excluded
@@ -256,8 +256,9 @@ where
             attributes.push(KeyValue::new("rpc_service_name", service.to_string()));
         }
 
-        // copied from the example in `tower::Service` to guarantee that `poll_ready`
-        // has been called on the proper instance (and not the clone!)
+        // copied from the example in `tower::Service` to guarantee that
+        // `poll_ready` has been called on the proper instance (and not the
+        // clone!)
         let clone = self.inner.clone();
         let mut inner = std::mem::replace(&mut self.inner, clone);
 

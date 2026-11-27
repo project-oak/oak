@@ -138,8 +138,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let attestation_args = create_attestation_args_for_gcp(args.attestation_type);
 
     // This is a hack to get _some_ logging out of the binary, and should be
-    // replaced with proper OTLP logging (or logging to journald, or something) in
-    // the not too distant future. Debug logging is also only enabled for the
+    // replaced with proper OTLP logging (or logging to journald, or something)
+    // in the not too distant future. Debug logging is also only enabled for the
     // `oak_functions_service` module as Tonic tends to be rather chatty if
     // you enable debug logs everywhere; also, this could end up in a feedback
     // loop as if we create a RPC do do the debug logging, it'll mean the RPC

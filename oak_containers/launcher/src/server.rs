@@ -61,8 +61,8 @@ struct LauncherServerImplementation {
     application_config: Vec<u8>,
     // Will be used to send the Attestation Evidence to the Launcher.
     evidence_sender: Mutex<Option<oneshot::Sender<Evidence>>>,
-    // Will be used to notify the untrusted application that the trusted application is ready and
-    // listening on a socket address.
+    // Will be used to notify the untrusted application that the trusted
+    // application is ready and listening on a socket address.
     app_ready_notifier: Mutex<Option<oneshot::Sender<()>>>,
     endorsements: Endorsements,
 }

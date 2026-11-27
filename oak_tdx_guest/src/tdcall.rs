@@ -117,12 +117,12 @@ pub fn get_td_info() -> TdInfo {
     // returns the GPA width in the first 6 bits. RDX returns the TD attributes.
     // R8 contains the number of active or ready vCPUs in bits 0..32 and the
     // maximum number of vCPUs in bits 32..64. R9, R10 and R11 are reserved for
-    // future use. We zero out all output registers in the input to make sure old
-    // register values don't accidentally leak to the hypervisor.
+    // future use. We zero out all output registers in the input to make sure
+    // old register values don't accidentally leak to the hypervisor.
     //
-    // Safety: calling TDCALL here is safe since it does not alter memory and all
-    // the affected registers are specified, so no unspecified registers will be
-    // clobbered.
+    // Safety: calling TDCALL here is safe since it does not alter memory and
+    // all the affected registers are specified, so no unspecified registers
+    // will be clobbered.
     unsafe {
         asm!(
             "tdcall",
@@ -191,9 +191,9 @@ pub fn get_ve_info() -> Option<VeInfo> {
     // input to make sure old register values don't accidentally leak to the
     // hypervisor.
     //
-    // Safety: calling TDCALL here is safe since it does not alter memory and all
-    // the affected registers are specified, so no unspecified registers will be
-    // clobbered.
+    // Safety: calling TDCALL here is safe since it does not alter memory and
+    // all the affected registers are specified, so no unspecified registers
+    // will be clobbered.
     unsafe {
         asm!(
             "tdcall",
@@ -292,10 +292,10 @@ pub fn accept_memory<S: PageSize + TdxSize>(frame: PhysFrame<S>) -> Result<(), A
     // guest-physical address of the start of the memory page goes into [51:12]
     // of RCX. The page size goes to [2:0] of RCX. 0 for 4KiB, 1 for 2MiB.
     //
-    // Safety: calling TDCALL here is safe since it does not alter memory and all
-    // the affected registers are specified, so no unspecified registers will be
-    // clobbered. The newly added page cannot be a previously accepted page, so
-    // it will not affect memory that is already in use.
+    // Safety: calling TDCALL here is safe since it does not alter memory and
+    // all the affected registers are specified, so no unspecified registers
+    // will be clobbered. The newly added page cannot be a previously accepted
+    // page, so it will not affect memory that is already in use.
     unsafe {
         asm!(
             "tdcall",
@@ -306,8 +306,8 @@ pub fn accept_memory<S: PageSize + TdxSize>(frame: PhysFrame<S>) -> Result<(), A
     }
 
     if result > 0 {
-        // According to the spec the result will either be 0 (Success) or one of the
-        // defined error values.
+        // According to the spec the result will either be 0 (Success) or one of
+        // the defined error values.
         return Err(AcceptMemoryError::from_repr(result)
             .expect("TDCALL[TDG.MEM.PAGE.ACCEPT] returned an invalid result"));
     }
@@ -363,12 +363,12 @@ pub fn extend_rtmr(rtmr_index: RtmrIndex, buf: &ExtensionBuffer) -> Result<(), E
     let rtmr_index = rtmr_index as u64;
 
     // The TDCALL leaf goes into RAX. RAX returns the result (0 is success). The
-    // guest-physical address of the start of the extension buffer goes into RCX.
-    // The RTMR index goes into RDX.
+    // guest-physical address of the start of the extension buffer goes into
+    // RCX. The RTMR index goes into RDX.
     //
-    // Safety: calling TDCALL here is safe since it does not alter memory and all
-    // the affected registers are specified, so no unspecified registers will be
-    // clobbered.
+    // Safety: calling TDCALL here is safe since it does not alter memory and
+    // all the affected registers are specified, so no unspecified registers
+    // will be clobbered.
     unsafe {
         asm!(
             "tdcall",
@@ -380,9 +380,9 @@ pub fn extend_rtmr(rtmr_index: RtmrIndex, buf: &ExtensionBuffer) -> Result<(), E
     }
 
     if result > 0 {
-        // According to the spec the result will either be 0 (Success) or one of the
-        // defined error values. The lower 32 bits can contain additional information
-        // that we ignore for now.
+        // According to the spec the result will either be 0 (Success) or one of
+        // the defined error values. The lower 32 bits can contain additional
+        // information that we ignore for now.
         return Err(ExtendRtmrError::from_repr(result & 0xFFFFFFFF00000000)
             .expect("TDCALL[TDG.MR.RTMR.EXTEND] returned an invalid result"));
     }
@@ -408,7 +408,8 @@ impl TdReportBuffer {
     pub fn get_rtmr(&self, index: RtmrIndex) -> &[u8] {
         // The offset to the start of the TD_INFO struct.
         const TD_INFO_OFFSET: usize = 512;
-        // The offset to the start of the first RTMR field inside the TD_INFO struct.
+        // The offset to the start of the first RTMR field inside the TD_INFO
+        // struct.
         const RTMR_OFFSET: usize = 208;
 
         let index = index as u64 as usize;
@@ -461,20 +462,20 @@ pub fn get_report(
     const REPORT_SUBTYPE: u64 = 0;
 
     let mut result: u64;
-    // We use an identity mapping so the guest-physical addresses are the same as
-    // the virtual addresses.
+    // We use an identity mapping so the guest-physical addresses are the same
+    // as the virtual addresses.
     let buf_gpa = report_buffer.data.as_ptr() as usize as u64;
     let extra_data_gpa = extra_data.data.as_ptr() as usize as u64;
 
     // The TDCALL leaf goes into RAX. RAX returns the result (0 is success). The
     // 1024-byte aligned guest-physical address of the newly report buffer goes
-    // into RCX. The 64-byte aligned guest-physical address of the extra data goes
-    // into RDX. The report sub-type goes into R8.
+    // into RCX. The 64-byte aligned guest-physical address of the extra data
+    // goes into RDX. The report sub-type goes into R8.
     //
     // Safety: calling TDCALL here is safe since it will only alter the report
-    // memory which points to a mutable reference to a report buffer of the correct
-    // size, and all the affected registers are specified so no unspecified
-    // registers will be clobbered.
+    // memory which points to a mutable reference to a report buffer of the
+    // correct size, and all the affected registers are specified so no
+    // unspecified registers will be clobbered.
     unsafe {
         asm!(
             "tdcall",
@@ -487,9 +488,9 @@ pub fn get_report(
     }
 
     if result > 0 {
-        // According to the spec the result will either be 0 (Success) or one of the
-        // defined error values. The lower 32 bits can contain additional information
-        // that we ignore for now.
+        // According to the spec the result will either be 0 (Success) or one of
+        // the defined error values. The lower 32 bits can contain additional
+        // information that we ignore for now.
         return Err(GetReportError::from_repr(result & 0xFFFFFFFF00000000)
             .expect("TDCALL[TDG.MR.REPORT] returned an invalid result"));
     }

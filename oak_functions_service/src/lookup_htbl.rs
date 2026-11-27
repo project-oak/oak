@@ -94,12 +94,13 @@ pub struct LookupHtbl {
     used_data: usize,
     used_entries: usize,
     hash_secret: u64, // For defense against DDoS, and some defense vs cache timing.
-    // A "data index" is a 5-byte value where the upper bits select the chunk, and the lower bits
-    // index into the chunk to find a k/v pair.  The chunk index is data_index >> CHUNK_BITS.
-    // The index within the chunk is data_index & CHUNK_MASK.  CHUNK_BITS defines how large a
-    // chunk is, which is computed as 2^CHUNK_BITS.  To change the chunk size, just change
-    // CHUNK_BITS.  This could be important for performance as the data_chunk array grows
-    // beyond what fits in cache.
+    // A "data index" is a 5-byte value where the upper bits select the chunk,
+    // and the lower bits index into the chunk to find a k/v pair.  The chunk
+    // index is data_index >> CHUNK_BITS. The index within the chunk is
+    // data_index & CHUNK_MASK.  CHUNK_BITS defines how large a chunk is, which
+    // is computed as 2^CHUNK_BITS.  To change the chunk size, just change
+    // CHUNK_BITS.  This could be important for performance as the data_chunk
+    // array grows beyond what fits in cache.
     chunk_bits: usize,
     chunk_size: usize,
     chunk_mask: usize,
@@ -125,16 +126,16 @@ impl LookupHtbl {
         self.max_entries = max_entries;
         self.table = vec![Entry::default(); allocated_entries];
         self.data_chunks = vec![];
-        // Initialized used_data to 1, so that we can use 0 as the null value.  The
-        // first byte of the first chunk will never be used as a result.
+        // Initialized used_data to 1, so that we can use 0 as the null value.
+        // The first byte of the first chunk will never be used as a result.
         self.used_data = 1usize;
         self.used_entries = 0usize;
         self.hash_secret = OsRng.next_u64();
         if self.hash_secret == 0u64 {
             panic!("There is something very wrong with OsRng");
         }
-        // Set chunk size such that we have chunk sizes about 1/10th the size of the
-        // entries table.
+        // Set chunk size such that we have chunk sizes about 1/10th the size of
+        // the entries table.
         let mut chunk_size = allocated_entries.next_power_of_two();
         if chunk_size < 1 << 21 {
             // The minimum chunk size is 2MiB.
@@ -145,28 +146,29 @@ impl LookupHtbl {
         self.chunk_bits = self.chunk_size.ilog2() as usize;
     }
 
-    // Lookup the key/value pair.  If found, return LookupResult::Found(table_index,
-    // data_index). Otherwise, return the LookupResult::NotFound(table index,
-    // hash_byte).
+    // Lookup the key/value pair.  If found, return
+    // LookupResult::Found(table_index, data_index). Otherwise, return the
+    // LookupResult::NotFound(table index, hash_byte).
     fn lookup(&self, key: &[u8]) -> LookupResult {
         if self.table.is_empty() {
             panic!("Check for emtpy before calling lookup");
         }
         let key_hash: u64 = hash(key, self.hash_secret);
-        // The lower 32-bites are used in reduce to compute the table index, and values
-        // next to each other in the table will have their lower-32 bits close
-        // to each other.  The next higher byte should have no significant
+        // The lower 32-bites are used in reduce to compute the table index, and
+        // values next to each other in the table will have their lower-32 bits
+        // close to each other.  The next higher byte should have no significant
         // correlation for unequal keys.
         let key_hash_byte = (key_hash >> 32) as u8;
         let mut table_index = reduce(key_hash, self.table.len());
-        // To quickly find the correct entry, we skip entries that have hash_byte values
-        // that don't match the key's hash.  This avoids 99.6% of cache misses
-        // caused comparing the key to the wrong key.  Once we found an entry
-        // with a matching hash byte, we then compare the two keys, and return
-        // Found if they match.  Otherwise, we start back at the top of the loop.
+        // To quickly find the correct entry, we skip entries that have
+        // hash_byte values that don't match the key's hash.  This avoids 99.6%
+        // of cache misses caused comparing the key to the wrong key.  Once we
+        // found an entry with a matching hash byte, we then compare the two
+        // keys, and return Found if they match.  Otherwise, we start back at
+        // the top of the loop.
         loop {
-            // We try to load only the hash byte to save time.  Once we have a matching hash
-            // byte, the loop ends and we compare keys.
+            // We try to load only the hash byte to save time.  Once we have a
+            // matching hash byte, the loop ends and we compare keys.
             let mut entry = &self.table[table_index];
             while entry.hash_byte != key_hash_byte && entry.hash_byte != 0 {
                 table_index += 1;
@@ -256,8 +258,8 @@ impl LookupHtbl {
         }
     }
 
-    // This increases memory for the table temporarily increase 3X, and permanently
-    // by 2X.
+    // This increases memory for the table temporarily increase 3X, and
+    // permanently by 2X.
     fn grow_table(&mut self) {
         if self.max_entries == 0 {
             self.reserve(1);
@@ -282,8 +284,8 @@ impl LookupHtbl {
         }
     }
 
-    // Create a k/v pair in the most recent chunk.  Create a new chunk if this would
-    // overflow.
+    // Create a k/v pair in the most recent chunk.  Create a new chunk if this
+    // would overflow.
     fn new_data(&mut self, key: &[u8], value: &[u8]) -> usize {
         // Check to see if we need a new chunk.  INDEX_SIZE is also the max for
         // compressed ints.
@@ -294,10 +296,10 @@ impl LookupHtbl {
         if self.data_chunks.len() <= chunk_index {
             let values = Box::<[u8]>::new_zeroed_slice(self.chunk_size);
             // Safety:
-            //     This is safe because we allocated these values as a zero-ed slice, which
-            //     initializes our u8 values to 0.  The assumption here is that the zero
-            // value for     u8 is zero, a safe assumption: what would happen if
-            // 0u8 != 0x00u8?
+            //     This is safe because we allocated these values as a zero-ed
+            // slice, which     initializes our u8 values to 0.  The assumption
+            // here is that the zero value for     u8 is zero, a safe
+            // assumption: what would happen if 0u8 != 0x00u8?
             let values = unsafe { values.assume_init() };
             self.data_chunks.push(values);
             if chunk_index == 0 {
@@ -608,8 +610,8 @@ mod tests {
         assert!(table.get("key".as_bytes()) == Some("value2".as_bytes()));
     }
 
-    // The RNG function should act like a random oracle, in which case the odds of
-    // seeing the same value as one that came before is determined by the
+    // The RNG function should act like a random oracle, in which case the odds
+    // of seeing the same value as one that came before is determined by the
     // Birthday Problem.  Using the rule of thumb for how large the sequence
     // needs to be to have a .5 probability of collision: sqrt(0.5
     // * ln(2) * 2^64) = 2.5e9.  This test just checks that one seed leads to a
@@ -630,8 +632,8 @@ mod tests {
         }
     }
 
-    // Test that the hash function yeilds the expected 2.54 average sequence length
-    // in a swiss table with 50% load factor.
+    // Test that the hash function yeilds the expected 2.54 average sequence
+    // length in a swiss table with 50% load factor.
     #[test]
     fn test_swiss_collisions() {
         let table_len = 1usize << 25;
@@ -669,13 +671,14 @@ mod tests {
             }
             let ave_seq_len = total_len as f32 / num_seq as f32;
             if (ave_seq_len - 2.5415f32).abs() >= 0.02 {
-                // When SHA256(counter) is used to randomly fill a swiss hash table to 50%, then
-                // average sequence length of used entries in the table is (experimentally)
-                // 25415. A good hash function needs to distribute keys well
-                // enough to achieve a similar behavior to that of a
-                // cryptographic strength hash function.  For example, with
-                // the old ahash function, I was seeing sequence lengths of 3.5, and this
-                // significantly slowed down lookups.
+                // When SHA256(counter) is used to randomly fill a swiss hash
+                // table to 50%, then average sequence length of used entries in
+                // the table is (experimentally) 25415. A good hash function
+                // needs to distribute keys well enough to achieve a similar
+                // behavior to that of a cryptographic strength hash function.
+                // For example, with the old ahash function, I was seeing
+                // sequence lengths of 3.5, and this significantly slowed down
+                // lookups.
                 panic!("tweak {}: ave seq len = {}", tweak, ave_seq_len);
             }
         }

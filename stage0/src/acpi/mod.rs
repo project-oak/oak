@@ -87,16 +87,17 @@ pub fn setup_low_allocator(zero_page: &mut ZeroPage) -> Result<(), &'static str>
 
 pub fn setup_high_allocator(zero_page: &mut ZeroPage) -> Result<(), &'static str> {
     let mem_start = {
-        // Find a suitable 1M gap: we want it to be as close to the 1G mark as possible,
-        // but we may have less memory than that.
+        // Find a suitable 1M gap: we want it to be as close to the 1G mark as
+        // possible, but we may have less memory than that.
         let entry = zero_page
             .e820_table()
             .iter()
             .rfind(|&entry| {
-                // We're only interested in (a) entries that are regular memory, (b) that
-                // start below the 1G mark, with enough space for a 1M chunk, and (c) that
-                // leave room for the reservation above the firmware-owned low region
-                // (page tables, stack, EBDA, TDX mailboxes, short-term heap).
+                // We're only interested in (a) entries that are regular memory,
+                // (b) that start below the 1G mark, with enough space for a 1M
+                // chunk, and (c) that leave room for the reservation above the
+                // firmware-owned low region (page tables, stack, EBDA, TDX
+                // mailboxes, short-term heap).
                 entry.entry_type() == Some(E820EntryType::RAM)
                     && entry.addr() < (0x4000_0000 - HIGH_MEM_SIZE)
                     && entry.size() >= HIGH_MEM_SIZE
@@ -155,11 +156,11 @@ pub fn build_acpi_tables<P: crate::Platform + crate::FirmwarePlatform>(
         command.invoke(&mut files, &mut ctx)?;
     }
 
-    // Up until this point, we've dealt with fw_cfg files. Now we need to deal with
-    // the _contents_ of the files as data structures. Ideally there'd be a way how
-    // to take the bunch of `Box<[u8]>` structures and turn them into boxed ACPI
-    // tables _without moving_, but there is not, so we need to keep track of things
-    // by hand.
+    // Up until this point, we've dealt with fw_cfg files. Now we need to deal
+    // with the _contents_ of the files as data structures. Ideally there'd be a
+    // way how to take the bunch of `Box<[u8]>` structures and turn them into
+    // boxed ACPI tables _without moving_, but there is not, so we need to keep
+    // track of things by hand.
     //
     // When leaking the files, we lose the file name, so we first need to make a
     // note of where the &[u8] that includes the RSDP was.
@@ -524,15 +525,16 @@ mod tests {
         let address: usize = 0xAABBCCDD;
         files.new_file_ptr(c"32bit", NonNull::new(address as *mut u8).unwrap()).unwrap();
 
-        // Check 3: store a most definitely 32-bit address and see that it works.
+        // Check 3: store a most definitely 32-bit address and see that it
+        // works.
         files.get_file_mut(c"test").unwrap().zeroize();
         AddPointer::new("test", "32bit", 0, 8)
             .invoke(&mut files, &mut ctx)
             .expect("failed to add pointer");
         expect_that!(files.get_file(c"test"), ok(eq(&address.to_le_bytes()[..])));
 
-        // Check 4: write that address to just 4 bytes -- the last 4 bytes to make it
-        // complicated.
+        // Check 4: write that address to just 4 bytes -- the last 4 bytes to
+        // make it complicated.
         files.get_file_mut(c"test").unwrap().zeroize();
         let expected: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0xDD, 0xCC, 0xBB, 0xAA];
         AddPointer::new("test", "32bit", 4, 4)

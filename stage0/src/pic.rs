@@ -71,9 +71,10 @@ pub unsafe fn disable_pic8259<P: crate::Platform>() -> Result<(), &'static str> 
     let mut pic0 = Pic::new::<P>(PIC0_BASE);
     let mut pic1 = Pic::new::<P>(PIC1_BASE);
 
-    // PIC0 interrupts will start at 0x20 (32), PIC1 at IRQ2, disable all interrupts
+    // PIC0 interrupts will start at 0x20 (32), PIC1 at IRQ2, disable all
+    // interrupts
     unsafe { pic0.init(0x20, 4, 0xFF) }?;
-    // PIC1 interrupts will start at 0x28 (40), cascade identity, and again disable
-    // all interrupts
+    // PIC1 interrupts will start at 0x28 (40), cascade identity, and again
+    // disable all interrupts
     unsafe { pic1.init(0x28, 2, 0xFF) }
 }

@@ -304,8 +304,8 @@ impl ClientAttestationHandler {
                     .map(|(id, attester)| {
                         let evidence = attester.quote()?;
                         // Adds endorsements with corresponding ID.
-                        // Endorsements that don't have a corresponding Evidence will not be
-                        // added to the `EndorsedEvidence`.
+                        // Endorsements that don't have a corresponding Evidence
+                        // will not be added to the `EndorsedEvidence`.
                         let endorsements = config
                             .self_endorsers
                             .get(id)
@@ -399,7 +399,8 @@ impl ProtocolEngine for ClientAttestationHandler {
         self.attestation_binding_token.extend(serialize_assertions(&incoming_message.assertions));
 
         if self.attestation_result.is_some() {
-            // Attestation result is already obtained - no new messages expected.
+            // Attestation result is already obtained - no new messages
+            // expected.
             return Ok(None);
         }
         let legacy_results = combine_attestation_results(
@@ -467,8 +468,8 @@ impl ServerAttestationHandler {
                     .map(|(id, attester)| {
                         let evidence = attester.quote()?;
                         // Adds endorsements with corresponding ID.
-                        // Endorsements that don't have a corresponding Evidence will not be
-                        // added to the `EndorsedEvidence`.
+                        // Endorsements that don't have a corresponding Evidence
+                        // will not be added to the `EndorsedEvidence`.
                         let endorsements = config
                             .self_endorsers
                             .get(id)
@@ -561,7 +562,8 @@ impl ProtocolEngine for ServerAttestationHandler {
     ) -> anyhow::Result<Option<()>> {
         self.attestation_binding_token.extend(serialize_assertions(&incoming_message.assertions));
         if self.attestation_result.is_some() {
-            // Attestation result is already obtained - no new messages expected.
+            // Attestation result is already obtained - no new messages
+            // expected.
             return Ok(None);
         }
         let legacy_results = combine_attestation_results(

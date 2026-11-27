@@ -196,7 +196,8 @@ async fn test_memory_expiration() {
         )),
         ..Default::default()
     };
-    // Add memory that will expire in 60 seconds (effectively valid during the test)
+    // Add memory that will expire in 60 seconds (effectively valid during the
+    // test)
     let memory_valid = Memory {
         id: "".to_string(),
         expiration_timestamp: Some(system_time_to_timestamp(
@@ -218,8 +219,8 @@ async fn test_memory_expiration() {
     // Sleep 3 seconds in real time to let `memory_expired` actually expire
     sleep(Duration::from_secs(3)).await;
 
-    // Creating a new client will trigger a key sync which will run expired memories
-    // deletion.
+    // Creating a new client will trigger a key sync which will run expired
+    // memories deletion.
     let mut client2 =
         PrivateMemoryClient::create_with_start_session(url, pm_uid, TEST_EK).await.unwrap();
 

@@ -273,35 +273,37 @@ impl<L: PageTableLevel> PageTableEntry<L> {
 
 impl<L: PageTableLevel> From<&BasePageTableEntry> for &PageTableEntry<L> {
     fn from(value: &BasePageTableEntry) -> Self {
-        // Safety: our PageTableEntry is a transparent wrapper so the memory layout is
-        // the same and does not impose any extra restrictions on valid values.
+        // Safety: our PageTableEntry is a transparent wrapper so the memory
+        // layout is the same and does not impose any extra restrictions on
+        // valid values.
         unsafe { &*(value as *const BasePageTableEntry as *const PageTableEntry<L>) }
     }
 }
 
 impl<L: PageTableLevel> From<&mut BasePageTableEntry> for &mut PageTableEntry<L> {
     fn from(value: &mut BasePageTableEntry) -> Self {
-        // Safety: our PageTableEntry is a transparent wrapper so the memory layout is
-        // the same and does not impose any extra restrictions on valid values.
+        // Safety: our PageTableEntry is a transparent wrapper so the memory
+        // layout is the same and does not impose any extra restrictions on
+        // valid values.
         unsafe { &mut *(value as *mut BasePageTableEntry as *mut PageTableEntry<L>) }
     }
 }
 
 /// Initialises the page table references.
 pub fn init_page_table_refs<P: Platform>() {
-    // Safety: accessing the mutable statics here is safe since we only do it once
-    // and protect the mutable references with a mutex. This function can only
-    // be called once, since updating `PAGE_TABLE_REFS` twice will panic.
+    // Safety: accessing the mutable statics here is safe since we only do it
+    // once and protect the mutable references with a mutex. This function can
+    // only be called once, since updating `PAGE_TABLE_REFS` twice will panic.
     let pml4 = Pin::static_mut(unsafe { &mut *addr_of_mut!(PML4) });
     let pdpt = Pin::static_mut(unsafe { &mut *addr_of_mut!(PDPT) });
     let mut pd_0 = Pin::static_mut(unsafe { &mut *addr_of_mut!(PD_0) });
     let pd_3 = Pin::static_mut(unsafe { &mut *addr_of_mut!(PD_3) });
 
-    // Set up a new page table that maps the first 2MiB as 4KiB pages (except for
-    // the lower 4KiB), so that we can share individual 4KiB pages with the
+    // Set up a new page table that maps the first 2MiB as 4KiB pages (except
+    // for the lower 4KiB), so that we can share individual 4KiB pages with the
     // hypervisor as needed. We are using an identity mapping between virtual
     // and physical addresses.
-    let mut pt_0 = Box::pin_in(PageTable::new(), &BOOT_ALLOC);
+    let mut pt_0 = Pin::new(Box::new_in(PageTable::new(), &BOOT_ALLOC));
     // Index of the 4KiB stack guard page within the first 2MiB.
     let stack_guard_index =
         (core::ptr::addr_of!(STACK_GUARD_START) as u64 / Size4KiB::SIZE) as usize;
@@ -448,8 +450,8 @@ pub fn unshare_page<P: Platform>(page: Page<Size4KiB>) {
     // Zero out the memory after we've marked it as private, as the contents are
     // untrusted.
     //
-    // SAFETY: we know the pointer is valid as we've just modified the page table
-    // pointing to that address, so the address is valid.
+    // SAFETY: we know the pointer is valid as we've just modified the page
+    // table pointing to that address, so the address is valid.
     unsafe {
         core::ptr::write_bytes(page.start_address().as_mut_ptr::<u8>(), 0, Size4KiB::SIZE as usize);
     }

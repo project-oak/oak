@@ -91,8 +91,8 @@ mod tests {
                 duration: Some(Duration::from_secs(5).try_into().unwrap()),
             })),
             async {
-                // Burn some CPU doing something for the profiler to catch by computing some
-                // fake Fibonacci.
+                // Burn some CPU doing something for the profiler to catch by
+                // computing some fake Fibonacci.
                 let mut fib: Vec<u64> = Vec::with_capacity(1_000_000);
                 fib.push(0u64);
                 fib.push(1);
@@ -103,8 +103,8 @@ mod tests {
         );
         let resp = resp.unwrap().into_inner();
 
-        // What _exactly_ is in the profile is highly variable, but we should have
-        // _something_ in there.
+        // What _exactly_ is in the profile is highly variable, but we should
+        // have _something_ in there.
         assert!(!resp.profile.unwrap().sample.is_empty());
     }
 }

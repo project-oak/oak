@@ -52,9 +52,9 @@ fn main() {
         server_component.run();
     });
 
-    // To start the communications channel, we need to go through the initialization
-    // sequence. This includes attestation exchanges, attestation verifications,
-    // session bindings, and crypto handshaakes.
+    // To start the communications channel, we need to go through the
+    // initialization sequence. This includes attestation exchanges, attestation
+    // verifications, session bindings, and crypto handshaakes.
     //
     // The following sequence works for initialization sequences in any session
     // configuration.
@@ -62,9 +62,9 @@ fn main() {
     // The idea is that while the client is not open, it will have the next
     // initialization message ready. So we send that the server.
     //
-    // After that, the client may be expected a server response. So if it's still
-    // not open, we expect to the next incoming message from the server to be an
-    // init message, and act accordingly.
+    // After that, the client may be expected a server response. So if it's
+    // still not open, we expect to the next incoming message from the server to
+    // be an init message, and act accordingly.
 
     // Handshake sequence
     while !client.is_open() {
@@ -93,6 +93,7 @@ fn main() {
     println!("Server responded: {str_message}");
     drop(request_tx);
 
-    // Wait for server completion, so that the completion message is always printed.
+    // Wait for server completion, so that the completion message is always
+    // printed.
     server_handle.join().expect("failed to join server thread");
 }

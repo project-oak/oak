@@ -103,8 +103,9 @@ pub fn mmap(
         Err(Errno::from_repr(ret)
             .unwrap_or_else(|| panic!("unexpected error from mmap syscall: {}", ret)))
     } else {
-        // Safety: if the syscall didn't return an error, then the kernel guarantees
-        // that the address is valid and there is enough memory allocated.
+        // Safety: if the syscall didn't return an error, then the kernel
+        // guarantees that the address is valid and there is enough memory
+        // allocated.
         Ok(unsafe { core::slice::from_raw_parts_mut(ret as *mut u8, size as usize) })
     }
 }

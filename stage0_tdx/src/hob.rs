@@ -90,7 +90,8 @@ pub struct ResourceDescription {
 }
 
 pub fn get_hob_start() -> *const HandoffInfoTable {
-    // SAFETY: Returns the static address of `.tdx.td_hob` without dereferencing.
+    // SAFETY: Returns the static address of `.tdx.td_hob` without
+    // dereferencing.
     unsafe { TD_HOB_START.as_ptr() }
 }
 
@@ -164,9 +165,10 @@ pub fn parse_hob_e820_entries(
                         } else if desc.physical_start == 0 && desc.resource_length <= RAM_LOW_SIZE {
                             Some(E820EntryType::RAM)
                         } else {
-                            // Other VMM pre-added regions are already MAPPED in Secure EPT and
-                            // unmeasured outside BFV; keep them RESERVED so they are never
-                            // re-accepted or handed out as usable RAM.
+                            // Other VMM pre-added regions are already MAPPED in
+                            // Secure EPT and unmeasured outside BFV; keep them
+                            // RESERVED so they are never re-accepted or handed
+                            // out as usable RAM.
                             Some(E820EntryType::RESERVED)
                         }
                     }
@@ -363,7 +365,8 @@ mod tests {
             err(eq("invalid HOB length in TD HOB"))
         );
 
-        // Non-8-byte-aligned HOB length (forbidden by UEFI PI Spec Section 5.2).
+        // Non-8-byte-aligned HOB length (forbidden by UEFI PI Spec Section
+        // 5.2).
         let mut unaligned = new_hob_region(0);
         push_raw_hob(&mut unaligned, EFI_HOB_TYPE_RESOURCE_DESCRIPTOR, 2);
         push_end(&mut unaligned);
@@ -408,7 +411,8 @@ mod tests {
             err(eq("resource descriptor address overflow in TD HOB"))
         );
 
-        // Empty descriptor list (no resource descriptors before END_OF_HOB_LIST).
+        // Empty descriptor list (no resource descriptors before
+        // END_OF_HOB_LIST).
         let mut empty_list = new_hob_region(0);
         push_end(&mut empty_list);
         expect_that!(

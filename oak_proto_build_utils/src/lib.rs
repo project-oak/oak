@@ -26,9 +26,9 @@ pub fn get_common_proto_path(root: &str) -> Vec<PathBuf> {
     // Possible names are: com_google_protobuf, protobuf~, and protobuf.
     // The goal is to allow dependent repositories to use this
     // library without renaming their explicit import of protobuf library.
-    // We use descriptor_proto_srcs instead of well_known_type_protos as the latter
-    // returns a number of files and `locations` make variable returns a list of
-    // relative location and not absolute paths.
+    // We use descriptor_proto_srcs instead of well_known_type_protos as the
+    // latter returns a number of files and `locations` make variable returns a
+    // list of relative location and not absolute paths.
     let protobuf_include_path = PathBuf::from(
         std::env::var("DESCRIPTOR_PROTO_PATH")
             .unwrap()

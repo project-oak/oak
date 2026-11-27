@@ -44,18 +44,18 @@ pub fn start_ap<P: Platform>(
     physical_apic_id: u32,
 ) -> Result<(), &'static str> {
     lapic.send_init_ipi::<P>(physical_apic_id)?;
-    // TODO(#4235): wait 10 ms. The numbers chosen here are arbitrary and have no
-    // connection to actual seconds.
+    // TODO(#4235): wait 10 ms. The numbers chosen here are arbitrary and have
+    // no connection to actual seconds.
     for _ in 1..(1 << 15) {
         // Safety: SSE2 is supported in all 64-bit processors.
         _mm_pause();
     }
-    // We assume that we're not going to call start_ap() concurrently, so there is
-    // no race condition here. Which should be true, as we don't have threads
+    // We assume that we're not going to call start_ap() concurrently, so there
+    // is no race condition here. Which should be true, as we don't have threads
     // and this is running on the sole BSP.
     let current_live_count = LIVE_AP_COUNT.load(Ordering::SeqCst);
-    // Safety: we're not going to dereference the memory, we're just interested in
-    // the pointer value.
+    // Safety: we're not going to dereference the memory, we're just interested
+    // in the pointer value.
     let vector = unsafe { &AP_START as *const _ as u64 };
     lapic.send_startup_ipi::<P>(physical_apic_id, PhysAddr::new(vector))?;
     // TODO(#4235): wait 200 us (instead of _some_ unknown amount of time); send
@@ -77,13 +77,13 @@ pub fn start_ap<P: Platform>(
 
 // TODO(#4235): Bootstrap the APs.
 pub fn bootstrap_aps<P: Platform>(tables: &mut AcpiTables) -> Result<(), &'static str> {
-    // If XSDT exists, then per ACPI spec we have to prefer that. If it doesn't, see
-    // if we can use the old RSDT. (If we have neither XSDT or RSDT, the ACPI
-    // tables are broken.)
+    // If XSDT exists, then per ACPI spec we have to prefer that. If it doesn't,
+    // see if we can use the old RSDT. (If we have neither XSDT or RSDT, the
+    // ACPI tables are broken.)
     let madt = tables.try_find_table::<Madt>()?.ok_or("MADT table not found")?;
 
-    // Disable the local PIC and set up our local APIC, as we need to send IPIs to
-    // APs via the APIC. Safety: we can reasonably expect the PICs to be
+    // Disable the local PIC and set up our local APIC, as we need to send IPIs
+    // to APs via the APIC. Safety: we can reasonably expect the PICs to be
     // available.
     unsafe { disable_pic8259::<P>()? };
     let mut lapic = Lapic::<P::Mmio>::enable::<P>()?;
@@ -93,8 +93,8 @@ pub fn bootstrap_aps<P: Platform>(tables: &mut AcpiTables) -> Result<(), &'stati
     // How many APs do we expect to come online?
     let mut expected_aps = 0;
 
-    // APIC and X2APIC structures are largely the same; X2APIC entries are used if
-    // the APIC ID is too large to fit into the one-byte field of the APIC
+    // APIC and X2APIC structures are largely the same; X2APIC entries are used
+    // if the APIC ID is too large to fit into the one-byte field of the APIC
     // structure (e.g. if you have more than 256 CPUs).
     for controller_struct in madt.iter() {
         let (remote_lapic_id, flags) = {
@@ -109,7 +109,8 @@ pub fn bootstrap_aps<P: Platform>(tables: &mut AcpiTables) -> Result<(), &'stati
                 log::debug!("smp::boostrap_aps: Local X2APIC: {:?}", remote_lapic);
                 (remote_lapic.x2apic_id, remote_lapic.flags)
             } else {
-                // We don't care about other interrupt controller structure types here.
+                // We don't care about other interrupt controller structure
+                // types here.
                 continue;
             }
         };

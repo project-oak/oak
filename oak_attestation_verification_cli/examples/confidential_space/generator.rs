@@ -82,9 +82,9 @@ fn main() -> anyhow::Result<()> {
 
     let now = oak_time_std::instant::now();
 
-    // Generate a 3-certificate chain. There is no documented specific length on the
-    // actual Confidential Space certification chain, this is just here in order to
-    // render a final report which includes a chain.
+    // Generate a 3-certificate chain. There is no documented specific length on
+    // the actual Confidential Space certification chain, this is just here in
+    // order to render a final report which includes a chain.
     // 1. A self-signed root certificate.
     let root_pkey = PKey::from_rsa(Rsa::generate(2048)?)?;
     let root_cert = issue_self_signed_cert(now, &root_pkey)?;
@@ -270,8 +270,8 @@ fn generate_endorsement_statement(now: Instant) -> anyhow::Result<DefaultStateme
         now + Duration::from_hours(1),
         vec![],
     );
-    // TODO: b/443012225 - remove this hack once trex treats "sha256" and "sha2_256"
-    // as equivalent.
+    // TODO: b/443012225 - remove this hack once trex treats "sha256" and
+    // "sha2_256" as equivalent.
     endorsement_statement.subject = vec![Subject {
         name: "gcr.io/oak-ci/oak-containers-system-image".to_string(),
         digest: BTreeMap::from([("sha256".to_string(), IMAGE_DIGEST.to_string())]),

@@ -118,8 +118,8 @@ pub fn test_verifier_success(
 ) {
     let attestation_id = "test_id".to_string();
 
-    // We can use verification success both in the client and in the server session
-    // simultaneously.
+    // We can use verification success both in the client and in the server
+    // session simultaneously.
     let client_config =
         SessionConfig::builder(AttestationType::Bidirectional, HandshakeType::NoiseNN)
             .add_self_attester_ref(attestation_id.clone(), attester)

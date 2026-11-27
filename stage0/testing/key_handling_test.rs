@@ -169,7 +169,8 @@ fn assert_layer1_key_confined() {
     let (region_start, region_len) = dice_region(&core).unwrap();
     let region_end = region_start + region_len;
 
-    // The layer-1 key is random, so recover its bytes from the handoff structure.
+    // The layer-1 key is random, so recover its bytes from the handoff
+    // structure.
     let layer1_key = read_layer1_signing_key(&core, region_start).unwrap();
     let hits = core.find_in_guest_memory(&layer1_key);
 

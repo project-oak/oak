@@ -100,8 +100,8 @@ pub async fn main<A: Attester + ApplicationKeysAttester + Serializable + 'static
         &instance_public_keys,
     );
     let encoded_event = container_event.encode_to_vec();
-    // Spawn the `extend`` operation on a separate thread to support cases where we
-    // have async attesters.
+    // Spawn the `extend`` operation on a separate thread to support cases where
+    // we have async attesters.
     let attester = tokio::runtime::Handle::current()
         .spawn_blocking(move || {
             attester
@@ -115,8 +115,8 @@ pub async fn main<A: Attester + ApplicationKeysAttester + Serializable + 'static
     let evidence = {
         #[cfg(feature = "application_keys")]
         {
-            // Spawn the `quote` operation on a separate thread to support cases where we
-            // have async attesters.
+            // Spawn the `quote` operation on a separate thread to support cases
+            // where we have async attesters.
             tokio::runtime::Handle::current()
                 .spawn_blocking(move || {
                     let container_layer =
@@ -133,8 +133,8 @@ pub async fn main<A: Attester + ApplicationKeysAttester + Serializable + 'static
         }
         #[cfg(not(feature = "application_keys"))]
         {
-            // Spawn the `quote` operation on a separate thread to support cases where we
-            // have async attesters.
+            // Spawn the `quote` operation on a separate thread to support cases
+            // where we have async attesters.
             tokio::runtime::Handle::current().spawn_blocking(move || attester.quote()).await??
         }
     };

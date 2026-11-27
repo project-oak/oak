@@ -76,7 +76,8 @@ impl DepGraph {
                         None => continue,
                     };
 
-                    // Try contents["BUILD.bazel"], fall back to build_file_content
+                    // Try contents["BUILD.bazel"], fall back to
+                    // build_file_content
                     let build_content = spec.get("attributes").and_then(|a| {
                         a.get("contents")
                             .and_then(|c| c.get("BUILD.bazel"))

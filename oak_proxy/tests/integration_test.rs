@@ -301,8 +301,8 @@ async fn http_attestation_splicing_test() -> anyhow::Result<()> {
                 let mut buf = vec![0; 1024];
                 if let Ok(n) = socket.read(&mut buf).await {
                     let req = String::from_utf8_lossy(&buf[..n]);
-                    // Verify the backend does not receive X-Oak-Attestation header when unattested
-                    // (C1)
+                    // Verify the backend does not receive X-Oak-Attestation
+                    // header when unattested (C1)
                     assert!(!req.contains("X-Oak-Attestation:"));
                     let _ = socket
                         .write_all(
@@ -504,7 +504,8 @@ async fn http_asymmetric_mode_test() -> anyhow::Result<()> {
                 let mut buf = vec![0; 1024];
                 if let Ok(n) = socket.read(&mut buf).await {
                     let req = String::from_utf8_lossy(&buf[..n]);
-                    // Verify the backend does NOT receive X-Oak-Attestation when unattested
+                    // Verify the backend does NOT receive X-Oak-Attestation
+                    // when unattested
                     assert!(!req.contains("X-Oak-Attestation:"));
                     let _ = socket
                         .write_all(
@@ -751,8 +752,8 @@ async fn attestation_output_file_test() -> anyhow::Result<()> {
 #[tokio::test]
 async fn attestation_output_file_on_failed_attestation_test() -> anyhow::Result<()> {
     let attestation_path = test_tmpdir().join("attestation_output_file_failed_test.binpb");
-    // The client requires Confidential Space evidence, which the unattested server
-    // can't provide, so attestation fails and the connection is closed.
+    // The client requires Confidential Space evidence, which the unattested
+    // server can't provide, so attestation fails and the connection is closed.
     let verifier = oak_proxy_lib::config::VerifierConfig::ConfidentialSpace(
         oak_proxy_lib::config::confidential_space::ConfidentialSpaceVerifierParams {
             root_certificate_pem_path: "oak_attestation_gcp/data/confidential_space_root.pem"

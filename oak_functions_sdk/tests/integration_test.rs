@@ -178,7 +178,8 @@ async fn test_echo() {
 #[tokio::test]
 async fn test_blackhole() {
     // Keep in sync with
-    // `workspace/oak_functions/sdk/oak_functions/tests/testing_module/src/lib.rs`.
+    // `workspace/oak_functions/sdk/oak_functions/tests/testing_module/src/lib.
+    // rs`.
 
     let logger = Arc::new(StandaloneLogger);
     let message_to_blackhole = "BLACKHOLE";
@@ -201,7 +202,8 @@ async fn test_blackhole() {
 #[ignore]
 async fn test_huge_response() {
     // Keep in sync with
-    // `workspace/oak_functions/sdk/oak_functions/tests/testing_module/src/lib.rs`.
+    // `workspace/oak_functions/sdk/oak_functions/tests/testing_module/src/lib.
+    // rs`.
 
     let logger = Arc::new(StandaloneLogger);
 

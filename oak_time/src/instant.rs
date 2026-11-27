@@ -53,8 +53,8 @@ pub struct Instant {
 }
 
 impl Instant {
-    // An anchor in time which can be used to create new Instant instances or learn
-    // about where in time an Instant lies. This is similar to the
+    // An anchor in time which can be used to create new Instant instances or
+    // learn about where in time an Instant lies. This is similar to the
     // SystemTime::UNIX_EPOCH.
     pub const UNIX_EPOCH: Instant = UNIX_EPOCH;
 
@@ -158,14 +158,23 @@ impl From<DateTime<Utc>> for Instant {
 }
 
 /// Parses a timestamp given as RFC3339-encoded string into an Instant.
-impl TryFrom<&str> for Instant {
-    type Error = String;
+impl core::str::FromStr for Instant {
+    type Err = String;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         let utc: DateTime<Utc> = DateTime::parse_from_rfc3339(value)
             .map_err(|err| format!("failed to parse RFC3339 timestamp: {:?}", err))?
             .into();
         Ok(Self::from(utc))
+    }
+}
+
+/// Parses a timestamp given as RFC3339-encoded string into an Instant.
+impl TryFrom<&str> for Instant {
+    type Error = String;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        value.parse()
     }
 }
 

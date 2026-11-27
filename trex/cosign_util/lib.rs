@@ -41,9 +41,9 @@ pub async fn pull_package(
     image: &Reference,
     endorser_public_key: &str,
 ) -> anyhow::Result<Package> {
-    // The signature container is in a container in the same registry and repository
-    // and can be identified by tag. The tag format is the image's digest with :
-    // replaced by -, and with the suffix ".sig".
+    // The signature container is in a container in the same registry and
+    // repository and can be identified by tag. The tag format is the image's
+    // digest with : replaced by -, and with the suffix ".sig".
     let image_sig = match image.digest() {
         Some(digest) => Reference::with_tag(
             image.registry().to_owned(),

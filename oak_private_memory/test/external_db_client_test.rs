@@ -46,8 +46,8 @@ async fn test_streaming_metadata_blob() {
     let mut client = ExternalDbClient::new(channel);
 
     let id = "test_metadata_id".to_string();
-    // 2MB data, should be split into 3 messages (1 MetadataBlob + 2 Chunks) since
-    // CHUNK_SIZE is 1MB. The first message contains 1MB, and the next two
+    // 2MB data, should be split into 3 messages (1 MetadataBlob + 2 Chunks)
+    // since CHUNK_SIZE is 1MB. The first message contains 1MB, and the next two
     // contain 512KB each? Wait, CHUNK_SIZE is 1024*1024.
     // If blob.len() is 2*1024*1024.
     // first_chunk_end = min(2MB, 1MB) = 1MB.

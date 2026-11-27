@@ -96,8 +96,9 @@ impl<L: Allocator, H: Allocator> Deref for File<'_, '_, L, H> {
             Self::High(file) => file,
             #[cfg(test)]
             Self::Fake(data) => {
-                // Safety: any non-null pointer can be turned into a zero-length slice, as you
-                // can't read from or write to the resulting slice.
+                // Safety: any non-null pointer can be turned into a zero-length
+                // slice, as you can't read from or write to the resulting
+                // slice.
                 unsafe { core::slice::from_raw_parts(data.as_ref(), 0) }
             }
         }
@@ -111,8 +112,9 @@ impl<L: Allocator, H: Allocator> DerefMut for File<'_, '_, L, H> {
             Self::High(file) => file.borrow_mut(),
             #[cfg(test)]
             Self::Fake(data) => {
-                // Safety: any non-null pointer can be turned into a zero-length slice, as you
-                // can't read from or write to the resulting slice.
+                // Safety: any non-null pointer can be turned into a zero-length
+                // slice, as you can't read from or write to the resulting
+                // slice.
                 unsafe { core::slice::from_raw_parts_mut(data.as_mut(), 0) }
             }
         }
@@ -186,17 +188,18 @@ impl<L: Allocator + 'static, H: Allocator + 'static> Files for MemFiles<L, H> {
             return Err("file already exists");
         }
 
-        // These branches look similar, but each step is different because the different
-        // allocator used.
+        // These branches look similar, but each step is different because the
+        // different allocator used.
         let file = match zone {
             Zone::High => {
                 let mut mem = self
                     .high_allocator
                     .allocate_zeroed(layout)
                     .map_err(|_| "failed to allocate memory for file")?;
-                // Safety: the pointer is not null (guaranteed by `NonNull`); the contents are
-                // zeroed and any alignment is valid for `u8`; there are no aliases to the
-                // memory location; we use the correct allocator for the `Box`.
+                // Safety: the pointer is not null (guaranteed by `NonNull`);
+                // the contents are zeroed and any alignment is valid for `u8`;
+                // there are no aliases to the memory location; we use the
+                // correct allocator for the `Box`.
                 let boxed = unsafe { Box::from_raw_in(mem.as_mut(), self.high_allocator) };
                 File::High(boxed)
             }
@@ -205,16 +208,17 @@ impl<L: Allocator + 'static, H: Allocator + 'static> Files for MemFiles<L, H> {
                     .low_allocator
                     .allocate_zeroed(layout)
                     .map_err(|_| "failed to allocate memory for file")?;
-                // Safety: the pointer is not null (guaranteed by `NonNull`); the contents are
-                // zeroed and any alignment is valid for `u8`; there are no aliases to the
-                // memory location; we use the correct allocator for the `Box`.
+                // Safety: the pointer is not null (guaranteed by `NonNull`);
+                // the contents are zeroed and any alignment is valid for `u8`;
+                // there are no aliases to the memory location; we use the
+                // correct allocator for the `Box`.
                 let boxed = unsafe { Box::from_raw_in(mem.as_mut(), self.low_allocator) };
                 File::Low(boxed)
             }
         };
 
-        // Sanity check: make sure that the memory in the box is indeed correctly
-        // aligned.
+        // Sanity check: make sure that the memory in the box is indeed
+        // correctly aligned.
         assert!(file.as_ptr().align_offset(layout.align()) == 0);
 
         self.files.insert(name.into(), file);

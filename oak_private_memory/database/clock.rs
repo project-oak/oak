@@ -121,7 +121,8 @@ mod tests {
     #[test]
     fn test_round_up_to_daily_boundary_exact_boundary_with_nanos() {
         // Exactly 1 day (86400 seconds), 1 nano
-        // This should be treated as strictly after the day boundary and round up!
+        // This should be treated as strictly after the day boundary and round
+        // up!
         let ts = prost_types::Timestamp { seconds: SECONDS_PER_DAY, nanos: 1 };
         let rounded = round_up_to_daily_boundary(ts);
         assert_eq!(rounded.seconds, 2 * SECONDS_PER_DAY);
@@ -160,8 +161,8 @@ mod tests {
         // Blanket TTL is 2 years + 24 hours (grace period)
         // Expected uncoarsened expiration: now (1 day + 500ns) + blanket_ttl
         // Which is 1 day + METADATA_BLANKET_TTL_SECONDS + 500ns
-        // Since nanos > 0, it treats it as +1 second, and then rounds up to the next
-        // day boundary.
+        // Since nanos > 0, it treats it as +1 second, and then rounds up to the
+        // next day boundary.
         let expected_seconds = SECONDS_PER_DAY + METADATA_BLANKET_TTL_SECONDS;
         // Because nanos > 0, it should round up to the next day boundary!
         let expected_coarsened =

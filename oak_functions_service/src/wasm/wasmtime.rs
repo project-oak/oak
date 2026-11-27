@@ -162,9 +162,9 @@ impl OakLinker {
             )
             .expect("failed to define invoke in linker");
 
-        // TODO(#3929): One of our dependency requires various WASI functions to be
-        // linked, but, to the best of our knowledge, does not use them at run
-        // time. As a workaround, we stub them for now but we should remove
+        // TODO(#3929): One of our dependency requires various WASI functions to
+        // be linked, but, to the best of our knowledge, does not use them at
+        // run time. As a workaround, we stub them for now but we should remove
         // them, if possible.
         stub_wasm_function!(
             linker,
@@ -228,8 +228,8 @@ impl OakLinker {
         // .map_err(|err| {
         //     micro_rpc::Status::new_with_message(
         //         micro_rpc::StatusCode::Internal,
-        //         format!("failed to ensure no start in Wasm module: {:?}", err),
-        //     )
+        //         format!("failed to ensure no start in Wasm module: {:?}",
+        // err),     )
         // })?;
 
         // Check that the instance exports "main".
@@ -251,8 +251,8 @@ impl OakLinker {
                 )
             })?;
 
-        // Make sure that non-empty `memory` is attached to the instance. Fail early if
-        // `memory` is not available.
+        // Make sure that non-empty `memory` is attached to the instance. Fail
+        // early if `memory` is not available.
         instance.get_memory(store, MEMORY_NAME).ok_or_else(|| {
             micro_rpc::Status::new_with_message(
                 micro_rpc::StatusCode::Internal,
@@ -340,7 +340,8 @@ impl<'a> OakCaller<'a> {
         let len = buf.len() as i32;
 
         // Allocate the memory from the Wasm module.
-        // `address` will hold the address where memory of size len was allocated.
+        // `address` will hold the address where memory of size len was
+        // allocated.
         let dest_ptr = self.alloc.call(&mut self.caller, len).expect("`alloc` call failed");
 
         // Write to the allocated memory.
@@ -488,15 +489,16 @@ impl Handler for WasmtimeHandler {
         {
             let mut wasm_api = self.wasm_api_factory.create_wasm_api(request, response.clone());
             let user_state = UserState::new(wasm_api.transport(), self.logger.clone());
-            // For isolated requests we need to create a new store for every request.
+            // For isolated requests we need to create a new store for every
+            // request.
             let mut store = wasmtime::Store::new(self.wasm_module.engine(), user_state);
             let instance = self.linker.instantiate(&mut store, &self.wasm_module)?;
 
             // Does not work in wasmtime
             // #[cfg(not(feature = "deny_sensitive_logging"))]
             // instance.exports(&store).for_each(|export| {
-            //     self.logger.log_sensitive(Level::Info, &format!("instance exports: {:?}",
-            // export)) });
+            //     self.logger.log_sensitive(Level::Info, &format!("instance
+            // exports: {:?}", export)) });
 
             // Invokes the Wasm module by calling main.
             let main = instance
@@ -508,9 +510,9 @@ impl Handler for WasmtimeHandler {
                 observer.wasm_initialization(now.elapsed());
             }
 
-            // Warning: if we implement constant-time execution policies, this metric can
-            // leak the real execution time, so be sure that any time padding is
-            // included in the metric.
+            // Warning: if we implement constant-time execution policies, this
+            // metric can leak the real execution time, so be sure that any time
+            // padding is included in the metric.
             #[cfg(feature = "std")]
             let now = Instant::now();
             #[allow(unused)]

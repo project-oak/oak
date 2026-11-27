@@ -115,7 +115,7 @@ impl LogEntry {
             anyhow::bail!(
                 "endorser public key mismatch: expected {:?} found {:?}",
                 public_key,
-                &self_public_key,
+                self_public_key,
             )
         }
         Ok(())
@@ -360,9 +360,9 @@ fn create_canonical_json(log_entry: &LogEntry) -> anyhow::Result<Vec<u8>> {
     ensure!(!log_entry.log_id.contains('"'), "unexpected quotes in log entry ID");
     let json = format!(
         r#"{{"body":"{body}","integratedTime":{time},"logID":"{id}","logIndex":{index}}}"#,
-        body = &log_entry.body,
+        body = log_entry.body,
         time = log_entry.integrated_time,
-        id = &log_entry.log_id,
+        id = log_entry.log_id,
         index = log_entry.log_index
     );
     Ok(json.as_bytes().to_vec())

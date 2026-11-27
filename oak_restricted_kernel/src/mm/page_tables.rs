@@ -49,11 +49,11 @@ pub unsafe fn create_offset_map<S: PageSize, M: Mapper<S>>(
     mapper: &mut M,
 ) -> Result<(), MapToError<S>> {
     for (i, frame) in range.enumerate() {
-        // We don't set `PageTableFlags::GLOBAL` in `parent_table_flags` because Intel
-        // and AMD CPUs behave differently (Intel ignores the `G` bit in parent
-        // page table entries, AMD ignores it in lower entries _except_ PML4 and
-        // PML5); the `G` bit has semantic meaning only in the lowest level of
-        // page tables.
+        // We don't set `PageTableFlags::GLOBAL` in `parent_table_flags` because
+        // Intel and AMD CPUs behave differently (Intel ignores the `G` bit in
+        // parent page table entries, AMD ignores it in lower entries _except_
+        // PML4 and PML5); the `G` bit has semantic meaning only in the lowest
+        // level of page tables.
         unsafe {
             mapper
                 .map_to_with_table_flags(
@@ -123,7 +123,8 @@ pub unsafe fn create_kernel_map<M: Mapper<Size2MiB> + Mapper<Size4KiB>>(
                     .unwrap(),
                 ),
                 VirtAddr::new(phdr.p_vaddr),
-                /* It's not possible to mark a page not readable, so we ignore PF_R. */
+                /* It's not possible to mark a page not readable, so we
+                 * ignore PF_R. */
                 encryption_aware_page_table_flags(
                     PageTableFlags::PRESENT
                         | PageTableFlags::GLOBAL
@@ -197,8 +198,8 @@ impl RootPageTable {
         mut start: Page<S>,
         count: usize,
     ) -> Option<PageRange<S>> {
-        // This is highly inefficient, but it should be called rarely enough that it
-        // doesn't matter (famous last words...)
+        // This is highly inefficient, but it should be called rarely enough
+        // that it doesn't matter (famous last words...)
         // We assume virtual addresses are 48 bits, with the gap in the middle.
         let limit = Page::containing_address(if start.start_address().as_u64() < u64::pow(2, 47) {
             VirtAddr::new(u64::pow(2, 47) - 1)
@@ -215,8 +216,8 @@ impl RootPageTable {
                 .and_then(|end| VirtAddr::try_new(end).ok())?;
             let range = Page::range(start, Page::containing_address(end));
 
-            // If it turns out something in that range was allocated, we move forward to the
-            // page after that and try again.
+            // If it turns out something in that range was allocated, we move
+            // forward to the page after that and try again.
             match self.is_unallocated(range) {
                 Ok(()) => return Some(range),
                 Err(page) => start = page + 1,
@@ -381,14 +382,14 @@ impl CurrentRootPageTable {
     /// (kernel space) intact.
     pub unsafe fn replace(&mut self, pml4_frame: PhysFrame) -> Option<RootPageTable> {
         log::debug!("Writing new frame to Cr3: {:?}", pml4_frame);
-        // This validates any references that expect boot page tables to be valid!
-        // Safety: Caller must ensure that the new page tables are safe.
+        // This validates any references that expect boot page tables to be
+        // valid! Safety: Caller must ensure that the new page tables are safe.
         unsafe {
             Cr3::write(pml4_frame, Cr3Flags::empty());
         };
 
-        // Safety: we've reloaded page tables that place the direct mapping region at
-        // that offset, so the memory location is safe to access now.
+        // Safety: we've reloaded page tables that place the direct mapping
+        // region at that offset, so the memory location is safe to access now.
         let pml4 = unsafe {
             &mut *(super::DIRECT_MAPPING_OFFSET + pml4_frame.start_address().as_u64()).as_mut_ptr()
         };

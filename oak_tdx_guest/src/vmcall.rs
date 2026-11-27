@@ -183,19 +183,19 @@ pub unsafe fn map_gpa(
 
     while retry_times < MAX_RETRY_PER_PAGE {
         retry_times += 1;
-        // The TDCALL leaf 0 goes into RAX. RAX returns the top-level result (0 is
-        // success). The bitflags of registers to be passed through to the VMM goes
-        // into RCX. The sub-function usage (always 0 when conforming to the GHCI
-        // spec) goes into R10, and the result of the subfunction is returned in
-        // R10. The sub-function to call goes into R11 and the failing address is
-        // returned in R11 in case of failure. The start GPA goes into R12 (must be
-        // 4KiB-aligned) and the size of the range (must be a multiple of 4KiB) goes
-        // into R13.
+        // The TDCALL leaf 0 goes into RAX. RAX returns the top-level result (0
+        // is success). The bitflags of registers to be passed through to the
+        // VMM goes into RCX. The sub-function usage (always 0 when conforming
+        // to the GHCI spec) goes into R10, and the result of the subfunction is
+        // returned in R10. The sub-function to call goes into R11 and the
+        // failing address is returned in R11 in case of failure. The start GPA
+        // goes into R12 (must be 4KiB-aligned) and the size of the range (must
+        // be a multiple of 4KiB) goes into R13.
         //
-        // Safety: as long as the changed physical address of the page is handled
-        // correctly by the caller, calling TDCALL here is safe since it does not
-        // alter memory directly and all the affected registers are specified, so no
-        // unspecified registers will be clobbered.
+        // Safety: as long as the changed physical address of the page is
+        // handled correctly by the caller, calling TDCALL here is safe since it
+        // does not alter memory directly and all the affected registers are
+        // specified, so no unspecified registers will be clobbered.
         unsafe {
             asm!(
                 "tdcall",
@@ -209,20 +209,21 @@ pub unsafe fn map_gpa(
             );
         }
 
-        // According to the spec the top-level result for this sub-function will aways
-        // be 0 as long as the specified sub-function leaf is correct.
+        // According to the spec the top-level result for this sub-function will
+        // aways be 0 as long as the specified sub-function leaf is correct.
         assert_eq!(vm_call_result, SUCCESS, "TDG.VP.VMCALL returned an invalid result");
 
         match sub_function_result {
             SUCCESS => return Ok(()),
             RETRY => {
                 if failing_gpa > current_start && failing_gpa < gpa_start + gpa_size {
-                    // Successfully mapped some memory but not enough. Restart counting.
+                    // Successfully mapped some memory but not enough. Restart
+                    // counting.
                     retry_times = 0;
-                    // TD must retry this operation for the pages in the region starting
-                    // at the GPA specified in R11.
-                    // [start_gpa, current_start) has been processed. Memory region to be retried
-                    // is [current_start, start_gpa + size)
+                    // TD must retry this operation for the pages in the region
+                    // starting at the GPA specified in R11.
+                    // [start_gpa, current_start) has been processed. Memory
+                    // region to be retried is [current_start, start_gpa + size)
                     current_start = failing_gpa;
                     current_size = (gpa_start + gpa_size).checked_sub(current_start).unwrap();
                 } else if failing_gpa == current_start {
@@ -240,7 +241,8 @@ pub unsafe fn map_gpa(
         }
     } // while retry_times < MAX_RETRY_PER_PAGE
 
-    // Retried MAX_RETRY_PER_PAGE times but the map_gpa request is still incomplete.
+    // Retried MAX_RETRY_PER_PAGE times but the map_gpa request is still
+    // incomplete.
     Err(MapGpaError::RetriedTooManyTimes(PhysAddr::new(failing_gpa)))
 }
 
@@ -271,14 +273,14 @@ pub fn call_cpuid(leaf: u32, sub_leaf: u32) -> Result<CpuidResult, &'static str>
     // into RCX. The sub-function usage (always 0 when conforming to the GHCI
     // spec) goes into R10, and the result of the subfunction is returned in
     // R10. The sub-function to call goes into R11. The CPUID leaf goes into R12
-    // and the subleaf into R13. The CPUID EAX values is returned in R12, the EBX
-    // value in R13, the ECX value in R14 and the EDX value in R15. We zero out all
-    // output registers in the input to make sure old register values don't
-    // accidentally leak to the hypervisor.
+    // and the subleaf into R13. The CPUID EAX values is returned in R12, the
+    // EBX value in R13, the ECX value in R14 and the EDX value in R15. We zero
+    // out all output registers in the input to make sure old register values
+    // don't accidentally leak to the hypervisor.
     //
-    // Safety: calling TDCALL here is safe since it does not alter memory and all
-    // the affected registers are specified, so no unspecified registers will be
-    // clobbered.
+    // Safety: calling TDCALL here is safe since it does not alter memory and
+    // all the affected registers are specified, so no unspecified registers
+    // will be clobbered.
     unsafe {
         asm!(
             "tdcall",
@@ -294,8 +296,8 @@ pub fn call_cpuid(leaf: u32, sub_leaf: u32) -> Result<CpuidResult, &'static str>
         );
     }
 
-    // According to the spec the top-level result for this sub-function will aways
-    // be 0 as long as the specified sub-function leaf is correct.
+    // According to the spec the top-level result for this sub-function will
+    // aways be 0 as long as the specified sub-function leaf is correct.
     assert_eq!(vm_call_result, SUCCESS, "TDG.VP.VMCALL returned an invalid result");
 
     if sub_function_result == INVALID_OPERAND {
@@ -383,12 +385,12 @@ fn io_read(port: u32, size: IoWidth) -> Result<u64, &'static str> {
     // spec) goes into R10, and the result of the subfunction is returned in
     // R10. The sub-function to call goes into R11 and the data is returned in
     // R11 if the read is successful. The size of the read (1,2 or 4 bytes) goes
-    // into R12. The direction (read) goes into R13. The IO port number goes into
-    // R14.
+    // into R12. The direction (read) goes into R13. The IO port number goes
+    // into R14.
     //
-    // Safety: calling TDCALL here is safe since it does not alter memory and all
-    // the affected registers are specified, so no unspecified registers will be
-    // clobbered.
+    // Safety: calling TDCALL here is safe since it does not alter memory and
+    // all the affected registers are specified, so no unspecified registers
+    // will be clobbered.
     unsafe {
         asm!(
             "tdcall",
@@ -403,8 +405,8 @@ fn io_read(port: u32, size: IoWidth) -> Result<u64, &'static str> {
         );
     }
 
-    // According to the spec the top-level result for this sub-function will aways
-    // be 0 as long as the specified sub-function leaf is correct.
+    // According to the spec the top-level result for this sub-function will
+    // aways be 0 as long as the specified sub-function leaf is correct.
     assert_eq!(vm_call_result, SUCCESS, "TDG.VP.VMCALL returned an invalid result");
 
     if sub_function_result == INVALID_OPERAND {
@@ -444,12 +446,12 @@ fn io_write(port: u32, size: IoWidth, data: u64) -> Result<(), &'static str> {
     // into RCX. The sub-function usage (always 0 when conforming to the GHCI
     // spec) goes into R10, and the result of the subfunction is returned in
     // R10. The sub-function to call goes into R11. The size of the write (1,2
-    // or 4 bytes) goes into R12. The direction (write) goes into R13. The IO port
-    // number goes into R14. The data to write goes into R15.
+    // or 4 bytes) goes into R12. The direction (write) goes into R13. The IO
+    // port number goes into R14. The data to write goes into R15.
     //
-    // Safety: calling TDCALL here is safe since it does not alter memory and all
-    // the affected registers are specified, so no unspecified registers will be
-    // clobbered.
+    // Safety: calling TDCALL here is safe since it does not alter memory and
+    // all the affected registers are specified, so no unspecified registers
+    // will be clobbered.
     unsafe {
         asm!(
             "tdcall",
@@ -465,8 +467,8 @@ fn io_write(port: u32, size: IoWidth, data: u64) -> Result<(), &'static str> {
         );
     }
 
-    // According to the spec the top-level result for this sub-function will aways
-    // be 0 as long as the specified sub-function leaf is correct.
+    // According to the spec the top-level result for this sub-function will
+    // aways be 0 as long as the specified sub-function leaf is correct.
     assert_eq!(vm_call_result, SUCCESS, "TDG.VP.VMCALL returned an invalid result");
 
     if sub_function_result == INVALID_OPERAND {
@@ -507,10 +509,10 @@ pub unsafe fn msr_write(msr: u32, data: u64) -> Result<(), &'static str> {
     // R10. The sub-function to call goes into R11, and the MSR value is
     // returned in T11. The MSR index goes into R12.
     //
-    // Safety: if the MSR modification is safe, calling TDCALL here is safe since it
-    // does not alter memory and all the affected registers are specified, so no
-    // unspecified registers will be clobbered. It is up to the caller to ensure
-    // that the MSR modification itself is safe.
+    // Safety: if the MSR modification is safe, calling TDCALL here is safe
+    // since it does not alter memory and all the affected registers are
+    // specified, so no unspecified registers will be clobbered. It is up to the
+    // caller to ensure that the MSR modification itself is safe.
     unsafe {
         asm!(
             "tdcall",
@@ -524,8 +526,8 @@ pub unsafe fn msr_write(msr: u32, data: u64) -> Result<(), &'static str> {
         );
     }
 
-    // According to the spec the top-level result for this sub-function will aways
-    // be 0 as long as the specified sub-function leaf is correct.
+    // According to the spec the top-level result for this sub-function will
+    // aways be 0 as long as the specified sub-function leaf is correct.
     assert_eq!(vm_call_result, SUCCESS, "TDG.VP.VMCALL returned an invalid result");
 
     if sub_function_result == INVALID_OPERAND {
@@ -563,9 +565,9 @@ pub fn msr_read(msr: u32) -> Result<u64, &'static str> {
     // R10. The sub-function to call goes into R11, and the MSR value is
     // returned in T11. The MSR index goes into R12.
     //
-    // Safety: calling TDCALL here is safe since it does not alter memory and all
-    // the affected registers are specified, so no unspecified registers will be
-    // clobbered.
+    // Safety: calling TDCALL here is safe since it does not alter memory and
+    // all the affected registers are specified, so no unspecified registers
+    // will be clobbered.
     unsafe {
         asm!(
             "tdcall",
@@ -578,8 +580,8 @@ pub fn msr_read(msr: u32) -> Result<u64, &'static str> {
         );
     }
 
-    // According to the spec the top-level result for this sub-function will aways
-    // be 0 as long as the specified sub-function leaf is correct.
+    // According to the spec the top-level result for this sub-function will
+    // aways be 0 as long as the specified sub-function leaf is correct.
     assert_eq!(vm_call_result, SUCCESS, "TDG.VP.VMCALL returned an invalid result");
 
     if sub_function_result == INVALID_OPERAND {
@@ -621,9 +623,9 @@ pub fn mmio_write_u32(address: *const u32, data: u32) -> Result<(), &'static str
     // address goes into R14 and the data to write (if R13 is 1) goes into R15.
     // The return code of the sub function goes to R10.
     //
-    // Safety: calling TDCALL here is safe since it does not alter memory and all
-    // the affected registers are specified, so no unspecified registers will be
-    // clobbered.
+    // Safety: calling TDCALL here is safe since it does not alter memory and
+    // all the affected registers are specified, so no unspecified registers
+    // will be clobbered.
     unsafe {
         asm!(
             "tdcall",
@@ -639,8 +641,8 @@ pub fn mmio_write_u32(address: *const u32, data: u32) -> Result<(), &'static str
         );
     }
 
-    // According to the spec the top-level result for this sub-function will aways
-    // be 0 as long as the specified sub-function leaf is correct.
+    // According to the spec the top-level result for this sub-function will
+    // aways be 0 as long as the specified sub-function leaf is correct.
     assert_eq!(vm_call_result, SUCCESS, "TDG.VP.VMCALL returned an invalid result");
 
     if sub_function_result == INVALID_OPERAND {
@@ -682,9 +684,9 @@ pub fn mmio_read_u32(address: *const u32) -> Result<u32, &'static str> {
     // address goes into R14. The return code of the sub function goes to R10.
     // The value read from MMIO goes into R11.
     //
-    // Safety: calling TDCALL here is safe since it does not alter memory and all
-    // the affected registers are specified, so no unspecified registers will be
-    // clobbered.
+    // Safety: calling TDCALL here is safe since it does not alter memory and
+    // all the affected registers are specified, so no unspecified registers
+    // will be clobbered.
     unsafe {
         asm!(
             "tdcall",
@@ -699,8 +701,8 @@ pub fn mmio_read_u32(address: *const u32) -> Result<u32, &'static str> {
         );
     }
 
-    // According to the spec the top-level result for this sub-function will aways
-    // be 0 as long as the specified sub-function leaf is correct.
+    // According to the spec the top-level result for this sub-function will
+    // aways be 0 as long as the specified sub-function leaf is correct.
     assert_eq!(vm_call_result, SUCCESS, "TDG.VP.VMCALL returned an invalid result");
 
     if sub_function_result == INVALID_OPERAND {
@@ -743,9 +745,9 @@ fn instruction_wbinvd(invalidate: bool) -> Result<(), &'static str> {
     // R10. The sub-function to call goes into R11. WBINVD/WBNOINVD (0/1) goes
     // into R12. The return code of the sub function goes to R10.
     //
-    // Safety: calling TDCALL here is safe since it does not alter memory and all
-    // the affected registers are specified, so no unspecified registers will be
-    // clobbered.
+    // Safety: calling TDCALL here is safe since it does not alter memory and
+    // all the affected registers are specified, so no unspecified registers
+    // will be clobbered.
     unsafe {
         asm!(
             "tdcall",
@@ -758,8 +760,8 @@ fn instruction_wbinvd(invalidate: bool) -> Result<(), &'static str> {
         );
     }
 
-    // According to the spec the top-level result for this sub-function will aways
-    // be 0 as long as the specified sub-function leaf is correct.
+    // According to the spec the top-level result for this sub-function will
+    // aways be 0 as long as the specified sub-function leaf is correct.
     assert_eq!(vm_call_result, SUCCESS, "TDG.VP.VMCALL returned an invalid result");
 
     if sub_function_result == INVALID_OPERAND {
@@ -812,9 +814,9 @@ pub fn get_td_vm_call_info() -> Result<(), &'static str> {
     // function goes to R10. R11/R12/R13/R14 are Leaf-specific output. They will
     // be returned as 0.
     //
-    // Safety: calling TDCALL here is safe since it does not alter memory and all
-    // the affected registers are specified, so no unspecified registers will be
-    // clobbered.
+    // Safety: calling TDCALL here is safe since it does not alter memory and
+    // all the affected registers are specified, so no unspecified registers
+    // will be clobbered.
     unsafe {
         asm!(
             "tdcall",
@@ -829,8 +831,8 @@ pub fn get_td_vm_call_info() -> Result<(), &'static str> {
         );
     }
 
-    // According to the spec the top-level result for this sub-function will aways
-    // be 0 as long as the specified sub-function leaf is correct.
+    // According to the spec the top-level result for this sub-function will
+    // aways be 0 as long as the specified sub-function leaf is correct.
     assert_eq!(vm_call_result, SUCCESS, "TDG.VP.VMCALL returned an invalid result");
 
     // According to the spec, on success, the status code should be 0, also R11
@@ -892,19 +894,19 @@ pub fn get_quote(frames: PhysFrameRange<Size4KiB>) -> Result<(), GetQuoteError> 
     let gpa_size = frames.end.start_address().as_u64().checked_sub(gpa_start).unwrap();
 
     for _ in 0..MAX_RETRY {
-        // The TDCALL leaf 0 goes into RAX. RAX returns the top-level result (0 is
-        // success). The bitflags of registers to be passed through to the VMM goes
-        // into RCX. The sub-function usage (always 0 when conforming to the GHCI
-        // spec) goes into R10, and the result of the subfunction is returned in
-        // R10. The sub-function to call goes into R11 and the failing address is
-        // returned in R11 in case of failure. The start GPA goes into R12 (must be
-        // 4KiB-aligned) and the size of the range (must be a multiple of 4KiB) goes
-        // into R13.
+        // The TDCALL leaf 0 goes into RAX. RAX returns the top-level result (0
+        // is success). The bitflags of registers to be passed through to the
+        // VMM goes into RCX. The sub-function usage (always 0 when conforming
+        // to the GHCI spec) goes into R10, and the result of the subfunction is
+        // returned in R10. The sub-function to call goes into R11 and the
+        // failing address is returned in R11 in case of failure. The start GPA
+        // goes into R12 (must be 4KiB-aligned) and the size of the range (must
+        // be a multiple of 4KiB) goes into R13.
         //
-        // Safety: as long as the changed physical address of the page is handled
-        // correctly by the caller, calling TDCALL here is safe since it does not
-        // alter memory directly and all the affected registers are specified, so no
-        // unspecified registers will be clobbered.
+        // Safety: as long as the changed physical address of the page is
+        // handled correctly by the caller, calling TDCALL here is safe since it
+        // does not alter memory directly and all the affected registers are
+        // specified, so no unspecified registers will be clobbered.
         unsafe {
             asm!(
                 "tdcall",
@@ -918,8 +920,8 @@ pub fn get_quote(frames: PhysFrameRange<Size4KiB>) -> Result<(), GetQuoteError> 
             );
         }
 
-        // According to the spec the top-level result for this sub-function will aways
-        // be 0 as long as the specified sub-function leaf is correct.
+        // According to the spec the top-level result for this sub-function will
+        // aways be 0 as long as the specified sub-function leaf is correct.
         assert_eq!(vm_call_result, SUCCESS, "TDG.VP.VMCALL returned an invalid result");
 
         match sub_function_result {

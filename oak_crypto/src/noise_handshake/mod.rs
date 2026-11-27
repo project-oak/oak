@@ -78,8 +78,8 @@ impl Nonce {
         self.nonce += 1;
     }
 
-    // Nonce must be `NONCE_LEN` bytes with the last 4 bytes holding the nonce value
-    // and the rest padded with 0.
+    // Nonce must be `NONCE_LEN` bytes with the last 4 bytes holding the nonce
+    // value and the rest padded with 0.
     pub fn get_nonce_value(nonce: &[u8; NONCE_LEN]) -> Result<u32, Error> {
         if !nonce.starts_with(&[0u8; NONCE_LEN - 4]) {
             return Err(Error::InvalidNonce);
@@ -128,9 +128,10 @@ fn aes_gcm_256_encrypt(
     static_assertions::const_assert!((PADDING_GRANULARITY & (PADDING_GRANULARITY - 1)) == 0);
 
     let mut padded_size: usize = plaintext.len();
-    // AES GCM is limited to encrypting 64GiB of data in a single AEAD invocation.
-    // 256MiB is just a sane upper limit on message size, which greatly exceeds
-    // the noise specified 64KiB, which will be too restrictive for our use cases.
+    // AES GCM is limited to encrypting 64GiB of data in a single AEAD
+    // invocation. 256MiB is just a sane upper limit on message size, which
+    // greatly exceeds the noise specified 64KiB, which will be too restrictive
+    // for our use cases.
     if padded_size > (1usize << 28) {
         return Err(Error::DataTooLarge(padded_size));
     }
@@ -159,8 +160,9 @@ fn aes_gcm_256_decrypt(
     nonce: &[u8; NONCE_LEN],
     ciphertext: &[u8],
 ) -> Result<Vec<u8>, Error> {
-    // Aes256Gcm implements Aead in terms of AeadInPlace, so even if you remove the
-    // `Vec::from` here the underlying libraries will end up doing the copy anyway.
+    // Aes256Gcm implements Aead in terms of AeadInPlace, so even if you remove
+    // the `Vec::from` here the underlying libraries will end up doing the copy
+    // anyway.
     let mut plaintext =
         crypto_wrapper::aes_256_gcm_open_in_place(key, nonce, &[], Vec::from(ciphertext))
             .map_err(|_| Error::DecryptFailed)?;
@@ -204,9 +206,10 @@ impl OrderedCrypter {
     pub fn decrypt(&mut self, ciphertext: &[u8]) -> Result<Vec<u8>, Error> {
         // The nonce is only advanced once the message is known to be
         // authentic. OrderedCrypter has no reordering or replay-window
-        // tolerance, so advancing on an unauthenticated packet would permanently
-        // desync the channel: the genuine message that should have used this
-        // nonce would then be decrypted against the wrong one and fail forever.
+        // tolerance, so advancing on an unauthenticated packet would
+        // permanently desync the channel: the genuine message that should have
+        // used this nonce would then be decrypted against the wrong one and
+        // fail forever.
         let nonce = self.read_nonce.peek_nonce()?;
         let plaintext = aes_gcm_256_decrypt(&self.read_key, &nonce, ciphertext)?;
         self.read_nonce.advance();
@@ -233,7 +236,8 @@ pub struct UnorderedCrypter {
     // nonces way too far in the past.
     window_size: u32,
     // Buffered read nonces with max capacity equivalent to `window_size` i.e.
-    // nonces lower than (`furthest_read_nonce` - `window_size`) will not be decrypted.
+    // nonces lower than (`furthest_read_nonce` - `window_size`) will not be
+    // decrypted.
     buffered_read_nonces: HashSet<u32>,
 }
 
@@ -385,9 +389,9 @@ pub fn respond_kk(
         initiator_static_pub.try_into().map_err(|_| Error::InvalidPublicKey)?;
 
     // ss: DH(s_initiator, s_responder) — requires the responder's private key.
-    // Previously this incorrectly used sha256(pub_a || pub_b) which is computable
-    // from public information alone and defeats the mutual-authentication guarantee
-    // of the KK pattern.
+    // Previously this incorrectly used sha256(pub_a || pub_b) which is
+    // computable from public information alone and defeats the
+    // mutual-authentication guarantee of the KK pattern.
     let ss_ecdh_bytes = identity_priv
         .derive_dh_secret(initiator_static_pub_bytes.as_slice())
         .map_err(|_| Error::InvalidHandshake)?;

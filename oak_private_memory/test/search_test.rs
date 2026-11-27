@@ -875,7 +875,8 @@ fn test_search_memories_v2_embedding_filter_multiple_view_types() -> anyhow::Res
 
     let model_signature = "test_model".to_string();
 
-    // This memory has two views, both of the wrong type, so should be filtered out.
+    // This memory has two views, both of the wrong type, so should be filtered
+    // out.
     icing_database.add_memory(
         &mem_with_typed_views(
             "m1",
@@ -884,7 +885,8 @@ fn test_search_memories_v2_embedding_filter_multiple_view_types() -> anyhow::Res
         "blob1".to_string(),
     )?;
 
-    // This memory has two views, the first one is wrong, the second one is right.
+    // This memory has two views, the first one is wrong, the second one is
+    // right.
     icing_database.add_memory(
         &mem_with_typed_views(
             "m2",
@@ -893,7 +895,8 @@ fn test_search_memories_v2_embedding_filter_multiple_view_types() -> anyhow::Res
         "blob2".to_string(),
     )?;
 
-    // This memory has two views, the first one is right, the second one is wrong.
+    // This memory has two views, the first one is right, the second one is
+    // wrong.
     icing_database.add_memory(
         &mem_with_typed_views(
             "m3",
@@ -1132,8 +1135,8 @@ fn test_search_memories_v2_sort_embedding_with_view_type() -> anyhow::Result<()>
         "blob2".into(),
     )?;
 
-    // Memory 3: No target_type view, should rank last regardless of its other_type
-    // score.
+    // Memory 3: No target_type view, should rank last regardless of its
+    // other_type score.
     db.add_memory(
         &mem_with_typed_views("m3", &[("other_type", &[1.0, 0.0, 0.0])]),
         "blob3".into(),
@@ -1221,7 +1224,8 @@ fn test_search_memories_v2_sort_embedding_tiebreaker_for_missing_embeddings() ->
     m1.created_timestamp = ts(10);
     db.add_memory(&m1, "blob1".into())?;
 
-    // 2. Has embedding, partial match (score 0.1). Timestamp doesn't matter (999).
+    // 2. Has embedding, partial match (score 0.1). Timestamp doesn't matter
+    //    (999).
     let mut m2 = mem_embedded("tiebreak2", &[0.1, 0.9, 0.0]);
     m2.created_timestamp = ts(999);
     db.add_memory(&m2, "blob2".into())?;
@@ -1256,8 +1260,8 @@ fn test_search_memories_v2_sort_embedding_tiebreaker_for_missing_embeddings() ->
         ..Default::default()
     };
 
-    // Expected order: blob1 (score 1.0), blob2 (score 0.1), then missing embeddings
-    // sorted by ts DESC: blob4 (300), blob5 (200), blob3 (100)
+    // Expected order: blob1 (score 1.0), blob2 (score 0.1), then missing
+    // embeddings sorted by ts DESC: blob4 (300), blob5 (200), blob3 (100)
     assert_that!(
         search_blob_ids(&db, &req)?,
         elements_are![eq("blob1"), eq("blob2"), eq("blob4"), eq("blob5"), eq("blob3")]
@@ -1401,7 +1405,8 @@ fn test_search_memories_v2_filter_tag_and_sort_embedding() -> anyhow::Result<()>
     m3.tags = vec!["target".to_string()];
     db.add_memory(&m3, "blob3".into())?;
 
-    // m4: Exact match embedding, but missing "target" tag -> should be filtered out
+    // m4: Exact match embedding, but missing "target" tag -> should be filtered
+    // out
     let mut m4 = mem_embedded("m4", &[1.0, 0.0, 0.0]);
     m4.tags = vec!["other".to_string()];
     db.add_memory(&m4, "blob4".into())?;
@@ -1570,8 +1575,8 @@ fn test_search_memories_v2_text_view_sort_multiple_keywords() -> anyhow::Result<
         enable_int8_embedding: false,
     })?;
 
-    // m1 matches both keywords ("apple" and "banana"), m2 matches only "apple", m3
-    // matches neither
+    // m1 matches both keywords ("apple" and "banana"), m2 matches only "apple",
+    // m3 matches neither
     let m1 = mem_with_text_view("m1", "src_test", &["apple banana salad"]);
     let m2 = mem_with_text_view("m2", "src_test", &["apple pie"]);
     let m3 = mem_with_text_view("m3", "src_test", &["cherry tart"]);
@@ -1593,7 +1598,8 @@ fn test_search_memories_v2_text_view_sort_max_score_across_views() -> anyhow::Re
         enable_int8_embedding: false,
     })?;
 
-    // m1 has one view matching both keywords ("alpha" and "beta") -> high max score
+    // m1 has one view matching both keywords ("alpha" and "beta") -> high max
+    // score
     let m1 = mem_with_typed_text_views(
         "m1",
         "src_test",

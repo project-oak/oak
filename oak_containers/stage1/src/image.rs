@@ -36,12 +36,11 @@ pub fn switch<SE>(init: &str, env: &[SE]) -> Result<!>
 where
     SE: AsRef<CStr>,
 {
-    // On one hand, I feel like this function should be marked `unsafe` as this will
-    // unconditionally switch over to the new executable (if it succeeds) without
-    // any more Rust code executing. On the other hand, the return type is `!`,
-    // so you shouldn't expect the control to return.
+    // On one hand, I feel like this function should be marked `unsafe` as this
+    // will unconditionally switch over to the new executable (if it succeeds)
+    // without any more Rust code executing. On the other hand, the return type
+    // is `!`, so you shouldn't expect the control to return.
     let args: Vec<CString> =
         std::env::args_os().map(|arg| CString::new(arg.as_bytes()).unwrap()).collect();
-    execve(CString::new(init).unwrap().as_c_str(), &args[..], env)?;
-    unreachable!()
+    match execve(CString::new(init).unwrap().as_c_str(), &args[..], env)? {}
 }

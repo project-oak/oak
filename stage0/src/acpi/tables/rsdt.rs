@@ -172,16 +172,16 @@ impl Rsdt {
             creator_id: 0,
             creator_revision: 0,
         };
-        // For now, we can't call `header.update_checksum()` here as that uses unsafe
-        // code that references `length` and would read beyond the buffer. However, as
-        // the zeroes in the entries slice won't change the checksum, for now we can do
-        // it by hand here.
+        // For now, we can't call `header.update_checksum()` here as that uses
+        // unsafe code that references `length` and would read beyond the
+        // buffer. However, as the zeroes in the entries slice won't change the
+        // checksum, for now we can do it by hand here.
         header.checksum = header
             .checksum
             .wrapping_sub(header.as_bytes().iter().fold(0u8, |lhs, &rhs| lhs.wrapping_add(rhs)));
 
-        // `Rsdt` is byte-aligned, so a byte buffer matches the layout (and thus the
-        // deallocation layout of the `Box` we hand out) exactly.
+        // `Rsdt` is byte-aligned, so a byte buffer matches the layout (and thus
+        // the deallocation layout of the `Box` we hand out) exactly.
         let mut buf =
             vec![0u8; size_of::<DescriptionHeader<Signature>>() + num * size_of::<RsdtEntryPtr>()]
                 .into_boxed_slice();
@@ -192,8 +192,8 @@ impl Rsdt {
         let (rsdt, suffix) = Rsdt::try_from_bytes_mut(buf.as_mut_bytes()).unwrap();
         assert!(suffix.is_empty());
 
-        // Safety: the memory was leaked from a Box; the pointer does not change, and
-        // the size does not change.
+        // Safety: the memory was leaked from a Box; the pointer does not
+        // change, and the size does not change.
         unsafe { Box::from_raw(rsdt) }
     }
 
@@ -270,8 +270,8 @@ mod tests {
     /// even if the table starts at an odd address.
     #[test]
     pub fn test_unaligned_entries() {
-        // Prefix the table with one byte so that the table itself can't be 4-byte
-        // aligned, no matter where the buffer itself was allocated.
+        // Prefix the table with one byte so that the table itself can't be
+        // 4-byte aligned, no matter where the buffer itself was allocated.
         let mut buf = Vec::from(b"\x00RSDT\x2C\x00\x00\x00\x01\xA5OEMOEMAAAAAAAABBBBCCCCDDDD\x01\x00\x00\x00\x02\x00\x00\x00");
 
         let (rsdt, _) = Rsdt::try_from_bytes_mut(&mut buf[1..]).unwrap();

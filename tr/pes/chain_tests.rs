@@ -489,7 +489,8 @@ fn test_verify_certificate_chain_validity_and_self_issued_path_len() {
     });
 
     // Self-issued key-rollover intermediate (`subject == issuer`) does not
-    // increment non-self-issued intermediate count per RFC 5280 Section 6.1.4(l).
+    // increment non-self-issued intermediate count per RFC 5280 Section
+    // 6.1.4(l).
     let self_issued_rollover = build_cert(&CertSpec {
         version: Version::V3,
         serial: 2,
@@ -594,8 +595,9 @@ fn test_verify_certificate_chain_max_depth_error_precedence_and_dos_bound() {
     let not_before = make_instant!("2025-01-01T00:00:00Z");
     let not_after = make_instant!("2030-01-01T00:00:00Z");
 
-    // 1. Build a chain of N certificates (`[leaf, I_1, ..., I_{N-2}, root]`) and
-    //    verify exact MAX_CHAIN_DEPTH acceptance vs MAX_CHAIN_DEPTH + 1 rejection.
+    // 1. Build a chain of N certificates (`[leaf, I_1, ..., I_{N-2}, root]`)
+    //    and verify exact MAX_CHAIN_DEPTH acceptance vs MAX_CHAIN_DEPTH + 1
+    //    rejection.
     let build_chain_of_len = |chain_len: usize| -> (Certificate, Vec<Certificate>, Certificate) {
         assert!(chain_len >= 2);
         let keys: Vec<p256::ecdsa::SigningKey> =
@@ -680,9 +682,9 @@ fn test_verify_certificate_chain_max_depth_error_precedence_and_dos_bound() {
 
     // 2. Rolled-over intermediate CAs sharing a Subject DN: an untrusted valid
     //    intermediate must report UntrustedCertificateChain rather than being
-    //    clobbered by SignatureVerification or CertificateValidityPeriod from an
-    //    expired wrong-key cert with the same Subject DN, regardless of certificate
-    //    order in token_certs or tsa_root_certs.
+    //    clobbered by SignatureVerification or CertificateValidityPeriod from
+    //    an expired wrong-key cert with the same Subject DN, regardless of
+    //    certificate order in token_certs or tsa_root_certs.
     let unrelated_root_key = p256_key(0x90);
     let untrusted_root_key = p256_key(0x91);
     let new_interm_key = p256_key(0x92);
@@ -749,9 +751,9 @@ fn test_verify_certificate_chain_max_depth_error_precedence_and_dos_bound() {
         }
     }
 
-    // 3. Adversarial bundle of 20 distinct self-issued CA certificates sharing the
-    //    same Subject DN and signing key is bounded by MAX_CHAIN_VERIFICATIONS
-    //    rather than exploring P(20, 8) permutations.
+    // 3. Adversarial bundle of 20 distinct self-issued CA certificates sharing
+    //    the same Subject DN and signing key is bounded by
+    //    MAX_CHAIN_VERIFICATIONS rather than exploring P(20, 8) permutations.
     let loop_key = p256_key(0xA5);
     let loop_leaf = build_cert(&CertSpec {
         version: Version::V3,

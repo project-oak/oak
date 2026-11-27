@@ -64,9 +64,9 @@ impl Platform for Sev {
         let base_virt = PAGE_TABLES.lock().get().unwrap().translate_physical(base_address).unwrap();
         let use_ghcb = crate::ghcb::GHCB_PROTOCOL.get().is_some();
 
-        // Safety: The caller must ensure that the physical MMIO base address and size
-        // are valid. We translated the caller-provided base address to a valid
-        // virtual address using the current valid page tables.
+        // Safety: The caller must ensure that the physical MMIO base address
+        // and size are valid. We translated the caller-provided base address to
+        // a valid virtual address using the current valid page tables.
         unsafe { SevMmio::new(base_virt, base_address, size, use_ghcb) }
     }
 
@@ -154,9 +154,9 @@ impl Platform for Sev {
         if is_sev_supported()
             && get_sev_status().unwrap_or(SevStatus::empty()).contains(SevStatus::SEV_ENABLED)
         {
-            // Safety: we use the correct encrypted bit location for the platform that we
-            // currently support (AMD Arcadia-Milan). All the relevant pages tables are
-            // updated after this is set.
+            // Safety: we use the correct encrypted bit location for the
+            // platform that we currently support (AMD Arcadia-Milan). All the
+            // relevant pages tables are updated after this is set.
             unsafe {
                 enable_memory_encryption(MemoryEncryptionConfiguration::EncryptedBit(
                     ENCRYPTED_BIT_POSITION,
@@ -212,8 +212,9 @@ mutable_interrupt_handler_with_error_code!(
                         stack_frame.rcx = found.output.ecx as u64;
                         stack_frame.rdx = found.output.edx as u64;
                     } else {
-                        // For now we just log the error so that we can see when this happens.
-                        // TODO(#3470): Improve handling of incorrect/missing CPUID requests.
+                        // For now we just log the error so that we can see when
+                        // this happens. TODO(#3470): Improve handling of
+                        // incorrect/missing CPUID requests.
                         error!("KERNEL PANIC: REQUESTED CPUID NOT PRESENT IN CPUID PAGE");
                         error!("Instruction pointer: {:#016x}", stack_frame.rip.as_u64());
                         error!("RAX: {:#016x}", stack_frame.rax);
@@ -222,9 +223,10 @@ mutable_interrupt_handler_with_error_code!(
                     }
                 } else {
                     let leaf = stack_frame.rax as u32;
-                    // The MSR protocol does not support sub-leaf requests or leaf 0x0000_000D.
-                    // See section 2.3.1 in <https://www.amd.com/system/files/TechDocs/56421-guest-hypervisor-communication-block-standardization.pdf>
-                    // TODO(#3470): Improve handling of incorrect/missing CPUID requests.
+                    // The MSR protocol does not support sub-leaf requests or
+                    // leaf 0x0000_000D. See section 2.3.1 in <https://www.amd.com/system/files/TechDocs/56421-guest-hypervisor-communication-block-standardization.pdf>
+                    // TODO(#3470): Improve handling of incorrect/missing CPUID
+                    // requests.
                     if stack_frame.rcx != 0 || leaf == 0x0000_000D {
                         error!("KERNEL PANIC: CPUID SUB-LEAF OR INVALID LEAD REQUESTED");
                         error!("Instruction pointer: {:#016x}", stack_frame.rip.as_u64());
@@ -234,8 +236,8 @@ mutable_interrupt_handler_with_error_code!(
                     }
                     get_cpuid_for_vc_exception(leaf, stack_frame).expect("error reading CPUID");
                 }
-                // CPUID instruction is 2 bytes long, so we advance the instruction pointer by
-                // 2.
+                // CPUID instruction is 2 bytes long, so we advance the
+                // instruction pointer by 2.
                 stack_frame.rip += 2u64;
             }
             _ => {
@@ -254,14 +256,14 @@ impl oak_restricted_kernel::hal::KernelPlatform for Sev {
         if sev_status.contains(SevStatus::SEV_ES_ENABLED) {
             let mut pt_guard = PAGE_TABLES.lock();
             let mapper = pt_guard.get_mut().unwrap();
-            // Now that the page tables have been updated, we have to re-share the GHCB with
-            // the hypervisor.
+            // Now that the page tables have been updated, we have to re-share
+            // the GHCB with the hypervisor.
             crate::ghcb::reshare_ghcb(mapper);
             if sev_status.contains(SevStatus::SNP_ACTIVE) {
-                // We must also initialise the CPUID and secrets pages and the guest message
-                // encryptor when SEV-SNP is active. Panicking is OK at this point,
-                // because these pages are required to support the full features and
-                // we don't want to run without them.
+                // We must also initialise the CPUID and secrets pages and the
+                // guest message encryptor when SEV-SNP is active. Panicking is
+                // OK at this point, because these pages are required to support
+                // the full features and we don't want to run without them.
                 init_snp_pages(get_snp_page_addresses(info, mapper), mapper);
             }
         }

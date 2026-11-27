@@ -73,7 +73,8 @@ fn main() {
 
     // Start the TLS server.
     if args.tls_port != 0 {
-        // Try to load certs - this may fail if running outside Bazel (e.g., in a VM).
+        // Try to load certs - this may fail if running outside Bazel (e.g., in
+        // a VM).
         match std::panic::catch_unwind(|| {
             linux_server::init_rustls();
             linux_server::load_certs_and_key()

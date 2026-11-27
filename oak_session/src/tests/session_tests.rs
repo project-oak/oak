@@ -1227,16 +1227,16 @@ fn mitm_injected_assertion_fails_handshake_binding_verification() -> anyhow::Res
     let mut client_session = ClientSession::create(client_config)?;
     let mut server_session = ServerSession::create(server_config)?;
 
-    // Client sends AttestRequest; MITM injects `a_injected` into AttestRequest sent
-    // to Server.
+    // Client sends AttestRequest; MITM injects `a_injected` into AttestRequest
+    // sent to Server.
     let mut attest_request = client_session.get_outgoing_message()?.unwrap();
     if let Some(Request::AttestRequest(ref mut req)) = attest_request.request {
         req.assertions.insert("a_injected".to_string(), injected_assertion.clone());
     }
     server_session.put_incoming_message(attest_request)?;
 
-    // Server sends AttestResponse; MITM injects `a_injected` into AttestResponse
-    // sent to Client.
+    // Server sends AttestResponse; MITM injects `a_injected` into
+    // AttestResponse sent to Client.
     let mut attest_response = server_session.get_outgoing_message()?.unwrap();
     if let Some(Response::AttestResponse(ref mut resp)) = attest_response.response {
         resp.assertions.insert("a_injected".to_string(), injected_assertion);

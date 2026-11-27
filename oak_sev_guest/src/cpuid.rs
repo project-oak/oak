@@ -72,8 +72,8 @@ impl From<&mut MutableInterruptStackFrame> for CpuidInput {
         // We only set the value of XCR0 for CPUID 0x0000_000D.
         // See table 6 in <https://www.amd.com/system/files/TechDocs/56421-guest-hypervisor-communication-block-standardization.pdf>.
         let xcr0 = if eax == 0xD { x86_64::registers::xcontrol::XCr0::read_raw() } else { 0 };
-        // We ignore XSS for now and always set it to 0, as it is only relevant for
-        // CPUID 0x0000_000D, if the guest supports the IA32_XSS MSR and the
+        // We ignore XSS for now and always set it to 0, as it is only relevant
+        // for CPUID 0x0000_000D, if the guest supports the IA32_XSS MSR and the
         // guest uses XSAVES and XRSTORS.
         let xss = 0;
 

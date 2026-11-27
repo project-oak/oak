@@ -55,8 +55,8 @@ pub fn mmap(
         return Err(Errno::EINVAL);
     }
 
-    // Don't touch anything below 2 MiB boundary (we don't want to make 0x0 a valid
-    // address). We also need to ensure the address is aligned to a 2 MiB
+    // Don't touch anything below 2 MiB boundary (we don't want to make 0x0 a
+    // valid address). We also need to ensure the address is aligned to a 2 MiB
     // boundary; adjust the address, if we're allowed to do so.
     let addr = if flags.contains(MmapFlags::MAP_FIXED) {
         let addr = addr.ok_or(Errno::EINVAL)?;
@@ -113,7 +113,8 @@ pub fn mmap(
         // Now, find a gap in the page tables that satisifies the following:
         //  - in the lower half of virtual memory (user space)
         //  - greater or equal to `addr`
-        //  - of at least size `size` (with size rounded up to the next 2 MiB boundary)
+        //  - of at least size `size` (with size rounded up to the next 2 MiB
+        //    boundary)
         let pages = if flags.contains(MmapFlags::MAP_FIXED) {
             let start = Page::containing_address(addr);
             let pages = Page::<Size2MiB>::range(start, start + count as u64);
@@ -128,8 +129,8 @@ pub fn mmap(
 
         // Ensure the pages are in user space (lower half of virtual memory).
         //
-        // Note that PageRange::end is exclusive, so we subtract one to get the last
-        // (inclusive) virtual address.
+        // Note that PageRange::end is exclusive, so we subtract one to get the
+        // last (inclusive) virtual address.
         if pages.start.start_address().as_u64() & (1 << 63) != 0
             || (pages.end.start_address().as_u64() - 1) & (1 << 63) != 0
         {
@@ -137,11 +138,12 @@ pub fn mmap(
             return Err(Errno::EINVAL);
         }
 
-        // For each page we also need a physical frame to back it to create a mapping.
+        // For each page we also need a physical frame to back it to create a
+        // mapping.
         for (page, frame) in pages.zip(frames) {
-            // Safety: find_unallocated_pages returns, well, unallocated pages and we've
-            // held the lock all the time so we can be sure that nobody else has
-            // mapped those pages.
+            // Safety: find_unallocated_pages returns, well, unallocated pages
+            // and we've held the lock all the time so we can be sure that
+            // nobody else has mapped those pages.
             unsafe {
                 pt.map_to_with_table_flags(
                     page,
@@ -188,8 +190,8 @@ pub fn mmap(
         pages
     };
 
-    // Safety: we've just allocated and mapped that chunk of memory, so (a) we know
-    // it's valid and (b) nobody else can have a reference to it yet.
+    // Safety: we've just allocated and mapped that chunk of memory, so (a) we
+    // know it's valid and (b) nobody else can have a reference to it yet.
     let buf = unsafe { slice::from_raw_parts_mut(pages.start.start_address().as_mut_ptr(), size) };
     // Zero out the memory, as required by mmap() semantics.
     buf.fill(0u8);

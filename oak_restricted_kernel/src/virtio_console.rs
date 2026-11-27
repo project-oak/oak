@@ -101,8 +101,8 @@ impl<'a, H: Hal, T: Transport, A: Allocator> Console<'a, H, T, A> {
 
         // Set the receive buffer to be ready to receive messages.
         //
-        // SAFETY: the buffer lives as long as the queue and there are no pending
-        // requests in the queue.
+        // SAFETY: the buffer lives as long as the queue and there are no
+        // pending requests in the queue.
         let rx_token = unsafe { rx_queue.add(&[], &mut [rx_buffer.as_mut().as_mut_slice()]) }?;
         if rx_queue.should_notify() {
             transport.notify(RX_QUEUE_ID);
@@ -124,8 +124,8 @@ impl<'a, H: Hal, T: Transport, A: Allocator> Console<'a, H, T, A> {
     fn read_bytes(&mut self) -> Option<VecDeque<u8>> {
         // Read the buffer if it has been used.
         if self.rx_token == self.rx_queue.peek_used()? {
-            // SAFETY: This is the same buffer that was used when calling `add` and it has
-            // now been used.
+            // SAFETY: This is the same buffer that was used when calling `add`
+            // and it has now been used.
             let len = unsafe {
                 self.rx_queue
                     .pop_used(self.rx_token, &[], &mut [self.rx_buffer.as_mut_slice()])
@@ -137,8 +137,8 @@ impl<'a, H: Hal, T: Transport, A: Allocator> Console<'a, H, T, A> {
 
             // Reset the receive buffer to be ready for the next message.
             //
-            // SAFETY: the buffer lives as long as the queue and there are no pending
-            // requests in the queue.
+            // SAFETY: the buffer lives as long as the queue and there are no
+            // pending requests in the queue.
             self.rx_token =
                 unsafe { self.rx_queue.add(&[], &mut [self.rx_buffer.as_mut().as_mut_slice()]) }
                     .expect("receive queue is misconfigured");
@@ -405,8 +405,8 @@ impl<M: Mmio> Transport for OakMmioTransport<M> {
     }
 
     fn requires_legacy_layout(&self) -> bool {
-        // Even though we don't support legacy mode it seems QEMU doesn't like the
-        // flexible virtqueue layout even when legacy mode is disabled.
+        // Even though we don't support legacy mode it seems QEMU doesn't like
+        // the flexible virtqueue layout even when legacy mode is disabled.
         true
     }
 
@@ -547,8 +547,8 @@ unsafe impl Hal for OakHal {
         buffer: NonNull<[u8]>,
         _direction: BufferDirection,
     ) -> virtio_drivers::PhysAddr {
-        // No additional work needed for sharing as the buffer was allocated from the
-        // guest-host allocator.
+        // No additional work needed for sharing as the buffer was allocated
+        // from the guest-host allocator.
         PAGE_TABLES
             .lock()
             .get()

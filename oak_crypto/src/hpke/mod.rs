@@ -65,11 +65,11 @@ pub(crate) fn setup_base_sender(
     .map_err(|error| anyhow!("couldn't create sender context: {}", error))?;
 
     // Derive request key and nonce.
-    // This is a deviation from the HPKE RFC, because we are deriving both session
-    // request and response keys from the exporter secret, instead of having a
-    // request key be directly derived from the shared secret. This is required
-    // to be able to share session keys between the Kernel and the Application
-    // via RPC. <https://www.rfc-editor.org/rfc/rfc9180.html#name-encryption-and-decryption>
+    // This is a deviation from the HPKE RFC, because we are deriving both
+    // session request and response keys from the exporter secret, instead of
+    // having a request key be directly derived from the shared secret. This is
+    // required to be able to share session keys between the Kernel and the
+    // Application via RPC. <https://www.rfc-editor.org/rfc/rfc9180.html#name-encryption-and-decryption>
     let mut request_key = [0u8; AEAD_ALGORITHM_KEY_SIZE_BYTES];
     sender_context
         .export(b"request_key", &mut request_key)
@@ -103,11 +103,11 @@ pub(crate) fn setup_base_recipient(
     .map_err(|error| anyhow!("couldn't create recipient context: {}", error))?;
 
     // Derive request key and nonce.
-    // This is a deviation from the HPKE RFC, because we are deriving both session
-    // request and response keys from the exporter secret, instead of having a
-    // request key be directly derived from the shared secret. This is required
-    // to be able to share session keys between the Kernel and the Application
-    // via RPC. <https://www.rfc-editor.org/rfc/rfc9180.html#name-encryption-and-decryption>
+    // This is a deviation from the HPKE RFC, because we are deriving both
+    // session request and response keys from the exporter secret, instead of
+    // having a request key be directly derived from the shared secret. This is
+    // required to be able to share session keys between the Kernel and the
+    // Application via RPC. <https://www.rfc-editor.org/rfc/rfc9180.html#name-encryption-and-decryption>
     let mut request_key = [0u8; AEAD_ALGORITHM_KEY_SIZE_BYTES];
     recipient_context
         .export(b"request_key", &mut request_key)

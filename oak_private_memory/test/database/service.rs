@@ -288,7 +288,8 @@ impl SealedMemoryDatabaseServiceTestImpl {
             return None;
         }
 
-        // Trivial versioning mechanism: just append a 1 for each version increment.
+        // Trivial versioning mechanism: just append a 1 for each version
+        // increment.
         blob.version = format!("{}1", blob.version);
         let committed_version = blob.version.clone();
         db.insert(id, blob);
@@ -522,7 +523,8 @@ impl SealedMemoryDatabaseService for SealedMemoryDatabaseServiceTestImpl {
                 data_blob.id
             )));
         }
-        // The `encrypted_blob` field in DataBlob is used for unencrypted data here.
+        // The `encrypted_blob` field in DataBlob is used for unencrypted data
+        // here.
         unencrypted_db.insert(data_blob.id.clone(), data_blob);
         Ok(tonic::Response::new(WriteUnencryptedDataBlobResponse {}))
     }

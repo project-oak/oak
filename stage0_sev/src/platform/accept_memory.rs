@@ -100,11 +100,11 @@ struct MappedPage<L: Leaf> {
     pub page_table: Pin<Box<PageTable<L>, &'static oak_stage0::BootAllocator>>,
 }
 
-impl<L: Leaf> MappedPage<L> {
+impl<L: Leaf + Unpin> MappedPage<L> {
     pub fn new(vaddr: VirtAddr) -> Result<Self, AddressNotAligned> {
         let mapped_page = Self {
             page: Page::from_start_address(vaddr)?,
-            page_table: Box::pin_in(PageTable::new(), &oak_stage0::BOOT_ALLOC),
+            page_table: Pin::new(Box::new_in(PageTable::new(), &oak_stage0::BOOT_ALLOC)),
         };
         Ok(mapped_page)
     }
@@ -123,14 +123,14 @@ where
     // Create a copy as we'll be consuming the range as we call `next()`, below.
     let mut range = *range;
 
-    // A page table consists of 512 entries; let's figure out what the pages would
-    // be.
+    // A page table consists of 512 entries; let's figure out what the pages
+    // would be.
     let start = Page::from_start_address(memory.page.start_address()).unwrap();
     let pages = Page::<S>::range(start, start + 512);
 
-    // We have 512 entries to play with, but the frame range can contain many more
-    // entries than that. Thus, we need to iterate over the range in chunks of
-    // 512; the easiest way to do it is to iterate (mutably) over the page
+    // We have 512 entries to play with, but the frame range can contain many
+    // more entries than that. Thus, we need to iterate over the range in chunks
+    // of 512; the easiest way to do it is to iterate (mutably) over the page
     // directory itself, and for each entry, fetch the next entry in the range.
     // If we've covered everything, `range.next()` will return `None`, and
     // the count will be zero once we've covered everything.
@@ -151,8 +151,8 @@ where
         .count()
         > 0
     {
-        // We now know we've filled in at least one entry of the page table, and thus
-        // have something to validate.
+        // We now know we've filled in at least one entry of the page table, and
+        // thus have something to validate.
         tlb::flush_all();
 
         if let Some(err) = memory
@@ -205,12 +205,13 @@ impl Validatable4KiB for PhysFrameRange<Size4KiB> {
         pvalidate_range(self, pt, PageTableFlags::empty(), &counters::VALIDATED_4K, |addr, err| {
             match err {
                 InstructionError::ValidationStatusNotUpdated => {
-                    // SECURITY: CF=1 during first-touch acceptance means the RMP entry for
-                    // this GPA was already Validated=1. Under SNP this indicates a
-                    // double-validation / page-aliasing attack by the hypervisor (the
-                    // hypervisor can RMPUPDATE a second SPA to the same GPA and have us
-                    // PVALIDATE it). AMD 56421 and the Linux/OVMF reference
-                    // implementations require this to be fatal.
+                    // SECURITY: CF=1 during first-touch acceptance means the
+                    // RMP entry for this GPA was already Validated=1. Under SNP
+                    // this indicates a double-validation / page-aliasing attack
+                    // by the hypervisor (the hypervisor can RMPUPDATE a second
+                    // SPA to the same GPA and have us PVALIDATE it). AMD 56421
+                    // and the Linux/OVMF reference implementations require this
+                    // to be fatal.
                     panic!(
                         "PVALIDATE CF=1 (double-validation) at GPA {:#x}; possible \
                          hypervisor page-aliasing attack",
@@ -254,16 +255,17 @@ impl Validatable2MiB for PhysFrameRange<Size2MiB> {
                 InstructionError::FailSizeMismatch => {
                     // 2MiB is no go, fail back to 4KiB pages.
                     counters::ERROR_FAIL_SIZE_MISMATCH.fetch_add(1, Ordering::SeqCst);
-                    // This will not panic as every address that is 2 MiB-aligned is by definition
-                    // also 4 KiB-aligned.
+                    // This will not panic as every address that is 2
+                    // MiB-aligned is by definition also 4 KiB-aligned.
                     let start = PhysFrame::<Size4KiB>::from_start_address(addr).unwrap();
                     let range = PhysFrame::range(start, start + 512);
                     range.pvalidate(pt)
                 }
                 InstructionError::ValidationStatusNotUpdated => {
                     // SECURITY: CF=1 during first-touch acceptance indicates a
-                    // double-validation / page-aliasing attack by the hypervisor. See the
-                    // 4 KiB path above for details. This must be fatal.
+                    // double-validation / page-aliasing attack by the
+                    // hypervisor. See the 4 KiB path above for details. This
+                    // must be fatal.
                     panic!(
                         "PVALIDATE CF=1 (double-validation) at GPA {:#x}; possible \
                          hypervisor page-aliasing attack",
@@ -282,8 +284,9 @@ trait PageStateChange {
 
 impl<S: NotGiantPageSize> PageStateChange for PhysFrameRange<S> {
     fn page_state_change(&self, assignment: MsrPageAssignment) -> Result<(), &'static str> {
-        // Future optimization: do this operation in batches of 253 frames (that's how
-        // many can fit in one PageStateChange request) instead of one at a time.
+        // Future optimization: do this operation in batches of 253 frames
+        // (that's how many can fit in one PageStateChange request) instead of
+        // one at a time.
         for frame in *self {
             GHCB_WRAPPER
                 .get()
@@ -304,8 +307,9 @@ pub fn validate_memory(e820_table: &[BootE820Entry]) {
 
     // Page directory, for validation with 2 MiB pages.
     let mut validation_pd = MappedPage::new(VirtAddr::new(Size1GiB::SIZE)).unwrap();
-    // For virtual address space, we currently shouldn't have anything at the second
-    // gigabyte, so we can map the page to virtual address [1 GiB..2 GiB).
+    // For virtual address space, we currently shouldn't have anything at the
+    // second gigabyte, so we can map the page to virtual address [1 GiB..2
+    // GiB).
     if page_tables.pdpt[1].flags().contains(PageTableFlags::PRESENT) {
         panic!("PDPT[1] is in use");
     }
@@ -316,8 +320,8 @@ pub fn validate_memory(e820_table: &[BootE820Entry]) {
 
     // Page table, for validation with 4 KiB pages.
     let mut validation_pt = MappedPage::new(VirtAddr::new(Size2MiB::SIZE)).unwrap();
-    // Find a location for our (temporary) page table. The initial page tables map
-    // [0..2MiB), so it should be safe to put our temporary mappings at
+    // Find a location for our (temporary) page table. The initial page tables
+    // map [0..2MiB), so it should be safe to put our temporary mappings at
     // [2..4MiB).
     if page_tables.pd_0[1].flags().contains(PageTableFlags::PRESENT) {
         panic!("PD_0[1] is in use");
@@ -336,8 +340,8 @@ pub fn validate_memory(e820_table: &[BootE820Entry]) {
     // SECURITY: The stage0 firmware ROM is mapped just below 4 GiB and was
     // launched as PAGE_TYPE_NORMAL (RMP.Validated=1) by SNP_LAUNCH_UPDATE. A
     // malicious hypervisor must not be able to make us issue PSC+PVALIDATE over
-    // those GPAs, or it can create validated page aliases for our own .text/.rodata
-    // (SNP double-validation attack).
+    // those GPAs, or it can create validated page aliases for our own
+    // .text/.rodata (SNP double-validation attack).
     for entry in e820_table {
         if entry.entry_type() != Some(E820EntryType::RAM) || entry.addr() < min_addr {
             continue;
@@ -347,9 +351,9 @@ pub fn validate_memory(e820_table: &[BootE820Entry]) {
             panic!("invalid E820 RAM entry [{:#x}, +{:#x})", entry.addr(), entry.size())
         });
 
-        // Defense-in-depth: refuse to accept memory that overlaps the firmware ROM
-        // window. The CF=1 panic above is the primary mitigation; this check makes
-        // the attack fail before any PSC is even issued.
+        // Defense-in-depth: refuse to accept memory that overlaps the firmware
+        // ROM window. The CF=1 panic above is the primary mitigation; this
+        // check makes the attack fail before any PSC is even issued.
         if (entry.addr() as u64) < oak_stage0::FIRMWARE_ROM_GUARD.end
             && (end as u64) > oak_stage0::FIRMWARE_ROM_GUARD.start
         {
@@ -381,13 +385,15 @@ pub fn validate_memory(e820_table: &[BootE820Entry]) {
         let hugepage_start = start_address.align_up(Size2MiB::SIZE);
         let hugepage_limit = limit_address.align_down(Size2MiB::SIZE);
 
-        // If start_address == hugepage_start, we're aligned with 2M address boundary.
-        // Otherwise, we need to process any 4K pages before the alignment.
-        // Note that limit_address may be less than hugepage_start, which means that the
-        // E820 entry was less than 2M in size and didn't cross a 2M boundary.
+        // If start_address == hugepage_start, we're aligned with 2M address
+        // boundary. Otherwise, we need to process any 4K pages before the
+        // alignment. Note that limit_address may be less than hugepage_start,
+        // which means that the E820 entry was less than 2M in size and didn't
+        // cross a 2M boundary.
         if hugepage_start > start_address {
             let limit = core::cmp::min(hugepage_start, limit_address);
-            // We know the addresses are aligned to at least 4K, so the unwraps are safe.
+            // We know the addresses are aligned to at least 4K, so the unwraps
+            // are safe.
             let range = PhysFrame::<Size4KiB>::range(
                 PhysFrame::from_start_address(start_address).unwrap(),
                 PhysFrame::from_start_address(limit).unwrap(),
@@ -396,11 +402,11 @@ pub fn validate_memory(e820_table: &[BootE820Entry]) {
             range.pvalidate(&mut validation_pt).expect("failed to validate memory");
         }
 
-        // If hugepage_limit > hugepage_start, we've got some contiguous 2M chunks that
-        // we can process as hugepages.
+        // If hugepage_limit > hugepage_start, we've got some contiguous 2M
+        // chunks that we can process as hugepages.
         if hugepage_limit > hugepage_start {
-            // These unwraps can't fail as we've made sure that the addresses are 2
-            // MiB-aligned.
+            // These unwraps can't fail as we've made sure that the addresses
+            // are 2 MiB-aligned.
             let range = PhysFrame::<Size2MiB>::range(
                 PhysFrame::from_start_address(hugepage_start).unwrap(),
                 PhysFrame::from_start_address(hugepage_limit).unwrap(),
@@ -415,7 +421,8 @@ pub fn validate_memory(e820_table: &[BootE820Entry]) {
         // limit_address) that we need to process.
         if limit_address > hugepage_limit {
             let start = core::cmp::max(start_address, hugepage_limit);
-            // We know the addresses are aligned to at least 4K, so the unwraps are safe.
+            // We know the addresses are aligned to at least 4K, so the unwraps
+            // are safe.
             let range = PhysFrame::<Size4KiB>::range(
                 PhysFrame::from_start_address(start).unwrap(),
                 PhysFrame::from_start_address(limit_address).unwrap(),
@@ -427,7 +434,8 @@ pub fn validate_memory(e820_table: &[BootE820Entry]) {
 
     // Locate the legacy range [0xC_0000, 0x10_0000) (option ROM area and SMBIOS
     // range) in the E820 table.
-    // Unwrap() will panic if entry not found with expected start, size, and type.
+    // Unwrap() will panic if entry not found with expected start, size, and
+    // type.
     let legacy_range_entry = e820_table
         .iter()
         .find(|entry| {
@@ -437,10 +445,10 @@ pub fn validate_memory(e820_table: &[BootE820Entry]) {
         })
         .expect("couldn't find legacy memory range");
 
-    // Pvalidate the legacy range since legacy code may scan it even if the range
-    // is marked as reserved: the SMBIOS entry point table search, and Linux's iBFT
-    // search, which reads 0xC0000 onwards before it has a GHCB, so an unvalidated
-    // page there is a fatal #VC (error code 0x404).
+    // Pvalidate the legacy range since legacy code may scan it even if the
+    // range is marked as reserved: the SMBIOS entry point table search, and
+    // Linux's iBFT search, which reads 0xC0000 onwards before it has a GHCB, so
+    // an unvalidated page there is a fatal #VC (error code 0x404).
     let range = PhysFrame::<Size4KiB>::range(
         PhysFrame::from_start_address(PhysAddr::new(legacy_range_entry.addr() as u64)).unwrap(),
         PhysFrame::from_start_address(PhysAddr::new(
@@ -506,12 +514,12 @@ pub fn invalidate_page(page: Page<Size4KiB>) -> Result<(), &'static str> {
                 // hypervisor currently presents for this GPA is already
                 // Validated=0, i.e. it is not the frame we validated at boot.
                 // Ignoring it leaves the original frame Validated=1, and the
-                // subsequent revalidation of the substituted frame succeeds with
-                // CF=0, so the hypervisor ends up with two validated frames for
-                // one GPA (page aliasing). Every page reaching this function is
-                // Validated=1 beforehand, so CF=1 is never benign here. Must be
-                // fatal, matching revalidate_page below and the first-touch
-                // policy at lines 207-218.
+                // subsequent revalidation of the substituted frame succeeds
+                // with CF=0, so the hypervisor ends up with two validated
+                // frames for one GPA (page aliasing). Every page reaching this
+                // function is Validated=1 beforehand, so CF=1 is never benign
+                // here. Must be fatal, matching revalidate_page below and the
+                // first-touch policy at lines 207-218.
                 panic!(
                     "PVALIDATE CF=1 (unexpected unvalidated state) on share at GPA {:#x}; \
                      possible hypervisor page-aliasing attack",

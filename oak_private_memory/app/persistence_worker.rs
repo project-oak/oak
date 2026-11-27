@@ -892,8 +892,8 @@ pub(crate) async fn rebase_onto_storage(
     pull_and_rebase(
         user_context,
         /* require_blob= */ false,
-        // DEK rotation uses the default Rebase policy under a held row lock rather than aborting
-        // on write conflict.
+        // DEK rotation uses the default Rebase policy under a held row lock
+        // rather than aborting on write conflict.
         ConflictPolicy::Rebase,
         metrics,
         LOCKED_PERSIST_RETRY_POLICY,
@@ -1079,8 +1079,8 @@ pub async fn run_persistence_service(
     // Stay alive while:
     // 1. `rx_open`: the channel is open, even when idle (0 tasks in
     //    `persisting_tasks`).
-    // 2. `!persisting_tasks.is_empty()`: save tasks are still running and must not
-    //    be aborted.
+    // 2. `!persisting_tasks.is_empty()`: save tasks are still running and must
+    //    not be aborted.
     // Exits only when the channel closes AND all saves have drained.
     while rx_open || !persisting_tasks.is_empty() {
         tokio::select! {

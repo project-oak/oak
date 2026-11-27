@@ -924,8 +924,8 @@ impl OakSessionTls {
             plaintext = &plaintext[written..];
             let _ = self.connection.write_tls(&mut result)?;
             if written == 0 {
-                // If we didn't write anything, we should check if there's anything else to
-                // write.
+                // If we didn't write anything, we should check if there's
+                // anything else to write.
                 let n = self.connection.write_tls(&mut result)?;
                 if n == 0 {
                     return Err(SessionError::TLSBufferFull);
@@ -961,9 +961,9 @@ impl OakSessionTls {
     fn drain_plaintext(&mut self, result: &mut Vec<u8>) -> Result<(), std::io::Error> {
         match self.connection.reader().read_to_end(result) {
             Ok(_) => Ok(()),
-            // If we get [`std::io::ErrorKind::WouldBlock`]`, it means there is no more plaintext to
-            // read at the moment, but that's OK here, we just want to return any
-            // data that's already availble.
+            // If we get [`std::io::ErrorKind::WouldBlock`]`, it means there is
+            // no more plaintext to read at the moment, but that's OK here, we
+            // just want to return any data that's already availble.
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => Ok(()),
             Err(e) => Err(e),
         }

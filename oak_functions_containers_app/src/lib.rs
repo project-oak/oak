@@ -136,8 +136,8 @@ where
         let response_vec = response.encode_to_vec();
 
         // Encrypt and serialize response.
-        // The resulting decryptor for consequent requests is discarded because we don't
-        // expect another message from the stream.
+        // The resulting decryptor for consequent requests is discarded because
+        // we don't expect another message from the stream.
         let encrypted_response =
             server_encryptor.encrypt(&response_vec, oak_crypto::EMPTY_ASSOCIATED_DATA).map_err(
                 |err| tonic::Status::internal(format!("couldn't encrypt resposne: {err:?}")),
@@ -214,9 +214,9 @@ fn create_trace<Body>(request: &http::Request<Body>) -> Span {
 
     // See https://opentelemetry.io/docs/specs/semconv/rpc/rpc-spans/ and
     // https://opentelemetry.io/docs/specs/semconv/rpc/grpc/ for specifications on what OpenTelemetry
-    // expects the traces to look like. Unfortunately the OTel conventions say that
-    // the span name must be the full RPC method name, but Rust tracing wants
-    // the name to be static, so we'll need to figure something out in the
+    // expects the traces to look like. Unfortunately the OTel conventions say
+    // that the span name must be the full RPC method name, but Rust tracing
+    // wants the name to be static, so we'll need to figure something out in the
     // future.
     tracing::info_span!(
         "request",
@@ -296,8 +296,8 @@ where
         .layer(
             tower_http::trace::TraceLayer::new_for_grpc().make_span_with(create_trace).on_response(
                 |response: &http::Response<_>, _latency, span: &Span| {
-                    // If the request is successful, there's no `grpc-status` header, thus we assume
-                    // the request was successful.
+                    // If the request is successful, there's no `grpc-status`
+                    // header, thus we assume the request was successful.
                     let code = response
                         .headers()
                         .get(GRPC_STATUS_HEADER_CODE)

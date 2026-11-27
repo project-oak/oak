@@ -148,7 +148,8 @@ pub fn cosign_sign_blob(blob_bytes: &[u8], fulcio_auth_flow: FulcioAuthFlow) -> 
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        // Provide a helpful error message for the common case of missing credentials.
+        // Provide a helpful error message for the common case of missing
+        // credentials.
         if fulcio_auth_flow == FulcioAuthFlow::Token
             && (stderr.contains("no identity token") || stderr.contains("could not find"))
         {

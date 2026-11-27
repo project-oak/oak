@@ -46,8 +46,8 @@ impl VmsaPage {
 
 impl Default for VmsaPage {
     fn default() -> Self {
-        // We cannot derive Default because Default is only implemented for fixed-size
-        // arrays up to size 32.
+        // We cannot derive Default because Default is only implemented for
+        // fixed-size arrays up to size 32.
         Self { vmsa: Vmsa::default(), _reserved: [0u8; VMSA_PAGE_SIZE - VMSA_SIZE] }
     }
 }
@@ -378,8 +378,8 @@ impl Vmsa {
 
 impl Default for Vmsa {
     fn default() -> Self {
-        // We cannot derive Default because Default is only implemented for fixed-size
-        // arrays up to size 32.
+        // We cannot derive Default because Default is only implemented for
+        // fixed-size arrays up to size 32.
         Self {
             es: SegmentRegister::default(),
             cs: SegmentRegister::default(),

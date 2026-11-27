@@ -31,8 +31,8 @@ impl Serial {
     pub fn new<P: Platform>() -> Self {
         let port_factory = P::port_factory();
         // Our contract with the launcher requires the second serial port to be
-        // available when using a serial channel for communication, so assuming the
-        // loader adheres to it, this is safe.
+        // available when using a serial channel for communication, so assuming
+        // the loader adheres to it, this is safe.
         let mut port = unsafe { SerialPort::new(COM2_BASE, port_factory) };
         port.init().expect("couldn't initialize comms serial port");
         Serial { port: Spinlock::new(port) }

@@ -142,14 +142,14 @@ impl AgentSandbox {
         .map_err(|e| anyhow!("failed to link OakAgent imports: {e}"))?;
 
         // Links WASI Preview 2 CLI/IO interfaces.
-        // Note: The attested `wit/agent.wit` interface intentionally does not declare
-        // any WASI dependencies (maintaining a minimal, least-privilege interface for
-        // attestation). Secure components (`adk_agent_ts`) disable WASI stdio
-        // and never import these interfaces. For debug/insecure components
-        // (`adk_agent_ts_insecure`), `componentize-js` automatically
-        // splices WASI stdio imports into the component; linking `wasmtime_wasi` here
-        // dynamically fulfills those imports without requiring WASI to be
-        // exposed in `agent.wit`.
+        // Note: The attested `wit/agent.wit` interface intentionally does not
+        // declare any WASI dependencies (maintaining a minimal, least-privilege
+        // interface for attestation). Secure components (`adk_agent_ts`)
+        // disable WASI stdio and never import these interfaces. For
+        // debug/insecure components (`adk_agent_ts_insecure`),
+        // `componentize-js` automatically splices WASI stdio imports into the
+        // component; linking `wasmtime_wasi` here dynamically fulfills those
+        // imports without requiring WASI to be exposed in `agent.wit`.
         wasmtime_wasi::p2::add_to_linker_sync(&mut linker)
             .map_err(|e| anyhow!("failed to link WASI imports: {e}"))?;
 

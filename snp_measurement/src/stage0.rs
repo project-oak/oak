@@ -80,10 +80,10 @@ impl SnpRomParsing for Stage0Info {
             size_of::<u32>(),
             "invalid length for SEV metadata entry"
         );
-        // We expect the SEV metadata entry in the GUID table to contain only 4 bytes
-        // that represent the 32-bit unsigned little-endian encoding of the
-        // reverse offset from the end of the firmware image to the start of the
-        // SEV metadata section.
+        // We expect the SEV metadata entry in the GUID table to contain only 4
+        // bytes that represent the 32-bit unsigned little-endian encoding of
+        // the reverse offset from the end of the firmware image to the start of
+        // the SEV metadata section.
         let mut sev_metadata_offset: u32 = 0;
         sev_metadata_offset.as_mut_bytes().copy_from_slice(sev_metadata_content);
         let sev_metadata_offset = sev_metadata_offset as usize;
@@ -112,9 +112,9 @@ impl SnpRomParsing for Stage0Info {
             size_of::<u32>(),
             "invalid length for SEV-ES reset block entry"
         );
-        // We expect the SEV-ES reset block entry in the GUID table to contain only 4
-        // bytes that represent the 32-bit unsigned little-endian encoding of
-        // the reset address.
+        // We expect the SEV-ES reset block entry in the GUID table to contain
+        // only 4 bytes that represent the 32-bit unsigned little-endian
+        // encoding of the reset address.
         let mut sev_es_reset_address: u32 = 0;
         sev_es_reset_address.as_mut_bytes().copy_from_slice(sev_es_reset_block_content);
         sev_es_reset_address.into()
@@ -205,10 +205,11 @@ pub struct SevEsResetBlock {
 
 impl From<u32> for SevEsResetBlock {
     fn from(value: u32) -> Self {
-        // The instruction pointer is the two least significant bytes of the address.
+        // The instruction pointer is the two least significant bytes of the
+        // address.
         let rip = (value & 0x0000ffff) as u64;
-        // The code segment base is the address with the two least significant bytes
-        // zeroed out.
+        // The code segment base is the address with the two least significant
+        // bytes zeroed out.
         let segment_base = (value & 0xffff0000) as u64;
         Self { rip, segment_base }
     }

@@ -180,7 +180,8 @@ async fn open(agent_url: &str) -> anyhow::Result<()> {
         print!("{} ", style.user_prompt());
         std::io::stdout().flush()?;
         let Some(line) = lines.next_line().await.context("failed to read stdin")? else {
-            // The input ended (e.g. Ctrl-D): close the stream like `close` does.
+            // The input ended (e.g. Ctrl-D): close the stream like `close`
+            // does.
             println!();
             break;
         };

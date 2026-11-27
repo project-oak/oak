@@ -161,8 +161,8 @@ impl AttestationVerifier for AmdSevSnpDiceAttestationVerifier {
             .context("verifying platform policy")?;
 
         // Verify DICE chain integrity.
-        // The output argument is ommited because last layer's certificate authority key
-        // is not used to sign anything.
+        // The output argument is ommited because last layer's certificate
+        // authority key is not used to sign anything.
         let _ = verify_dice_chain(evidence, EventLogType::OriginalEventLog)
             .context("verifying DICE chain")?;
 
@@ -314,9 +314,9 @@ impl AttestationVerifier for IntelTdxAttestationVerifier {
         // Verify Intel TDX platform authenticity and configuration.
         //
         // The platform policy is also responsible for extracting the initial
-        // measurement, which implicitly includes the firmware. This is stored as an
-        // artifact in the platform results and later retrieved to verify it with the
-        // firmware policy.
+        // measurement, which implicitly includes the firmware. This is stored
+        // as an artifact in the platform results and later retrieved to verify
+        // it with the firmware policy.
         let root_layer = evidence.root_layer.as_ref().context("no root layer in evidence")?;
         let platform_endorsement =
             endorsements.platform.as_ref().context("no platform endorsement")?;
@@ -343,7 +343,7 @@ impl AttestationVerifier for IntelTdxAttestationVerifier {
 
         // Verify integrity of the event log.
         let mut rtmr_2 = RtmrEmulator::new();
-        for entry in event_log.encoded_events.as_slice().iter() {
+        for entry in event_log.encoded_events.iter() {
             rtmr_2.extend(&Sha384::from_contents(entry.as_slice()).into());
         }
         anyhow::ensure!(rtmr_2.get_state() == expected, "event log integrity check failed");
@@ -436,7 +436,8 @@ impl IntelTdxTransparentDiceAttestationVerifier {
     ) -> anyhow::Result<AttestationResults> {
         let filtered_evidence = filter_non_layer_transparent_events(evidence)?;
 
-        // Verify DICE chain integrity against the filtered transparent event log.
+        // Verify DICE chain integrity against the filtered transparent event
+        // log.
         let last_layer_verifying_key =
             verify_dice_chain(&filtered_evidence, EventLogType::TransparentEventLog)
                 .context("verifying DICE chain")?;
@@ -654,7 +655,8 @@ pub fn create_amd_verifier<T: Clock + 'static>(
             let kernel_policy = KernelPolicy::new(
                 rvs.kernel_layer.as_ref().context("no kernel layer reference values")?,
             );
-            // TODO: b/382550581 - Application reference values currently skip verification.
+            // TODO: b/382550581 - Application reference values currently skip
+            // verification.
             let application_policy = ApplicationPolicy::new(
                 rvs.application_layer.as_ref().context("no application layer reference values")?,
             );
@@ -818,8 +820,8 @@ fn verify_event_log(
         );
     }
 
-    // Pad `event_endorsements` with an empty [`Variant`] to the same length as the
-    // event log.
+    // Pad `event_endorsements` with an empty [`Variant`] to the same length as
+    // the event log.
     let empty_endorsement = Variant::default();
     let mut padded_event_endorsements: Vec<&Variant> = event_endorsements.iter().collect();
     if event_log.encoded_events.len() > event_endorsements.len() {
@@ -939,8 +941,8 @@ mod tests {
                 vec![l0.clone(), l1.clone(), l2.clone()]
             );
         }
-        // Keep malformed or spoofed CCEL entries so DICE chain verification rejects
-        // them.
+        // Keep malformed or spoofed CCEL entries so DICE chain verification
+        // rejects them.
         for bad in [
             Event { tag: "CCEL".to_string(), event: None }.encode_to_vec(),
             encode_event("CCEL", BYTES_VALUE_TYPE_URL, vec![0x08, 0x01]),
@@ -1361,8 +1363,8 @@ mod tests {
         let mut fixture = build_tdx_transparent_fixture();
         let verifier = make_verifier(&fixture.reference_values);
 
-        // Regression for b/576709814: mismatched root_layer.eca_public_key fails DICE
-        // chain verification.
+        // Regression for b/576709814: mismatched root_layer.eca_public_key
+        // fails DICE chain verification.
         let (_, other_root_pub) = generate_ecdsa_key_pair();
         fixture.evidence.root_layer.as_mut().unwrap().eca_public_key =
             verifying_key_to_cose_key(&other_root_pub).to_vec().unwrap();

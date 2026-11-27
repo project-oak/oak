@@ -254,8 +254,8 @@ impl DefaultPredicate {
                 ensure!(matched, "required claim not found: {:?}", req_claim);
             }
         } else {
-            // TODO: b/549066505 - Remove fallback to deprecated `claim_types` once clients
-            // have transitioned to `claims`.
+            // TODO: b/549066505 - Remove fallback to deprecated `claim_types`
+            // once clients have transitioned to `claims`.
             for claim_type in &required_claims.claim_types {
                 self.claims
                     .iter()

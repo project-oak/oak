@@ -390,7 +390,8 @@ fn print_rows(
             let actual = if is_too_old { format!("{} (<)", v_str) } else { v_str };
             let actual_style = if is_too_old { Style::BOLD_RED } else { Style::NORMAL };
 
-            // First row shows all crate info; continuation rows are blank except actual.
+            // First row shows all crate info; continuation rows are blank
+            // except actual.
             let defaults = if i == 0 { base_row } else { Row::default() };
             writeln!(
                 out,

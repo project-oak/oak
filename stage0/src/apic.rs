@@ -207,7 +207,8 @@ mod x2apic {
 
     impl super::ApicId for X2ApicIdRegister {
         fn apic_id<P: Platform>(&self) -> u32 {
-            // Safety: we've estabished we're using x2APIC, so accessing the MSR is safe.
+            // Safety: we've estabished we're using x2APIC, so accessing the MSR
+            // is safe.
             unsafe { Self::apic_id::<P>() }
         }
     }
@@ -223,7 +224,8 @@ mod x2apic {
             trigger_mode: super::TriggerMode,
             destination_shorthand: super::DestinationShorthand,
         ) -> Result<(), &'static str> {
-            // Safety: we've estabished we're using x2APIC, so accessing the MSR is safe.
+            // Safety: we've estabished we're using x2APIC, so accessing the MSR
+            // is safe.
             unsafe {
                 Self::send::<P>(
                     vector,
@@ -241,30 +243,35 @@ mod x2apic {
 
     impl<P: Platform> super::ErrorStatus<P> for X2ApicErrorStatusRegister {
         fn read(&self) -> ApicErrorFlags {
-            // Safety: we've estabished we're using x2APIC, so accessing the MSR is safe.
+            // Safety: we've estabished we're using x2APIC, so accessing the MSR
+            // is safe.
             unsafe { Self::read::<P>() }
         }
         fn clear(&mut self) {
-            // Safety: we've estabished we're using x2APIC, so accessing the MSR is safe.
+            // Safety: we've estabished we're using x2APIC, so accessing the MSR
+            // is safe.
             unsafe { Self::clear::<P>() }
         }
     }
 
     impl<P: Platform> super::ApicVersion<P> for X2ApicVersionRegister {
         fn read(&self) -> (bool, u8, u8) {
-            // Safety: we've estabished we're using x2APIC, so accessing the MSR is safe.
+            // Safety: we've estabished we're using x2APIC, so accessing the MSR
+            // is safe.
             unsafe { Self::read::<P>() }
         }
     }
 
     impl<P: Platform> super::SpuriousInterrupts<P> for X2ApicSpuriousInterruptRegister {
         fn read(&self) -> (SpuriousInterruptFlags, u8) {
-            // Safety: we've estabished we're using x2APIC, so accessing the MSR is safe.
+            // Safety: we've estabished we're using x2APIC, so accessing the MSR
+            // is safe.
             unsafe { Self::read::<P>() }
         }
 
         fn write(&mut self, flags: SpuriousInterruptFlags, vec: u8) {
-            // Safety: we've estabished we're using x2APIC, so accessing the MSR is safe.
+            // Safety: we've estabished we're using x2APIC, so accessing the MSR
+            // is safe.
             unsafe { Self::write::<P>(flags, vec) };
         }
     }
@@ -291,8 +298,8 @@ pub struct Lapic<M: crate::hal::Mmio> {
 impl<M: crate::hal::Mmio> Lapic<M> {
     pub fn enable<P: Platform<Mmio = M>>() -> Result<Self, &'static str> {
         let x2apic = P::cpuid(0x0000_0001).ecx & (1 << 21) > 0;
-        // See Section 16.9 in the AMD64 Architecture Programmer's Manual, Volume 2 for
-        // explanation of the initialization procedure.
+        // See Section 16.9 in the AMD64 Architecture Programmer's Manual,
+        // Volume 2 for explanation of the initialization procedure.
         let (aba, mut flags) = ApicBase::read::<P>();
         if !flags.contains(ApicBaseFlags::AE) {
             flags |= ApicBaseFlags::AE;

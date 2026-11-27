@@ -275,7 +275,7 @@ fn enforce_required_claims(
     }
     // See 'support_attributes' in
     // https://cloud.google.com/confidential-computing/confidential-space/docs/reference/token-claims#submods-claims.
-    if !claims.submods.confidential_space.support_attributes.contains(&"STABLE".to_string()) {
+    if !claims.submods.confidential_space.support_attributes.iter().any(|s| s == "STABLE") {
         return Err(AttestationVerificationError::MissingRequiredSupportAttribute {
             want: "STABLE",
             got: claims.submods.confidential_space.support_attributes.clone(),
@@ -413,13 +413,16 @@ mod tests {
                 issuer_report: Ok(CertificateReport {
                     validity: Ok(()),
                     verification: Ok(()),
-                    issuer_report: box IssuerReport::OtherCertificate(Ok(CertificateReport {
-                        validity: Ok(()),
-                        verification: Ok(()),
-                        issuer_report: box IssuerReport::Root
-                    }))
+                    ref issuer_report,
                 })
-            }
+            } if matches!(
+                issuer_report.as_ref(),
+                IssuerReport::OtherCertificate(Ok(CertificateReport {
+                    validity: Ok(()),
+                    verification: Ok(()),
+                    issuer_report,
+                })) if matches!(issuer_report.as_ref(), IssuerReport::Root)
+            )
         );
 
         Ok(())
@@ -470,13 +473,16 @@ mod tests {
                 issuer_report: Ok(CertificateReport {
                     validity: Ok(()),
                     verification: Ok(()),
-                    issuer_report: box IssuerReport::OtherCertificate(Ok(CertificateReport {
-                        validity: Ok(()),
-                        verification: Ok(()),
-                        issuer_report: box IssuerReport::Root
-                    }))
+                    ref issuer_report,
                 })
-            }
+            } if matches!(
+                issuer_report.as_ref(),
+                IssuerReport::OtherCertificate(Ok(CertificateReport {
+                    validity: Ok(()),
+                    verification: Ok(()),
+                    issuer_report,
+                })) if matches!(issuer_report.as_ref(), IssuerReport::Root)
+            )
         );
 
         Ok(())
@@ -523,13 +529,16 @@ mod tests {
                 issuer_report: Ok(CertificateReport {
                     validity: Ok(()),
                     verification: Ok(()),
-                    issuer_report: box IssuerReport::OtherCertificate(Ok(CertificateReport {
-                        validity: Ok(()),
-                        verification: Ok(()),
-                        issuer_report: box IssuerReport::Root
-                    }))
+                    ref issuer_report,
                 })
-            }
+            } if matches!(
+                issuer_report.as_ref(),
+                IssuerReport::OtherCertificate(Ok(CertificateReport {
+                    validity: Ok(()),
+                    verification: Ok(()),
+                    issuer_report,
+                })) if matches!(issuer_report.as_ref(), IssuerReport::Root)
+            )
         );
 
         Ok(())
@@ -584,13 +593,16 @@ mod tests {
                 issuer_report: Ok(CertificateReport {
                     validity: Err(AttestationVerificationError::X509ValidityNotAfter { .. }),
                     verification: Ok(()),
-                    issuer_report: box IssuerReport::OtherCertificate(Ok(CertificateReport {
-                        validity: Ok(()),
-                        verification: Ok(()),
-                        issuer_report: box IssuerReport::Root
-                    }))
+                    ref issuer_report,
                 })
-            }
+            } if matches!(
+                issuer_report.as_ref(),
+                IssuerReport::OtherCertificate(Ok(CertificateReport {
+                    validity: Ok(()),
+                    verification: Ok(()),
+                    issuer_report,
+                })) if matches!(issuer_report.as_ref(), IssuerReport::Root)
+            )
         );
 
         Ok(())
@@ -635,13 +647,16 @@ mod tests {
                 issuer_report: Ok(CertificateReport {
                     validity: Ok(()),
                     verification: Ok(()),
-                    issuer_report: box IssuerReport::OtherCertificate(Ok(CertificateReport {
-                        validity: Ok(()),
-                        verification: Ok(()),
-                        issuer_report: box IssuerReport::Root
-                    }))
+                    ref issuer_report,
                 })
-            }
+            } if matches!(
+                issuer_report.as_ref(),
+                IssuerReport::OtherCertificate(Ok(CertificateReport {
+                    validity: Ok(()),
+                    verification: Ok(()),
+                    issuer_report,
+                })) if matches!(issuer_report.as_ref(), IssuerReport::Root)
+            )
         );
 
         Ok(())
@@ -686,13 +701,16 @@ mod tests {
                 issuer_report: Ok(CertificateReport {
                     validity: Ok(()),
                     verification: Ok(()),
-                    issuer_report: box IssuerReport::OtherCertificate(Ok(CertificateReport {
-                        validity: Ok(()),
-                        verification: Ok(()),
-                        issuer_report: box IssuerReport::Root
-                    }))
+                    ref issuer_report,
                 })
-            }
+            } if matches!(
+                issuer_report.as_ref(),
+                IssuerReport::OtherCertificate(Ok(CertificateReport {
+                    validity: Ok(()),
+                    verification: Ok(()),
+                    issuer_report,
+                })) if matches!(issuer_report.as_ref(), IssuerReport::Root)
+            )
         );
 
         Ok(())

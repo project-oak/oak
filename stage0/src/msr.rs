@@ -114,10 +114,10 @@ impl MTRRDefType {
     const MSR: Msr = Msr::new(0x0000_02FF);
 
     pub fn read<P: Platform>() -> (MTRRDefTypeFlags, MemoryType) {
-        // If the GHCB is available we are running on SEV-ES or SEV-SNP, so we use the
-        // GHCB protocol to read the MSR, otherwise we read the MSR directly.
-        // Safety: This is safe because this MSR has been supported since the P6 family
-        // of Pentium processors (see https://en.wikipedia.org/wiki/Memory_type_range_register).
+        // If the GHCB is available we are running on SEV-ES or SEV-SNP, so we
+        // use the GHCB protocol to read the MSR, otherwise we read the MSR
+        // directly. Safety: This is safe because this MSR has been supported
+        // since the P6 family of Pentium processors (see https://en.wikipedia.org/wiki/Memory_type_range_register).
         let msr_value = unsafe { Self::MSR.read::<P>() };
         let memory_type: MemoryType =
             (msr_value as u8).try_into().expect("invalid MemoryType value");
@@ -226,7 +226,8 @@ impl X2ApicSpuriousInterruptRegister {
     /// # Safety
     ///   - X2ApicSpuriousInterruptRegister must be present on this system.
     pub unsafe fn write<P: Platform>(flags: SpuriousInterruptFlags, vec: u8) {
-        // Safety: we've estabished we're using x2APIC, so accessing the MSR is safe.
+        // Safety: we've estabished we're using x2APIC, so accessing the MSR is
+        // safe.
         let val = flags.bits() as u64 | vec as u64;
         let mut msr = Self::MSR;
         unsafe { msr.write::<P>(val) };
@@ -315,8 +316,8 @@ pub enum MessageType {
     /// is edge-triggered and Vector must be 0x00.
     SMI = 0b010 << 8,
 
-    // IPI delivers an non-maskable interrupt to the target local APIC specified in the
-    // Destination field. Vector is ignored.
+    // IPI delivers an non-maskable interrupt to the target local APIC specified
+    // in the Destination field. Vector is ignored.
     NMI = 0b100 << 8,
 
     /// IPI delivers an INIT request to the target local APIC(s), causing the

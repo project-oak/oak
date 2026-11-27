@@ -72,9 +72,10 @@ impl<T> OnceCell<T> {
         if !self.initialized.load(Ordering::Acquire) {
             return None;
         }
-        // Safety: there are no mutable references to the inner value if `initialized`
-        // is set to `true`, and the value has been initialized, so it is safe
-        // to create a new shared reference and assume it is initialized.
+        // Safety: there are no mutable references to the inner value if
+        // `initialized` is set to `true`, and the value has been initialized,
+        // so it is safe to create a new shared reference and assume it is
+        // initialized.
         Some(unsafe { (*self.value.get()).assume_init_ref() })
     }
 
@@ -87,14 +88,15 @@ impl<T> OnceCell<T> {
         if !self.initialized.load(Ordering::Acquire) {
             // Lock to make sure we have exclusive access.
             let _lock = self.lock.lock();
-            // Double check that someone else didn't initialize while we were waiting to get
-            // the lock. Relaxed ordering is sufficient since the lock acts as a
-            // memory barrier and also ensures no concurrent access to the code
-            // that stores the value.
+            // Double check that someone else didn't initialize while we were
+            // waiting to get the lock. Relaxed ordering is sufficient since the
+            // lock acts as a memory barrier and also ensures no concurrent
+            // access to the code that stores the value.
             if !self.initialized.load(Ordering::Relaxed) {
-                // Safety: the combination of the lock and the fact that `initialized` is
-                // `false` ensures that we have exclusive access to the inner
-                // value, so taking a mutable reference to it is safe.
+                // Safety: the combination of the lock and the fact that
+                // `initialized` is `false` ensures that we have exclusive
+                // access to the inner value, so taking a mutable reference to
+                // it is safe.
                 unsafe { &mut *self.value.get() }.write(value);
                 self.initialized.store(true, Ordering::Release);
                 return Ok(());

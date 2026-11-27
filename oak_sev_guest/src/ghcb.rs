@@ -362,8 +362,8 @@ where
             ghcb.sw_exit_code = SW_EXIT_CODE_MMIO_READ;
             ghcb.sw_exit_info_1 = source.as_u64();
             ghcb.sw_exit_info_2 = core::mem::size_of::<u32>() as u64;
-            // Use the shared_buffer as the unencrypted guest memory. This is mandated as of
-            // Version 2 of the communication block.
+            // Use the shared_buffer as the unencrypted guest memory. This is
+            // mandated as of Version 2 of the communication block.
             ghcb.sw_scratch = gpa_base + (core::mem::offset_of!(Ghcb, shared_buffer) as u64);
             ghcb.valid_bitmap |= ValidBitmap::SW_SCRATCH;
         })?;
@@ -496,9 +496,10 @@ where
             ghcb.rax = request.eax as u64;
             ghcb.rcx = request.ecx as u64;
             ghcb.xcr0 = request.xcr0;
-            // We don't set the value for XSS , as it is not supported for SEV-ES (v1 of the
-            // GHCB protocol). We can use the CPUID page when SEV-SNP is enabled so
-            // this function will only be used with SEV-ES.
+            // We don't set the value for XSS , as it is not supported for
+            // SEV-ES (v1 of the GHCB protocol). We can use the CPUID page when
+            // SEV-SNP is enabled so this function will only be used with
+            // SEV-ES.
             ghcb.valid_bitmap |= ValidBitmap::RAX | ValidBitmap::RCX | ValidBitmap::XCR0;
         })?;
         let ghcb = self.ghcb.as_mut();
@@ -561,7 +562,8 @@ where
         if self.ghcb.as_ref().sw_exit_info_2 == 0 {
             Ok(())
         } else {
-            // For now we treat all non-zero return values as unrecoverable errors.
+            // For now we treat all non-zero return values as unrecoverable
+            // errors.
             Err("guest message response indicates an error")
         }
     }
@@ -599,8 +601,8 @@ where
             return Err("cur_entry did not move!");
         };
         // According to documentation the `current_page` field in each
-        // `PageStateChangeEntry` struct should change to show that a page has been
-        // successfully processed, but I always get zeroes there.
+        // `PageStateChangeEntry` struct should change to show that a page has
+        // been successfully processed, but I always get zeroes there.
         Ok(())
     }
 
@@ -620,22 +622,23 @@ where
     /// return value when execution resumes.
     fn do_vmg_exit(&mut self) -> Result<(), &'static str> {
         self.ghcb.as_mut().protocol_version = GHCB_PROTOCOL_VERSION;
-        // Use a memory fence to ensure all writes happen before we hand over to the
-        // VMM.
+        // Use a memory fence to ensure all writes happen before we hand over to
+        // the VMM.
         core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
         set_ghcb_address_and_exit(GhcbGpa::new(self.get_gpa().as_u64() as usize)?);
-        // Use a memory fence to ensure that all earlier writes are commited before we
-        // read from the GHCB.
+        // Use a memory fence to ensure that all earlier writes are commited
+        // before we read from the GHCB.
         core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
 
-        // The mask for extracting the hypervisor's return value from the sw_exit_info_1
-        // field.
+        // The mask for extracting the hypervisor's return value from the
+        // sw_exit_info_1 field.
         const SW_EXIT_INFO_1_RETURN_MASK: u64 = 0xffff_ffff;
 
         if self.ghcb.as_mut().sw_exit_info_1 & SW_EXIT_INFO_1_RETURN_MASK == 0 {
             Ok(())
         } else {
-            // For now we treat all non-zero return values as unrecoverable errors.
+            // For now we treat all non-zero return values as unrecoverable
+            // errors.
             Err("VMGEXIT call returned an error")
         }
     }

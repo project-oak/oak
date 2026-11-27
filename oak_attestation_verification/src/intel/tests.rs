@@ -149,7 +149,8 @@ fn certs_to_pem_chain(certs: &[Certificate]) -> alloc::string::String {
 #[test]
 fn pck_chain_validation_fails_if_issuer_does_not_match_subject() {
     let mut certs = get_pck_cert_chain_from_evidence();
-    // Tamper with the intermediate CA subject so it does not match leaf's issuer.
+    // Tamper with the intermediate CA subject so it does not match leaf's
+    // issuer.
     certs[1].tbs_certificate.subject = certs[0].tbs_certificate.subject.clone();
     let pem = certs_to_pem_chain(&certs);
     let cert_data = QeCertificationData::PckCertChain(pem.as_bytes());
@@ -264,8 +265,8 @@ fn valid_tdx_quote_validation_fails_for_too_late_date() {
 fn tdx_quote_with_invalid_pck_chain_fails() {
     let mut quote_buffer = get_evidence_quote_bytes();
     // Change a character in the PEM-encoded PCK leaf cert
-    // (`oak_tdx_quote::QeReportCertificationData::certification_data` which will be
-    // parsed from bytes 1258..4939 of the evidence).
+    // (`oak_tdx_quote::QeReportCertificationData::certification_data` which
+    // will be parsed from bytes 1258..4939 of the evidence).
     quote_buffer[1299] = b'v';
     let wrapper = TdxQuoteWrapper::new(quote_buffer.as_slice());
     assert!(verify_intel_tdx_quote_validity(get_valid_time(), &wrapper).is_err());
@@ -298,8 +299,8 @@ fn tdx_quote_with_invalid_attestation_key_fails() {
 fn tdx_quote_with_invalid_attestation_signature_fails() {
     let mut quote_buffer = get_evidence_quote_bytes();
     // Change a byte in the quote signature
-    // (`oak_tdx_quote::QuoteSignatureData::quote_signature` which will be parsed
-    // from bytes 636..700 of the evidence).
+    // (`oak_tdx_quote::QuoteSignatureData::quote_signature` which will be
+    // parsed from bytes 636..700 of the evidence).
     quote_buffer[637] = 0;
     let wrapper = TdxQuoteWrapper::new(quote_buffer.as_slice());
     assert!(verify_intel_tdx_quote_validity(get_valid_time(), &wrapper).is_err());
@@ -343,8 +344,8 @@ fn qe_report_with_unexpected_mr_signer_fails() {
 fn qe_report_with_unexpected_isv_prod_id_fails() {
     let mut quote_buffer = get_evidence_quote_bytes();
     // Change the QE report ISVPRODID
-    // (`oak_tdx_quote::EnclaveReportBody::isv_prod_id` which will be parsed from
-    // bytes 1026..1028 of the evidence).
+    // (`oak_tdx_quote::EnclaveReportBody::isv_prod_id` which will be parsed
+    // from bytes 1026..1028 of the evidence).
     quote_buffer[1026] = 1;
     assert!(verify_qe_report_identity_from_quote(&quote_buffer).is_err());
     let wrapper = TdxQuoteWrapper::new(quote_buffer.as_slice());
@@ -367,8 +368,8 @@ fn qe_report_with_debug_attribute_fails() {
 fn qe_report_with_unexpected_misc_select_fails() {
     let mut quote_buffer = get_evidence_quote_bytes();
     // Change a byte in the QE report MISCSELECT
-    // (`oak_tdx_quote::EnclaveReportBody::misc_select` which will be parsed from
-    // bytes 786..790 of the evidence).
+    // (`oak_tdx_quote::EnclaveReportBody::misc_select` which will be parsed
+    // from bytes 786..790 of the evidence).
     quote_buffer[786] = 1;
     assert!(verify_qe_report_identity_from_quote(&quote_buffer).is_err());
     let wrapper = TdxQuoteWrapper::new(quote_buffer.as_slice());
@@ -402,8 +403,8 @@ fn test_extend_rtmr_once() {
         110, 101, 116, 46, 105, 102, 110, 97, 109, 101, 115, 61, 48, 32, 108, 111, 103, 108, 101,
         118, 101, 108, 61, 55,
     ];
-    // Example value of RTMR 2 when Stage 0 extended it using the encoded event log
-    // entry above. Generated on 2025-09-26.
+    // Example value of RTMR 2 when Stage 0 extended it using the encoded event
+    // log entry above. Generated on 2025-09-26.
     let expected = [
         199u8, 145, 101, 39, 103, 232, 29, 124, 234, 183, 103, 160, 142, 59, 136, 59, 20, 147, 31,
         141, 114, 70, 3, 174, 179, 117, 107, 227, 62, 94, 172, 36, 78, 95, 115, 29, 34, 112, 115,
@@ -454,14 +455,8 @@ fn event_log_matches_rtmr_evidence() {
     let expected = wrapper.parse_quote().expect("invalid quote").body.rtmr_2;
 
     let mut rtmr_2 = RtmrEmulator::new();
-    for entry in attestation_data
-        .evidence
-        .event_log
-        .as_ref()
-        .expect("no event log")
-        .encoded_events
-        .as_slice()
-        .iter()
+    for entry in
+        attestation_data.evidence.event_log.as_ref().expect("no event log").encoded_events.iter()
     {
         rtmr_2.extend(&Sha384::from_contents(entry.as_slice()).into());
     }
@@ -488,7 +483,6 @@ fn tampered_event_log_doesnt_match_rtmr_evidence() {
         .as_ref()
         .expect("no event log")
         .encoded_events
-        .as_slice()
         .iter()
         .enumerate()
     {

@@ -111,7 +111,8 @@ impl EnclaveApplication for EnclaveApplicationImplementation {
         let application_handler = self.application_handler.clone();
 
         let mut request_stream = request.into_inner();
-        // TODO: b/381532760 - Consolidate Noise-related boilerplate into the SDK.
+        // TODO: b/381532760 - Consolidate Noise-related boilerplate into the
+        // SDK.
         let response_stream = async_stream::try_stream! {
             while let Some(request) = request_stream.next().await {
                 let session_request = request?;

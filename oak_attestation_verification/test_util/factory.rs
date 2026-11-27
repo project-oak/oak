@@ -237,8 +237,9 @@ pub fn create_reference_values_for_extracted_evidence(
                             ],
                         })),
                     }),
-                    // We don't currently specify configuration values for Oak Containers
-                    // applications, so skip for now if the sha2_256 value is empty.
+                    // We don't currently specify configuration values for Oak
+                    // Containers applications, so skip for now if the sha2_256
+                    // value is empty.
                     configuration: if config.sha2_256.is_empty() {
                         Some(BinaryReferenceValue {
                             r#type: Some(binary_reference_value::Type::Skip(SkipVerification {})),

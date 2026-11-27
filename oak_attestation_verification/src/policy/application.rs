@@ -61,9 +61,10 @@ impl ApplicationPolicy {
             }),
             configuration: Some(BinaryReferenceValue {
                 r#type: Some(match event.config.context("no config in evidence")? {
-                    // oak_restricted_kernel_orchestrator does not currently populate
-                    // config hashes. Since matching against an empty set of hashes
-                    // fails, it's necessary to skip verification in this case.
+                    // oak_restricted_kernel_orchestrator does not currently
+                    // populate config hashes. Since matching against an empty
+                    // set of hashes fails, it's necessary to skip verification
+                    // in this case.
                     config if config == RawDigest::default() => {
                         binary_reference_value::Type::Skip(SkipVerification::default())
                     }
@@ -121,7 +122,8 @@ mod tests {
     fn verify_succeeds() {
         let d = AttestationData::load_milan_rk_release();
         let ref_values = get_rk_reference_values(&d.reference_values);
-        // TODO: b/382550581 - Application reference values currently skip verification.
+        // TODO: b/382550581 - Application reference values currently skip
+        // verification.
         let app_ref_values = ref_values.application_layer.as_ref().unwrap();
         let policy = ApplicationPolicy::new(app_ref_values);
         let event =

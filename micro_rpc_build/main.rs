@@ -95,7 +95,6 @@ fn proto_lib_as_code(file: &proto_gen::ProtoLib, include_prefix: &String) -> Str
     format!(
         "
 #![no_std]
-#![feature(never_type)]
 #[allow(unused_imports)]
 {inner_code}
 "

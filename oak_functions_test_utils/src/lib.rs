@@ -59,7 +59,8 @@ pub fn create_test_lookup_data(
     let mut entries = std::collections::HashMap::new();
 
     let entry_size = ByteUnit::Byte(10);
-    // This has to be consistent with the overhead set in chunking up lookup data.
+    // This has to be consistent with the overhead set in chunking up lookup
+    // data.
     let entry_overhead = ByteUnit::Byte(10);
     let chunk_overhead = ByteUnit::Byte(50);
     let max_entries_by_chunk =
@@ -207,7 +208,8 @@ pub fn run_oak_functions_containers_example_in_background(
         commands.push("ip link set dev oak0 up".into());
     }
     if communication_channel == "virtio-vsock" {
-        // virtio-vsock: you only get a loopback interface. Ideally, not even that.
+        // virtio-vsock: you only get a loopback interface. Ideally, not even
+        // that.
         args.push("--net".into());
         commands.push("ip link set lo up".into());
     }

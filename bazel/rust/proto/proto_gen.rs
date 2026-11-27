@@ -44,21 +44,22 @@ impl ProtoLib {
                 file.file_name().into_string().map_err(|_| ProtoGenError::OsStringError)?;
             let mut filename_parts = filename.split(".");
 
-            // Get a handle on the top-level Rust `mod` implied by this filename.
+            // Get a handle on the top-level Rust `mod` implied by this
+            // filename.
             let mut current_mod = proto_lib.get_mod(
                 filename_parts.next().ok_or(ProtoGenError::EmptyFilenameError)?.to_string(),
             );
 
-            // Recurse down the `mod` tree until we find the `mod` that should include this
-            // filename.
+            // Recurse down the `mod` tree until we find the `mod` that should
+            // include this filename.
             let filename_parts: Vec<_> = filename_parts.collect();
             // Skip the last filename_part because it is (expected to be) "rs".
             for filename_part in filename_parts.clone().into_iter().take(filename_parts.len() - 1) {
                 current_mod = current_mod.get_mod(filename_part.to_string());
             }
 
-            // Update the `mod` that should include this filename. There can be only one
-            // such included filename per `mod`.
+            // Update the `mod` that should include this filename. There can be
+            // only one such included filename per `mod`.
             current_mod.included_filename =
                 Some(file.file_name().into_string().map_err(|_| ProtoGenError::OsStringError)?);
         }

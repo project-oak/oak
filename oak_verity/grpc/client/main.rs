@@ -93,8 +93,8 @@ async fn main() -> Result<()> {
         println!("   Raw output data written to: {:?}", output_data_path);
     }
 
-    // Optionally write the full ExecuteResponse protobuf (contains both output_data
-    // and manifest).
+    // Optionally write the full ExecuteResponse protobuf (contains both
+    // output_data and manifest).
     if let Some(output_response_path) = flags.output_response {
         let response_bytes = response.encode_to_vec();
 

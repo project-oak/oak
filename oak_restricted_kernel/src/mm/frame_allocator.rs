@@ -48,9 +48,9 @@ impl<const N: usize> PhysicalMemoryAllocator<N> {
     /// Assumes valid physical memory ranges from [0 ... N * 64 *
     /// Size2MiB::SIZE].
     pub const fn new() -> Self {
-        // Safety: we have to resort to `unsafe` as we need to call the const fn-s, but
-        // both addresses are definitely Size2MiB::SIZE-aligned and don't have bits
-        // 52-63 set, so these operations are safe.
+        // Safety: we have to resort to `unsafe` as we need to call the const
+        // fn-s, but both addresses are definitely Size2MiB::SIZE-aligned and
+        // don't have bits 52-63 set, so these operations are safe.
         Self::new_range(PhysFrame::range(
             unsafe { PhysFrame::from_start_address_unchecked(PhysAddr::zero()) },
             // N u64-s * 64 frames per u64 * 2 MiB per frame
@@ -123,8 +123,8 @@ unsafe impl<const N: usize> FrameAllocator<Size4KiB> for PhysicalMemoryAllocator
     fn allocate_frame(&mut self) -> Option<PhysFrame<Size4KiB>> {
         let allocator = self.small_frames.get_or_insert_with(|| {
             let frame = self.large_frames.allocate_frame().unwrap();
-            // Safety: the frame we get from the 2MiB allocator is aligned to 2 MiB, which
-            // means it's by definition aligned to 4K as well.
+            // Safety: the frame we get from the 2MiB allocator is aligned to 2
+            // MiB, which means it's by definition aligned to 4K as well.
             let range = PhysFrame::range(
                 PhysFrame::from_start_address(frame.start_address()).unwrap(),
                 PhysFrame::from_start_address(frame.start_address() + frame.size()).unwrap(),

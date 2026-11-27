@@ -85,7 +85,8 @@ impl Kernel {
     fn from_bz_image(bz_image: &[u8], skip_setup_data_modifications: bool) -> Self {
         // The number of 512 byte sectors -1 is stored at offset 0x1F1.
         let setup_sects = bz_image[0x1F1];
-        // For backwards compatibility, if setup_sects is 0 it should be set to 4.
+        // For backwards compatibility, if setup_sects is 0 it should be set to
+        // 4.
         let setup_sects = if setup_sects == 0 { 4 } else { setup_sects };
         let setup_size = 512 * (setup_sects as usize + 1);
 
@@ -109,10 +110,10 @@ impl Kernel {
                 (default_cmd_line - default_setup - 0x200) as u16;
         }
 
-        // The location and size of the initial RAM disk will depend on the actual
-        // initial RAM disk. To have stable measurements Stage 0 will overwrite
-        // these with zeros, before measuring and then overwrite these with the
-        // actual values before booting the kernel.
+        // The location and size of the initial RAM disk will depend on the
+        // actual initial RAM disk. To have stable measurements Stage 0 will
+        // overwrite these with zeros, before measuring and then overwrite these
+        // with the actual values before booting the kernel.
         *u32::mut_from_bytes(&mut setup_data[0x218..0x21C])
             .expect("invalid slice for initrd location") = 0;
         *u32::mut_from_bytes(&mut setup_data[0x21C..0x220])

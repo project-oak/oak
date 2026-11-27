@@ -288,7 +288,8 @@ impl<V: Verifier> CertificateVerifier<V> {
         }
 
         // Discard certificates with validity duration longer than
-        // [`CertificateVerifier::max_validity_duration`], if this value is not `None`.
+        // [`CertificateVerifier::max_validity_duration`], if this value is not
+        // `None`.
         if let Some(max_validity_duration) = self.max_validity_duration {
             let validity_duration = not_after - not_before;
             if validity_duration > max_validity_duration {
@@ -299,8 +300,8 @@ impl<V: Verifier> CertificateVerifier<V> {
             }
         }
 
-        // Account for skewed clock if [`CertificateVerifier::allowed_clock_skew`] is
-        // non-zero.
+        // Account for skewed clock if
+        // [`CertificateVerifier::allowed_clock_skew`] is non-zero.
         let skewed_not_before = not_before - self.allowed_clock_skew;
         let skewed_not_after = not_after + self.allowed_clock_skew;
         if current_time < skewed_not_before {

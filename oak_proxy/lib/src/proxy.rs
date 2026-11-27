@@ -139,9 +139,10 @@ where
         };
 
         let mut evidence = self.session.get_peer_attestation_evidence().ok()?;
-        // Peer assertions are never verified here because the proxy configures no
-        // assertion verifiers, and evidence under an ID without a verifier is
-        // accepted unverified. Report only what a configured verifier checked.
+        // Peer assertions are never verified here because the proxy configures
+        // no assertion verifiers, and evidence under an ID without a verifier
+        // is accepted unverified. Report only what a configured verifier
+        // checked.
         evidence.evidence.retain(|id, _| self.verified_attestation_ids.contains(id));
         if evidence.evidence.is_empty() {
             return None;
@@ -318,7 +319,8 @@ pub async fn proxy<S: ProxySession>(
 
     // Stores whether we are in the middle of a ping
     let mut ping_queue: VecDeque<Bytes> = VecDeque::new();
-    // The interval between pings, and also the timeout for their corresponding pong
+    // The interval between pings, and also the timeout for their corresponding
+    // pong
     let mut keep_alive = tokio::time::interval(keep_alive_interval);
     // The first tick is immediate, so we consume it before starting the loop.
     keep_alive.tick().await;

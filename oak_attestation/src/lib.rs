@@ -72,8 +72,8 @@ impl Attester for EventLogAttester {
 /// attestation evidence.
 #[deprecated = "Use application keys from the event log."]
 pub trait ApplicationKeysAttester {
-    // TODO: b/368030563 - Remove this trait once all client library instances use
-    // the applications keys from the event log.
+    // TODO: b/368030563 - Remove this trait once all client library instances
+    // use the applications keys from the event log.
 
     /// Adds certificates representing the application keys to the attestation
     /// evidence.

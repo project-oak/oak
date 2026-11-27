@@ -120,8 +120,8 @@ impl AttestationVerifier for SoftwareRootedDiceAttestationVerifier {
         let _ = self.clock.get_time();
 
         // Verify DICE chain integrity.
-        // The output argument is ommited because last layer's certificate authority key
-        // is not used to sign anything.
+        // The output argument is ommited because last layer's certificate
+        // authority key is not used to sign anything.
         let _ = verify_software_rooted_dice_chain(evidence).context("verifying DICE chain")?;
 
         // TODO: b/366419879 - Combine per-event attestation results.
@@ -155,8 +155,8 @@ pub fn verify_software_rooted_dice_chain(evidence: &Evidence) -> anyhow::Result<
         cose_key_to_verifying_key(&cose_key).map_err(|msg| anyhow::anyhow!(msg))?
     };
 
-    // Sequentially verify the layers, eventually retrieving the verifying key of
-    // the last layer.
+    // Sequentially verify the layers, eventually retrieving the verifying key
+    // of the last layer.
     let last_layer_verifying_key = evidence
         .layers
         .iter()
@@ -181,8 +181,9 @@ pub fn verify_software_rooted_dice_chain(evidence: &Evidence) -> anyhow::Result<
         })
         .context("verifying DICE chain")?;
 
-    // Verify the event log claim for this layer if it exists. This is done for all
-    // layers here, since the event log is tied uniquely closely to the DICE chain.
+    // Verify the event log claim for this layer if it exists. This is done for
+    // all layers here, since the event log is tied uniquely closely to the DICE
+    // chain.
     if let Some(event_log) = &evidence.event_log {
         let layers_to_check = if evidence.layers.is_empty() {
             &evidence.layers
@@ -239,8 +240,8 @@ pub fn verify_with_expected_values(
     endorsements: &Endorsements,
     expected_values: &ExpectedValues,
 ) -> anyhow::Result<ExtractedEvidence> {
-    // Ensure the Attestation report is properly signed by the platform and that it
-    // includes the root public key used in the DICE chain.
+    // Ensure the Attestation report is properly signed by the platform and that
+    // it includes the root public key used in the DICE chain.
     {
         let tee_certificate: &[u8] =
             match endorsements.r#type.as_ref().context("no endorsements")? {
@@ -311,8 +312,8 @@ pub fn verify_with_expected_values(
 pub enum EventLogType {
     // The original `event_log` in the attestation evidence.
     OriginalEventLog,
-    // The `transparent_event_log`, populated with event entries that do not contain sensitive
-    // data.
+    // The `transparent_event_log`, populated with event entries that do not
+    // contain sensitive data.
     TransparentEventLog,
 }
 
@@ -365,8 +366,8 @@ pub fn verify_dice_chain(
         cose_key_to_verifying_key(&cose_key).map_err(|msg| anyhow::anyhow!(msg))?
     };
 
-    // Sequentially verify the layers, eventually retrieving the verifying key of
-    // the last layer.
+    // Sequentially verify the layers, eventually retrieving the verifying key
+    // of the last layer.
     let last_layer_verifying_key = evidence
         .layers
         .iter()
@@ -391,12 +392,13 @@ pub fn verify_dice_chain(
         })
         .context("verifying DICE chain")?;
 
-    // Verify the application key certificates against the last layer's key before
-    // any of their claims are used. `validate_events_and_layers` reads the
-    // application-layer event digest out of the encryption certificate for the
-    // Restricted Kernel shape, and `extract_evidence` reads both public keys
-    // out of these certificates, so an unauthenticated certificate here would let
-    // a peer choose the attested application measurement and the application keys.
+    // Verify the application key certificates against the last layer's key
+    // before any of their claims are used. `validate_events_and_layers` reads
+    // the application-layer event digest out of the encryption certificate for
+    // the Restricted Kernel shape, and `extract_evidence` reads both public
+    // keys out of these certificates, so an unauthenticated certificate here
+    // would let a peer choose the attested application measurement and the
+    // application keys.
     if let Some(appl_keys) = evidence.application_keys.as_ref() {
         verify_application_keys(appl_keys, &last_layer_verifying_key)
             .context("verifying application keys")?;
@@ -404,8 +406,9 @@ pub fn verify_dice_chain(
 
     match event_log_type {
         EventLogType::OriginalEventLog => {
-            // Verify the event log claim for this layer if it exists. This is done for all
-            // layers here, since the event log is tied uniquely closely to the DICE chain.
+            // Verify the event log claim for this layer if it exists. This is
+            // done for all layers here, since the event log is tied uniquely
+            // closely to the DICE chain.
             if let Some(event_log) = &evidence.event_log {
                 validate_events_and_layers(
                     event_log,
@@ -456,8 +459,8 @@ pub fn verify_dice_chain_and_extract_evidence(
         cose_key_to_verifying_key(&cose_key).map_err(|msg| anyhow::anyhow!(msg))?
     };
 
-    // Sequentially verify the layers, eventually retrieving the verifying key of
-    // the last layer.
+    // Sequentially verify the layers, eventually retrieving the verifying key
+    // of the last layer.
     let last_layer_verifying_key = evidence
         .layers
         .iter()
@@ -499,8 +502,9 @@ pub fn verify_dice_chain_and_extract_evidence(
         .context("verifying signed user data certificate")?;
     }
 
-    // Verify the event log claim for this layer if it exists. This is done for all
-    // layers here, since the event log is tied uniquely closely to the DICE chain.
+    // Verify the event log claim for this layer if it exists. This is done for
+    // all layers here, since the event log is tied uniquely closely to the DICE
+    // chain.
     if let Some(event_log) = &evidence.event_log {
         validate_events_and_layers(
             event_log,
@@ -604,10 +608,11 @@ fn validate_that_event_log_is_captured_in_dice_layers(
     dice_layers: &[LayerEvidence],
     event_id_type: EventIdType,
 ) -> anyhow::Result<()> {
-    // `zip` below stops at the shorter of the two sequences, so without this check
-    // a log carrying more events than there are layers (or a chain with more
-    // layers than logged events) would pass with the surplus left unverified.
-    // Each layer commits to exactly one event, so the counts must match.
+    // `zip` below stops at the shorter of the two sequences, so without this
+    // check a log carrying more events than there are layers (or a chain with
+    // more layers than logged events) would pass with the surplus left
+    // unverified. Each layer commits to exactly one event, so the counts must
+    // match.
     anyhow::ensure!(
         dice_layers.len() == event_log.encoded_events.len(),
         "event log has {} events but the DICE chain has {} layers",

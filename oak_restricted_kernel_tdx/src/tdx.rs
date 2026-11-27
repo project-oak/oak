@@ -64,8 +64,8 @@ impl oak_hal::Mmio for TdxMmio {
             self.size
         );
         let phys_addr = self.base_phys.as_u64() + byte_offset as u64;
-        // Safety: the caller guarantees the value is valid for the register, and that
-        // the address is a valid MMIO register.
+        // Safety: the caller guarantees the value is valid for the register,
+        // and that the address is a valid MMIO register.
         oak_tdx_guest::vmcall::mmio_write_u32(phys_addr as *mut u32, value)
             .expect("failed to write MMIO via TDVMCALL");
     }
@@ -89,8 +89,8 @@ impl Platform for Tdx {
     /// The caller must ensure that the base address and the size represents a
     /// valid MMIO region.
     unsafe fn mmio(base_address: PhysAddr, size: usize) -> Self::Mmio {
-        // Safety: The caller must ensure that the physical MMIO base address and size
-        // are valid.
+        // Safety: The caller must ensure that the physical MMIO base address
+        // and size are valid.
         unsafe { TdxMmio::new(base_address, size) }
     }
 
@@ -109,8 +109,8 @@ impl Platform for Tdx {
 
     fn change_frame_state(frame: PhysFrame<Size4KiB>, state: PageAssignment) {
         let range = PhysFrame::range(frame, frame + 1);
-        // Safety: mapping a GPA is safe if the caller maps it correctly in the page
-        // tables.
+        // Safety: mapping a GPA is safe if the caller maps it correctly in the
+        // page tables.
         unsafe {
             oak_tdx_guest::vmcall::map_gpa(range, state).expect("failed to map GPA");
         }

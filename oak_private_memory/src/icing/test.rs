@@ -86,7 +86,8 @@ mod tests {
             .unwrap();
         let next_page_token = search_result_proto.next_page_token();
         assert!(next_page_token == 0);
-        // Using assert_eq! is generally preferred over assert! for equality checks
+        // Using assert_eq! is generally preferred over assert! for equality
+        // checks
         assert_eq!(search_result_proto.results.len(), 1);
     }
 
@@ -168,7 +169,8 @@ mod tests {
             .unwrap();
         let next_page_token = search_result_proto.next_page_token();
         assert!(next_page_token == 0);
-        // Using assert_eq! is generally preferred over assert! for equality checks
+        // Using assert_eq! is generally preferred over assert! for equality
+        // checks
         assert_eq!(search_result_proto.results.len(), 1);
         Ok(())
     }
@@ -400,8 +402,8 @@ mod tests {
         let mut scoring_spec = get_default_scoring_spec();
         scoring_spec.rank_by =
             Some(scoring_spec_proto::ranking_strategy::Code::AdvancedScoringExpression.into());
-        // Sum of dot products for embeddings matching the search_embedding_vector's
-        // model ("test_model")
+        // Sum of dot products for embeddings matching the
+        // search_embedding_vector's model ("test_model")
         scoring_spec.advanced_scoring_expression =
             Some("sum(this.matchedSemanticScores(getEmbeddingParameter(0)))".to_string());
 
@@ -413,7 +415,8 @@ mod tests {
                 search_spec_proto::embedding_query_metric_type::Code::DotProduct.into(),
             ),
             embedding_query_vectors: vec![search_embedding_vector], // The search query vector
-            // Query to trigger semantic search. Uses the first embedding_query_vector.
+            // Query to trigger semantic search. Uses the first
+            // embedding_query_vector.
             query: Some("semanticSearch(getEmbeddingParameter(0), 1.1, 3)".to_string()),
             enabled_features: vec![LIST_FILTER_QUERY_LANGUAGE_FEATURE.to_string()], /* Common feature to enable */
             ..Default::default()
@@ -432,8 +435,8 @@ mod tests {
 
         // Assert Results
         // Score for Doc2:
-        //   Embedding 1 ("test_model", [1.0, 0.0, 0.0]) dot [1.0, 1.0, 0.0] = 1.0,
-        // which is not in the range [1.1, 3].   Embedding 2 ("test_model",
+        //   Embedding 1 ("test_model", [1.0, 0.0, 0.0]) dot [1.0, 1.0, 0.0] =
+        // 1.0, which is not in the range [1.1, 3].   Embedding 2 ("test_model",
         // [1.0, 1.0, 0.0]) dot [1.0, 1.0, 0.0] = 2.0   Total = 2.0 = 2.0
         assert_eq!(
             search_result.results[0].document.as_ref().unwrap().uri,

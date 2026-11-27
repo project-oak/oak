@@ -306,8 +306,8 @@ fn test_serde_json_claim_roundtrip() {
         serde_json::from_str(&json_empty).expect("failed to deserialize empty claim");
     assert_eq!(claim_empty, deserialized_empty);
 
-    // 2. Claim with non-empty annotations: should include "annotations" field in
-    //    JSON
+    // 2. Claim with non-empty annotations: should include "annotations" field
+    //    in JSON
     let mut annotations = BTreeMap::new();
     annotations.insert("key1".to_string(), "val1".to_string());
     let claim_with_ann = Claim { r#type: "http://example.com/claim".to_string(), annotations };

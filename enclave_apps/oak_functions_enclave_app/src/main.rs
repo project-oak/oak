@@ -35,8 +35,8 @@ use oak_restricted_kernel_sdk::{
 fn main() -> ! {
     #[cfg(feature = "deny_sensitive_logging")]
     {
-        // Only log warnings and errors to reduce the risk of accidentally leaking
-        // execution information through debug logs.
+        // Only log warnings and errors to reduce the risk of accidentally
+        // leaking execution information through debug logs.
         log::set_max_level(log::LevelFilter::Warn);
     }
     let mut invocation_stats = StaticSampleStore::<1000>::new().unwrap();

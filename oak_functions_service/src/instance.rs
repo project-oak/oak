@@ -71,8 +71,8 @@ impl<H: Handler> OakFunctionsInstance<H> {
             }
             Data::LengthDelimitedEntries(mut data) => {
                 while let Ok(entry) = LookupDataEntry::decode_length_delimited(&mut data) {
-                    // Grabbing the mutex for each insert seems to be faster than grabbing the mutex
-                    // before the while loop.
+                    // Grabbing the mutex for each insert seems to be faster
+                    // than grabbing the mutex before the while loop.
                     self.lookup_data_manager.insert(&entry.key, &entry.value)
                 }
             }

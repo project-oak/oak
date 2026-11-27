@@ -157,9 +157,9 @@ impl AeadBenchmark {
                 .cipher
                 .encrypt(nonce, Payload { msg: core::hint::black_box(msg), aad: &[] })
                 .map_err(|_| BenchmarkError::CryptoFailure)?;
-            // `black_box` on the whole slice forces the optimiser to treat every
-            // ciphertext byte as observed; `fold_sample` is only a cheap carried
-            // value. See `fold_sample` for why the real checksum waits.
+            // `black_box` on the whole slice forces the optimiser to treat
+            // every ciphertext byte as observed; `fold_sample` is only a cheap
+            // carried value. See `fold_sample` for why the real checksum waits.
             acc = fold_sample(acc, core::hint::black_box(ct.as_slice()));
         }
 

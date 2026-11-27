@@ -157,12 +157,13 @@ impl Instance {
         let mut cmd = tokio::process::Command::new(params.vmm_binary);
         let (guest_socket, mut host_socket) = net::UnixStream::pair()?;
 
-        // Clone the console stream so we can use it in the child process and also
-        // return it from this method.
+        // Clone the console stream so we can use it in the child process and
+        // also return it from this method.
         let guest_console_clone = guest_console.try_clone().unwrap();
 
-        // Extract the raw file descriptor numbers from the streams before passing them
-        // to the child process, since that takes ownership of them.
+        // Extract the raw file descriptor numbers from the streams before
+        // passing them to the child process, since that takes ownership of
+        // them.
         let guest_console_fd = guest_console.as_raw_fd();
         let guest_socket_fd = guest_socket.as_raw_fd();
 
@@ -175,8 +176,8 @@ impl Instance {
         cmd.arg("-enable-kvm");
         // Log guest errors and other interesting events to stderr.
         cmd.args(["-d", "int,unimp,guest_errors"]);
-        // Needed to expose advanced CPU features. Specifically RDRAND which is required
-        // for remote attestation.
+        // Needed to expose advanced CPU features. Specifically RDRAND which is
+        // required for remote attestation.
         cmd.args(["-cpu", "host"]);
         // Set memory size if given.
         if let Some(memory_size) = params.memory_size.as_ref() {
@@ -185,12 +186,13 @@ impl Instance {
         // Disable a bunch of hardware we don't need.
         cmd.arg("-nodefaults");
         cmd.arg("-nographic");
-        // If the VM restarts, don't restart it (we're not expecting any restarts so any
-        // restart should be treated as a failure)
+        // If the VM restarts, don't restart it (we're not expecting any
+        // restarts so any restart should be treated as a failure)
         cmd.arg("-no-reboot");
         // Use the `microvm` machine as the basis, and ensure ACPI is enabled.
         let microvm_common = "microvm,acpi=on".to_string();
-        // SEV, SEV-ES, SEV-SNP VMs need confidential guest support and private memory.
+        // SEV, SEV-ES, SEV-SNP VMs need confidential guest support and private
+        // memory.
         let sev_machine_suffix = ",confidential-guest-support=sev0,memory-backend=ram1";
         // Definition of the private memory.
         let sev_common_object = format!(
@@ -224,8 +226,8 @@ impl Instance {
                     // https://lore.kernel.org/kvm/20240502231140.GC13783@ls.amr.corp.intel.com/T/
                     // A basic command-line invocation for SNP would be
                     // ...
-                    // -object sev-snp-guest,id=sev0,cbitpos=51,reduced-phys-bits=1,id-auth=
-                    // ...
+                    // -object sev-snp-guest,id=sev0,cbitpos=51,
+                    // reduced-phys-bits=1,id-auth= ...
                     "sev-snp-guest,".to_string() + sev_config_object + ",id-auth=",
                 ],
             ),
@@ -257,12 +259,13 @@ impl Instance {
         }
         // Use stage0 as the BIOS.
         cmd.args(["-bios", params.bios_binary.into_os_string().into_string().unwrap().as_str()]);
-        // stage0 accoutrements: kernel that's compatible with the linux boot protocol
+        // stage0 accoutrements: kernel that's compatible with the linux boot
+        // protocol
         cmd.args(["-kernel", params.kernel.into_os_string().into_string().unwrap().as_str()]);
 
         if let Some(gdb_port) = params.gdb {
-            // Listen for a gdb connection on the provided port and wait for debugger before
-            // booting
+            // Listen for a gdb connection on the provided port and wait for
+            // debugger before booting
             cmd.args(["-gdb", format!("tcp::{gdb_port}").as_str()]);
             cmd.arg("-S");
         }
@@ -290,8 +293,8 @@ impl Instance {
                 }
             };
 
-            // The code below is all sync, but we need some reasonable deadlines otherwise
-            // we might just get stuck if the qemu process exits.
+            // The code below is all sync, but we need some reasonable deadlines
+            // otherwise we might just get stuck if the qemu process exits.
             host_socket.set_read_timeout(Some(Duration::from_secs(30)))?;
 
             oak_channel::basic_framed::send_raw(&mut host_socket, &initial_data_bytes)
@@ -366,8 +369,8 @@ pub async fn launch(
 ) -> Result<(Box<dyn GuestInstance>, ConnectorHandle), Box<dyn std::error::Error>> {
     // Provide a way for the launched instance to send logs
     let guest_writer: UnixStream = {
-        // Create two linked consoles. Technically both can read/write, but we'll
-        // use them as a one way channel.
+        // Create two linked consoles. Technically both can read/write, but
+        // we'll use them as a one way channel.
         let (console_writer, console_receiver) = UnixStream::pair()?;
 
         // Log everything sent by the writer.

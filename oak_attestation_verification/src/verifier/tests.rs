@@ -94,7 +94,8 @@ fn event_log_with_unbound_event_is_rejected() {
     let d = AttestationData::load_milan_oc_staging();
     let event_log = d.evidence.event_log.as_ref().expect("no event log");
 
-    // Genuine evidence carries one event per DICE layer, so the binding validates.
+    // Genuine evidence carries one event per DICE layer, so the binding
+    // validates.
     super::validate_that_event_log_is_captured_in_dice_layers(
         event_log,
         &d.evidence.layers,
@@ -102,9 +103,9 @@ fn event_log_with_unbound_event_is_rejected() {
     )
     .expect("genuine event log should validate");
 
-    // An event that no DICE layer commits to must be rejected: the surplus event is
-    // not captured anywhere in the chain, yet it would still be decoded as a
-    // measurement downstream.
+    // An event that no DICE layer commits to must be rejected: the surplus
+    // event is not captured anywhere in the chain, yet it would still be
+    // decoded as a measurement downstream.
     let mut tampered = event_log.clone();
     tampered.encoded_events.push(b"unbound event".to_vec());
     assert!(
@@ -449,8 +450,8 @@ fn test_user_data_certificate_backward_compatibility() {
         "application keys certificate replayed as user data certificate must be rejected"
     );
 
-    // 4. Cross-context replay: certificate signed with DICE_LAYER_ADDITIONAL_DATA
-    //    must be rejected.
+    // 4. Cross-context replay: certificate signed with
+    //    DICE_LAYER_ADDITIONAL_DATA must be rejected.
     let dice_layer_cert =
         create_user_data_cert(&signing_key, payload, oak_dice::cert::DICE_LAYER_ADDITIONAL_DATA);
     assert!(
@@ -468,7 +469,8 @@ fn test_application_keys_backward_compatibility_and_domain_separation() {
     let app_kem_public_key = [1u8; 32];
     let issuer_id = "test_issuer".to_string();
 
-    // 1. Application keys generated with legacy empty AAD (b"") must be accepted.
+    // 1. Application keys generated with legacy empty AAD (b"") must be
+    //    accepted.
     let legacy_signing_cert = oak_dice::cert::generate_signing_certificate_with_aad(
         &eca_key,
         issuer_id.clone(),
@@ -500,8 +502,8 @@ fn test_application_keys_backward_compatibility_and_domain_separation() {
         "legacy empty AAD application keys must be accepted"
     );
 
-    // 2. Application keys generated with distinct APPLICATION_KEYS_ADDITIONAL_DATA
-    //    must be accepted.
+    // 2. Application keys generated with distinct
+    //    APPLICATION_KEYS_ADDITIONAL_DATA must be accepted.
     let domain_sep_signing_cert = oak_dice::cert::generate_signing_certificate_with_aad(
         &eca_key,
         issuer_id.clone(),
@@ -533,8 +535,8 @@ fn test_application_keys_backward_compatibility_and_domain_separation() {
         "domain-separated application keys must be accepted"
     );
 
-    // 3. Cross-context replay: cert signed with USER_DATA_ADDITIONAL_DATA must be
-    //    rejected as application keys.
+    // 3. Cross-context replay: cert signed with USER_DATA_ADDITIONAL_DATA must
+    //    be rejected as application keys.
     let user_data_signed_cert = oak_dice::cert::generate_signing_certificate_with_aad(
         &eca_key,
         issuer_id,
@@ -561,8 +563,8 @@ fn test_dice_layer_signature_backward_compatibility_and_domain_separation() {
     let (layer0_key, layer0_verifying_key) = oak_dice::cert::generate_ecdsa_key_pair();
     let (_, layer1_verifying_key) = oak_dice::cert::generate_ecdsa_key_pair();
 
-    // 1. Layer signed with legacy empty AAD (b"") must be accepted when verifying
-    //    with DICE_LAYER_ADDITIONAL_DATA.
+    // 1. Layer signed with legacy empty AAD (b"") must be accepted when
+    //    verifying with DICE_LAYER_ADDITIONAL_DATA.
     let legacy_layer_cert = oak_dice::cert::generate_signing_certificate_with_aad(
         &layer0_key,
         "layer0".to_string(),
@@ -581,7 +583,8 @@ fn test_dice_layer_signature_backward_compatibility_and_domain_separation() {
         "legacy empty AAD DICE layer certificate signature must be accepted"
     );
 
-    // 2. Layer signed with distinct DICE_LAYER_ADDITIONAL_DATA must be accepted.
+    // 2. Layer signed with distinct DICE_LAYER_ADDITIONAL_DATA must be
+    //    accepted.
     let domain_sep_layer_cert = oak_dice::cert::generate_signing_certificate_with_aad(
         &layer0_key,
         "layer0".to_string(),
@@ -600,8 +603,8 @@ fn test_dice_layer_signature_backward_compatibility_and_domain_separation() {
         "domain-separated DICE layer certificate signature must be accepted"
     );
 
-    // 3. Cross-context replay: cert signed with USER_DATA_ADDITIONAL_DATA must be
-    //    rejected.
+    // 3. Cross-context replay: cert signed with USER_DATA_ADDITIONAL_DATA must
+    //    be rejected.
     let user_data_signed_cert = oak_dice::cert::generate_signing_certificate_with_aad(
         &layer0_key,
         "layer0".to_string(),
@@ -620,8 +623,8 @@ fn test_dice_layer_signature_backward_compatibility_and_domain_separation() {
         "user data certificate replayed as DICE layer certificate must be rejected"
     );
 
-    // 4. Cross-context replay: cert signed with APPLICATION_KEYS_ADDITIONAL_DATA
-    //    must be rejected.
+    // 4. Cross-context replay: cert signed with
+    //    APPLICATION_KEYS_ADDITIONAL_DATA must be rejected.
     let app_keys_signed_cert = oak_dice::cert::generate_signing_certificate_with_aad(
         &layer0_key,
         "layer0".to_string(),

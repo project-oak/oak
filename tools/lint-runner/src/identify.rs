@@ -66,7 +66,8 @@ fn get_tags(path: &Path, tokei_config: &tokei::Config) -> HashSet<String> {
         }
     }
 
-    // 2. Language detection via tokei (handles extension, filename, AND shebang)
+    // 2. Language detection via tokei (handles extension, filename, AND
+    //    shebang)
     if let Some(lang) = LanguageType::from_path(path, tokei_config) {
         tags.insert(format!("{:?}", lang).to_lowercase());
     }

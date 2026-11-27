@@ -229,7 +229,8 @@ fn test_signature_algorithm_from_cms_algorithms() {
     ] {
         let digest_id = alg_id(digest_oid, None);
 
-        // RSA_ENCRYPTION in SignerInfo.signatureAlgorithm (None or NULL params).
+        // RSA_ENCRYPTION in SignerInfo.signatureAlgorithm (None or NULL
+        // params).
         assert_eq!(
             SignatureAlgorithm::from_cms_algorithms(&digest_id, &alg_id(RSA_ENCRYPTION, None)),
             Ok(SignatureAlgorithm::RsaPkcs1v15(digest_alg))
@@ -357,7 +358,8 @@ fn test_verify_spki_signature_ecdsa_hashes_and_errors() {
 
     // Valid P-256 verification across SHA-256, SHA-384, and SHA-512 (exercising
     // RFC 6979 Section 2.3.2 truncation on wider hashes), plus negative checks
-    // for tampered messages, mismatched hash algorithms, and non-DER signatures.
+    // for tampered messages, mismatched hash algorithms, and non-DER
+    // signatures.
     for (digest_alg, wrong_digest_alg) in [
         (DigestAlgorithm::Sha256, DigestAlgorithm::Sha384),
         (DigestAlgorithm::Sha384, DigestAlgorithm::Sha512),
@@ -394,8 +396,8 @@ fn test_verify_spki_signature_ecdsa_hashes_and_errors() {
             ),
             Err(TimeStampTokenError::SignatureVerification(_))
         ));
-        // Raw fixed-width IEEE P1363 `r || s` bytes must be rejected where ASN.1
-        // DER `ECDSA-Sig-Value` is required.
+        // Raw fixed-width IEEE P1363 `r || s` bytes must be rejected where
+        // ASN.1 DER `ECDSA-Sig-Value` is required.
         assert!(matches!(
             verify_spki_signature(
                 &p256_spki,

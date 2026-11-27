@@ -75,7 +75,8 @@ impl Ghcb {
             Shared::leak(Shared::<_, _, Sev>::new_in(oak_sev_guest::ghcb::Ghcb::default(), alloc));
         ghcb.reset();
 
-        // We can't use `.expect()` here as Spinlock doesn't implement `fmt::Debug`.
+        // We can't use `.expect()` here as Spinlock doesn't implement
+        // `fmt::Debug`.
         if self
             .ghcb
             .set(Spinlock::new(GhcbProtocol::new(ghcb, |vaddr: VirtAddr| {
@@ -190,18 +191,19 @@ impl Platform for Sev {
     }
 
     fn early_initialize_platform() {
-        // If we're under SEV-ES or SNP, we need a GHCB block for communication (SNP
-        // implies SEV-ES).
+        // If we're under SEV-ES or SNP, we need a GHCB block for communication
+        // (SNP implies SEV-ES).
         if sev_status().contains(SevStatus::SEV_ES_ENABLED) {
             GHCB_WRAPPER.init(&BOOT_ALLOC);
         }
         if sev_status().contains(SevStatus::SEV_ENABLED) {
-            // Safety: This is safe for SEV-ES and SNP because we're using an originally
-            // supported mode of the Pentium 6: Write-protect, with MTRR enabled.
-            // If we get CPUID reads working, we may want to check that MTRR is
-            // supported, but only if we want to support very old processors.
-            // However, note that, this branch is only executed if
-            // we have encryption, and this wouldn't be true for very old processors.
+            // Safety: This is safe for SEV-ES and SNP because we're using an
+            // originally supported mode of the Pentium 6: Write-protect, with
+            // MTRR enabled. If we get CPUID reads working, we may want to check
+            // that MTRR is supported, but only if we want to support very old
+            // processors. However, note that, this branch is only executed if
+            // we have encryption, and this wouldn't be true for very old
+            // processors.
             unsafe {
                 oak_stage0::msr::MTRRDefType::write::<Sev>(
                     oak_stage0::msr::MTRRDefTypeFlags::MTRR_ENABLE,
@@ -250,9 +252,9 @@ impl Platform for Sev {
 
     fn init_memory_encryption() -> bool {
         if sev_status().contains(SevStatus::SEV_ENABLED) {
-            // Safety: we use the correct encrypted bit location that was set by the
-            // bootstrap assembly. All the relevant pages tables are updated after
-            // this is set.
+            // Safety: we use the correct encrypted bit location that was set by
+            // the bootstrap assembly. All the relevant pages tables are updated
+            // after this is set.
             unsafe {
                 enable_memory_encryption(MemoryEncryptionConfiguration::EncryptedBit(
                     encrypted_bit_position() as u8,
@@ -297,9 +299,9 @@ impl FirmwarePlatform for Sev {
             // This assumes identity mapping. Which we have in stage0.
             let jump_table_pa = AP_JUMP_TABLE.as_ptr() as u64;
             if sev_status().contains(SevStatus::SNP_ACTIVE) {
-                // Under SNP we need to place the jump table address in the secrets page.
-                // Safety: we don't care about the contents of the secrets page beyond writing
-                // our jump table address into it.
+                // Under SNP we need to place the jump table address in the
+                // secrets page. Safety: we don't care about the contents of the
+                // secrets page beyond writing our jump table address into it.
                 let secrets = unsafe { SEV_SECRETS.assume_init_mut() };
                 secrets.guest_area_0.ap_jump_table_pa = jump_table_pa;
             } else {
@@ -328,8 +330,8 @@ impl FirmwarePlatform for Sev {
 
     fn populate_zero_page(zero_page: &mut ZeroPage) {
         if sev_status().contains(SevStatus::SNP_ACTIVE) {
-            // Safety: we're only interested in the pointer value of SEV_SECRETS, not its
-            // contents.
+            // Safety: we're only interested in the pointer value of
+            // SEV_SECRETS, not its contents.
             let cc_blob = Box::leak(Box::new_in(
                 oak_linux_boot_params::CCBlobSevInfo::new(
                     unsafe { SEV_SECRETS.as_ptr() },
@@ -348,8 +350,8 @@ impl FirmwarePlatform for Sev {
 
     fn deinit_platform() {
         if sev_status().contains(SevStatus::SNP_ACTIVE) && GHCB_WRAPPER.get().is_some() {
-            // Safety: we're in the last moments of stage0 and nobody should access the GHCB
-            // beyond this point.
+            // Safety: we're in the last moments of stage0 and nobody should
+            // access the GHCB beyond this point.
             unsafe { GHCB_WRAPPER.deinit(&BOOT_ALLOC) };
         }
     }
@@ -378,9 +380,9 @@ impl FirmwarePlatform for Sev {
         kernel_bytes: &[u8],
     ) -> bool {
         log::debug!("validating measured boot primitives");
-        // Safety: We must assume that the VMM has populated stage0 with the kernel
-        // hashes if the VMM decides to use this feature. If done so, we may
-        // assume that the table has been initialized
+        // Safety: We must assume that the VMM has populated stage0 with the
+        // kernel hashes if the VMM decides to use this feature. If done so, we
+        // may assume that the table has been initialized
         let sev_hash_table = unsafe { SEV_HASH_TABLE.assume_init_ref() };
         let res = kernel_hash_tables::validate_hash_table(
             &sev_hash_table,

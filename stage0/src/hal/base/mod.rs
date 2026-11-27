@@ -50,8 +50,8 @@ impl crate::Platform for Base {
     }
 
     fn port_factory() -> PortFactory {
-        // Safety: all these function pointers are marked as unsafe, but you can't have
-        // a unsafe closure.
+        // Safety: all these function pointers are marked as unsafe, but you
+        // can't have a unsafe closure.
         PortFactory {
             read_u8: |port| unsafe { Ok(u8::read_from_port(port)) },
             read_u16: |port| unsafe { Ok(u16::read_from_port(port)) },
@@ -79,7 +79,8 @@ impl crate::Platform for Base {
     fn revalidate_page(_page: Page<Size4KiB>) {}
 
     fn wbvind() {
-        // Safety: this shouldn't have any (visible) effects that affect Rust safety.
+        // Safety: this shouldn't have any (visible) effects that affect Rust
+        // safety.
         unsafe {
             core::arch::asm! {
                 "wbinvd",

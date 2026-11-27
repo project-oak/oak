@@ -121,7 +121,7 @@ async fn main() -> anyhow::Result<()> {
     let router = Router::new().nest_service("/mcp", http_service);
 
     let tcp_listener = TcpListener::bind(&args.listen_address).await?;
-    info!("Listening on {}", &args.listen_address);
+    info!("Listening on {}", args.listen_address);
     axum::serve(tcp_listener, router)
         .with_graceful_shutdown(async {
             tokio::signal::ctrl_c().await.unwrap();

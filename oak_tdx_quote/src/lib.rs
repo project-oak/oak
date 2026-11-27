@@ -192,8 +192,8 @@ impl<'a> TdxQuoteHeader<'a> {
 
         Ok((
             rest,
-            // Unwrapping is OK here since we know the slices must have the right length if we
-            // managed to get this far.
+            // Unwrapping is OK here since we know the slices must have the
+            // right length if we managed to get this far.
             Self {
                 version,
                 att_key_type,
@@ -262,8 +262,8 @@ impl<'a> TdxQuoteBody<'a> {
 
         Ok((
             rest,
-            // Unwrapping is OK here since we know the slices must have the right length if we
-            // managed to get this far.
+            // Unwrapping is OK here since we know the slices must have the
+            // right length if we managed to get this far.
             Self {
                 tee_tcb_svn: tee_tcb_svn.try_into().unwrap(),
                 mr_seam: mr_seam.try_into().unwrap(),
@@ -442,8 +442,8 @@ impl<'a> EnclaveReportBody<'a> {
 
         Ok((
             rest,
-            // Unwrapping is OK here since we know the slices must have the right length if we
-            // managed to get this far.
+            // Unwrapping is OK here since we know the slices must have the
+            // right length if we managed to get this far.
             Self {
                 cpu_svn: cpu_svn.try_into().unwrap(),
                 misc_select,
@@ -481,8 +481,8 @@ impl<'a> QuoteSignatureData<'a> {
         let (rest, certification_data) = QeCertificationData::parse(rest, 0)?;
         Ok((
             rest,
-            // Unwrapping is OK here since we know the slices must have the right length if
-            // we managed to get this far.
+            // Unwrapping is OK here since we know the slices must have the
+            // right length if we managed to get this far.
             QuoteSignatureData {
                 quote_signature: quote_signature.try_into().unwrap(),
                 ecdsa_attestation_key: ecdsa_attestation_key.try_into().unwrap(),
@@ -514,8 +514,8 @@ impl<'a> QeReportCertificationData<'a> {
         let (rest, certification_data) = QeCertificationData::parse(rest, depth)?;
         Ok((
             rest,
-            // Unwrapping is OK here since we know the slices must have the right length if
-            // we managed to get this far.
+            // Unwrapping is OK here since we know the slices must have the
+            // right length if we managed to get this far.
             QeReportCertificationData {
                 report_body: report_body.try_into().unwrap(),
                 signature: signature.try_into().unwrap(),
@@ -669,7 +669,8 @@ mod tests {
         assert_that!(enclave_report.report_data, not(eq(&[0u8; 64])));
     }
 
-    // Builds a terminal (non-recursing) PCK cert chain certification data entry.
+    // Builds a terminal (non-recursing) PCK cert chain certification data
+    // entry.
     fn terminal_cert_data() -> Vec<u8> {
         let mut v = Vec::new();
         v.extend_from_slice(&(QeCertificationDataType::PckCertChain as u16).to_le_bytes());

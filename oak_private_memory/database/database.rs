@@ -195,8 +195,8 @@ impl Database {
         let icing_db = new_db.export()?;
         self.database = new_db;
         self.current_size = icing_db.encoded_len();
-        // This doesn't account for cached memories not in the new blob, but they should
-        // be few.
+        // This doesn't account for cached memories not in the new blob, but
+        // they should be few.
         Ok(outcome)
     }
 
@@ -496,7 +496,8 @@ impl Database {
     // Helper function to apply the result mask to a single Memory object.
     fn apply_mask_to_memory(memory: &mut Memory, mask: &Option<ResultMask>) {
         if let Some(mask) = mask {
-            // include_fields is not empty, so it acts as an "only include these" list.
+            // include_fields is not empty, so it acts as an "only include
+            // these" list.
             if !mask.include_fields.contains(&(MemoryField::Id as i32)) {
                 memory.id.clear();
             }

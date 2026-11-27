@@ -134,10 +134,9 @@ impl SessionCounter {
     /// Returns the current count as the error if `max` sessions are already
     /// live.
     pub fn try_acquire(self: &Arc<Self>, max: usize) -> Result<ActiveSessionGuard, usize> {
-        let previous =
-            self.active.fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
-                if current >= max { None } else { Some(current + 1) }
-            })?;
+        let previous = self.active.try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+            if current >= max { None } else { Some(current + 1) }
+        })?;
         self.metrics.record_active_sessions((previous + 1) as u64);
         Ok(ActiveSessionGuard { counter: self.clone() })
     }
@@ -148,7 +147,7 @@ impl SessionCounter {
         // until restart.
         let previous = self
             .active
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |c| Some(c.saturating_sub(1)))
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |c| Some(c.saturating_sub(1)))
             .expect("closure always returns Some");
         debug_assert!(previous > 0, "session counter underflow");
         if previous == 0 {
@@ -519,8 +518,9 @@ impl AdmissionController {
                 }
             }
             Err(e) => {
-                // Log warning when meminfo cannot be read (e.g. non-Linux or test env), fail
-                // open. This runs on every request, so the warning is rate-limited.
+                // Log warning when meminfo cannot be read (e.g. non-Linux or
+                // test env), fail open. This runs on every request, so the
+                // warning is rate-limited.
                 if let Some(suppressed) = self.meminfo_error_log.should_log_at(Instant::now()) {
                     log::warn!("reading /proc/meminfo: {e}{}", not_logged_suffix(suppressed));
                 }

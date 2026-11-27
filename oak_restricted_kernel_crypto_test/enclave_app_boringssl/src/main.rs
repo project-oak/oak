@@ -227,9 +227,10 @@ impl Crypto for CryptoService {
                 return Err(unimplemented(format!("unsupported ML-KEM parameter set: {other}")));
             }
         };
-        // `decapsulate` returns `None` for a wrong-length ciphertext; a modified
-        // (but correctly sized) ciphertext instead yields an implicit-rejection
-        // shared secret, which the test detects by comparing against `K`.
+        // `decapsulate` returns `None` for a wrong-length ciphertext; a
+        // modified (but correctly sized) ciphertext instead yields an
+        // implicit-rejection shared secret, which the test detects by comparing
+        // against `K`.
         let shared_secret = shared_secret.ok_or_else(|| {
             micro_rpc::Status::new_with_message(
                 micro_rpc::StatusCode::InvalidArgument,

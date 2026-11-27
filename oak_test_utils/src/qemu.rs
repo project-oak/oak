@@ -174,9 +174,9 @@ impl QemuBuilder {
             .unwrap_or_else(|_| std::env::temp_dir().to_string_lossy().to_string());
         let seq = BOOT_SEQ.fetch_add(1, Ordering::Relaxed);
 
-        // Unix socket paths are length-limited (~108 bytes on Linux), so keep the QMP
-        // socket under `/tmp` with a short, unique name derived from a hash of
-        // `test_tmpdir`.
+        // Unix socket paths are length-limited (~108 bytes on Linux), so keep
+        // the QMP socket under `/tmp` with a short, unique name derived from a
+        // hash of `test_tmpdir`.
         let mut hasher = Sha256::new();
         hasher.update(test_tmpdir.as_bytes());
         let tmpdir_hash: String =

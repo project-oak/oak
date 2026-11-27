@@ -163,8 +163,8 @@ pub fn verify_pes_confirmation(
         .ok_or_else(|| anyhow::anyhow!("missing tlog_receipt in PublicEndorsement"))?;
 
     // Extract raw DER bytes from endorser's verification material for PAE.
-    // Note: The Java service signs the raw bytes (DER) of the certificate/key, not
-    // the proto.
+    // Note: The Java service signs the raw bytes (DER) of the certificate/key,
+    // not the proto.
     let endorser_vm = endorser_signature
         .verification_material
         .as_ref()
@@ -172,8 +172,8 @@ pub fn verify_pes_confirmation(
 
     let endorser_raw_vm_bytes = extract_raw_vm_bytes(endorser_vm)?;
 
-    // Verify that the endorser key in the confirmation matches the trusted endorser
-    // key, if one is provided.
+    // Verify that the endorser key in the confirmation matches the trusted
+    // endorser key, if one is provided.
     if let Some(key) = trusted_endorser_key {
         let endorser_public_key_der =
             extract_public_key_der(endorser_vm).context("extracting endorser public key DER")?;
@@ -192,10 +192,10 @@ pub fn verify_pes_confirmation(
         &tlog_receipt.entry_id,
     );
 
-    // During PES key rotation, PES dual-signs confirmations with both the old and
-    // new keys. Once an older key is retired from `pes_key_set`, verification must
-    // still succeed as long as at least one signature matches a trusted key in
-    // `pes_key_set` (see b/556647889).
+    // During PES key rotation, PES dual-signs confirmations with both the old
+    // and new keys. Once an older key is retired from `pes_key_set`,
+    // verification must still succeed as long as at least one signature matches
+    // a trusted key in `pes_key_set` (see b/556647889).
     anyhow::ensure!(
         !public_endorsement.endorsement_signatures.is_empty(),
         "no endorsement signatures found"
@@ -354,8 +354,8 @@ pub fn verify_pes_endorsement(
     pes_confirmation: &[u8],
     ref_value: &PesEndorsementReferenceValue,
 ) -> anyhow::Result<DefaultStatement> {
-    // 1. Validate inputs on ref_value first to fail fast before doing cryptographic
-    //    operations.
+    // 1. Validate inputs on ref_value first to fail fast before doing
+    //    cryptographic operations.
     let key_set = ref_value.key_set.as_ref().context("missing PES key set")?;
 
     anyhow::ensure!(
@@ -385,9 +385,9 @@ pub fn verify_pes_endorsement(
     //    claim.
     let mut combined_required_claims =
         ref_value.additional_required_claims.clone().unwrap_or_default();
-    // `validate` only falls back to the deprecated `claim_types` when `claims` is
-    // empty, which is never the case once the publisher claim is added, so fold
-    // them into `claims` first.
+    // `validate` only falls back to the deprecated `claim_types` when `claims`
+    // is empty, which is never the case once the publisher claim is added, so
+    // fold them into `claims` first.
     #[allow(deprecated)]
     if combined_required_claims.claims.is_empty() {
         combined_required_claims.claims =
@@ -464,8 +464,8 @@ fn parse_pes_confirmation(pes_confirmation_bytes: &[u8]) -> anyhow::Result<Publi
     let json_val = json::PublicEndorsement::try_from(pes_confirmation_bytes)
         .context("failed to parse PES confirmation JSON")?;
 
-    // Only attempt to parse as a PES JSON confirmation if it looks like an object
-    // that belongs to us, avoiding false positives on random valid JSON
+    // Only attempt to parse as a PES JSON confirmation if it looks like an
+    // object that belongs to us, avoiding false positives on random valid JSON
     // strings/numbers.
     if json_val.statement.is_none() && json_val.name.is_none() {
         anyhow::bail!("JSON does not look like a PES confirmation");

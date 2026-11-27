@@ -66,10 +66,10 @@ impl JNIClock {
 
 impl AttestationClock for JNIClock {
     fn get_time(&self) -> Instant {
-        // Attaching an already attached thread is a no-op, so this should not be too
-        // expensive for typical use cases.
-        // If this fails, we can't do anything but bail, since we won't even have an env
-        // for throwing exceptions.
+        // Attaching an already attached thread is a no-op, so this should not
+        // be too expensive for typical use cases.
+        // If this fails, we can't do anything but bail, since we won't even
+        // have an env for throwing exceptions.
         let mut attached = self.jni_vm.attach_current_thread().expect("Failed to attach to VM");
 
         let result =

@@ -38,9 +38,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let flag_digest_string = format!("{flag_digest:x}");
 
-    // Unfortunately, this doesn't come out in Cloud Logging as a nice structured
-    // log in "jsonPayload", because Confidential Space wraps it in a string
-    // value (with the "MESSAGE" key).
+    // Unfortunately, this doesn't come out in Cloud Logging as a nice
+    // structured log in "jsonPayload", because Confidential Space wraps it in a
+    // string value (with the "MESSAGE" key).
     eprintln!(
         "{}",
         json!({

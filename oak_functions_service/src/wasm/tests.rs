@@ -109,8 +109,8 @@ fn test_read_empty_buffer_in_wasm_memory() {
 #[test]
 fn test_read_request() {
     let mut test_state = create_test_state();
-    // Instead of calling read_request, we mimick the functionality here. This is
-    // not pretty, but the best I can do for now.
+    // Instead of calling read_request, we mimick the functionality here. This
+    // is not pretty, but the best I can do for now.
     let request_bytes = test_state.request.clone();
     // Guess some memory addresses in linear Wasm memory to write to.
     let dest_ptr_ptr: AbiPointer = 100;

@@ -69,7 +69,8 @@ impl FileDescriptor for DiceDataDescriptor {
                 let data_as_slice = read_state.data.as_mut_slice();
                 let length = copy_max_slice(&data_as_slice[read_state.index..], buf);
 
-                // destroy the data that was read, to ensure that it can only be read once
+                // destroy the data that was read, to ensure that it can only be
+                // read once
                 let slice_to_read =
                     &mut data_as_slice[read_state.index..(read_state.index + length)];
                 slice_to_read.zeroize();
@@ -103,8 +104,9 @@ impl FileDescriptor for DiceDataDescriptor {
                 );
 
                 if buf.len() > data_as_slice[write_state.index..].len() {
-                    // the dice data the app may write has a known size. If the app keeps writing to
-                    // this FD after it has written all of it, it's doing something wrong.
+                    // the dice data the app may write has a known size. If the
+                    // app keeps writing to this FD after it has written all of
+                    // it, it's doing something wrong.
                     return Err(Errno::EINVAL);
                 }
 

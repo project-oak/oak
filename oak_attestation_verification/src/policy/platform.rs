@@ -91,9 +91,9 @@ impl AmdSevSnpPolicy {
             _ => anyhow::bail!("unsupported AMD product value"),
         };
         *product = Some(TcbVersionReferenceValue {
-            // Note that while we use `Minimum` here, if the reference values are
-            // used for mutation attestation of both ends of a connection, >= on
-            // both sides is effectively ==.
+            // Note that while we use `Minimum` here, if the reference values
+            // are used for mutation attestation of both ends of a connection,
+            // >= on both sides is effectively ==.
             r#type: Some(tcb_version_reference_value::Type::Minimum(TcbVersion {
                 boot_loader: tcb_version.boot_loader as u32,
                 tee: tcb_version.tee as u32,

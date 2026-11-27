@@ -101,9 +101,9 @@ fn verify_nist_pulse_mismatch_output_value() {
     assert_matches!(result, Err(ProofOfFreshnessVerificationError::OutputValueNotFound { .. }));
 
     // Ensure OutputValueNotFound error is structured as expected. Since
-    // ProofOfFreshnessVerificationError does not derive PartialEq (this stems from
-    // the arguement errors such as serde_json::Error not deriving PartialEq), we
-    // compare the strings.
+    // ProofOfFreshnessVerificationError does not derive PartialEq (this stems
+    // from the arguement errors such as serde_json::Error not deriving
+    // PartialEq), we compare the strings.
     let actual_pulse_output_value = "B097474508DA9EEFEA3DC10F882F9262C6F2D3D9F428FCF981BB67271DA57606226E1E138EDD481712F6DBAF6BCA1B3E0E55FB3F2011EC4FFFBAD5A5635E722E";
     let expected_error = ProofOfFreshnessVerificationError::OutputValueNotFound {
         expected: incorrect_pulse_output_value.to_string(),

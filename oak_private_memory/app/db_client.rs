@@ -44,7 +44,8 @@ impl SharedDbClient {
     pub async fn get_or_connect(
         &self,
     ) -> anyhow::Result<SealedMemoryDatabaseServiceClient<Channel>> {
-        // First, try to get a read lock and check if the client is already initialized.
+        // First, try to get a read lock and check if the client is already
+        // initialized.
         {
             let read_guard = self.client.read().await;
             if let Some(client) = read_guard.as_ref() {
@@ -55,8 +56,8 @@ impl SharedDbClient {
 
         // If the client is not initialized, get a write lock to initialize it.
         let mut write_guard = self.client.write().await;
-        // Check again in case another thread initialized it while we were waiting for
-        // the write lock.
+        // Check again in case another thread initialized it while we were
+        // waiting for the write lock.
         if let Some(client) = write_guard.as_ref() {
             info!("Reusing cached DB client initialized by another thread");
             return Ok(client.clone());

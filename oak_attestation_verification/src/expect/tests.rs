@@ -88,8 +88,8 @@ fn test_get_expected_measurement_digest_validity() {
 
 #[test]
 fn test_get_stage0_expected_values_validity() {
-    // Create the firmware attachement. This is what contains the *actual* digests
-    // to verify.
+    // Create the firmware attachement. This is what contains the *actual*
+    // digests to verify.
     let mut configs = BTreeMap::<i32, HexDigest>::new();
     let original_content = b"Just some arbitrary content";
     let measured_content = b"Just some different arbitrary content";

@@ -47,8 +47,8 @@ impl HostApplication for HostApplicationImpl {
         &self,
         request_stream: tonic::Request<tonic::Streaming<SessionRequest>>,
     ) -> Result<tonic::Response<Self::OakSessionStream>, tonic::Status> {
-        // Clone the app implementation `Arc` so that we have a reference to use the in
-        // callback below.
+        // Clone the app implementation `Arc` so that we have a reference to use
+        // the in callback below.
         let enclave_app = self.enclave_app.clone();
 
         let mut request_stream = request_stream.into_inner();

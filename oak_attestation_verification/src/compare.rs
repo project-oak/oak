@@ -58,7 +58,8 @@ pub fn compare_expected_values(
         (Some(EvidenceValues::Cb(values)), Some(expected_values::Type::Cb(expected))) => {
             compare_cb_measurement_digests(values, expected)
         }
-        // Evidence, endorsements and reference values must exist and reflect the same chain type.
+        // Evidence, endorsements and reference values must exist and reflect
+        // the same chain type.
         (None, _) => anyhow::bail!("Reference values are empty"),
         (_, None) => anyhow::bail!("Expected values are empty"),
         (Some(_), Some(_)) => {
@@ -226,8 +227,9 @@ pub(crate) fn compare_kernel_layer_measurement_digests(
 
     // TODO: b/331252282 - Remove temporary workaround for cmd line.
     match (&values.kernel_raw_cmd_line, &expected.kernel_cmd_line_text) {
-        // We support the skipped value, whether the kernel cmd line text is valid or not.
-        // Skipping is a way to work around the cmd line length limit.
+        // We support the skipped value, whether the kernel cmd line text is
+        // valid or not. Skipping is a way to work around the cmd line length
+        // limit.
         (_, Some(TextExpectedValue { r#type: Some(text_expected_value::Type::Skipped(_)) })) => {
             Ok(())
         }

@@ -55,17 +55,18 @@ pub fn get_snp_page_addresses<T: Translator>(info: &BootParams, mapper: &T) -> S
     // Check that the address of the boot parameter page looks OK.
     let base_address = VirtAddr::from_ptr(info as *const BootParams);
     let phys = mapper.translate_virtual(base_address).expect("invalid boot params address");
-    // Check that the physical address is page-aligned and in the expected range.
+    // Check that the physical address is page-aligned and in the expected
+    // range.
     assert_page_in_valid_range(phys);
-    // The setup data is stored in a null-terminated linked list, so we step through
-    // the list until we find an entry with the right type or reach the end. The
-    // SetupData pointers were created using an identity mapping, so we have to fix
-    // them up using the current page table mappings.
+    // The setup data is stored in a null-terminated linked list, so we step
+    // through the list until we find an entry with the right type or reach the
+    // end. The SetupData pointers were created using an identity mapping, so we
+    // have to fix them up using the current page table mappings.
     let mut setup_data_ptr = fix_identity_mapped_pointer(info.hdr.setup_data(), mapper);
     while !setup_data_ptr.is_null() {
         assert_pointer_in_valid_range(setup_data_ptr, mapper);
-        // Safety: we have checked that the pointer is not null and at least points to
-        // memory within the expected valid range.
+        // Safety: we have checked that the pointer is not null and at least
+        // points to memory within the expected valid range.
         let setup_data = unsafe { &*setup_data_ptr };
         let type_ = setup_data.type_;
         if type_ == SetupDataType::CCBlob {
@@ -78,17 +79,17 @@ pub fn get_snp_page_addresses<T: Translator>(info: &BootParams, mapper: &T) -> S
         panic!("couldn't find setup data of type CCBlob");
     }
 
-    // Safety: we have checked that the pointer is not null and at least points to
-    // memory within the expected valid range.
+    // Safety: we have checked that the pointer is not null and at least points
+    // to memory within the expected valid range.
     let cc_blob_address = fix_identity_mapped_pointer(
         unsafe { &*(setup_data_ptr as *const CCSetupData) }.cc_blob_address as *const CCBlobSevInfo,
         mapper,
     );
 
     assert_pointer_in_valid_range(cc_blob_address, mapper);
-    // Safety: we have checked that the pointer is not null and at least points to
-    // memory within the expected valid range. We also validate the magic number
-    // as an additional check.
+    // Safety: we have checked that the pointer is not null and at least points
+    // to memory within the expected valid range. We also validate the magic
+    // number as an additional check.
     let cc_blob = unsafe { &*cc_blob_address };
     let magic = cc_blob.magic;
     if magic != oak_linux_boot_params::CC_BLOB_SEV_INFO_MAGIC {
@@ -109,8 +110,8 @@ pub fn get_snp_page_addresses<T: Translator>(info: &BootParams, mapper: &T) -> S
 /// are invalid it means the environment was not set up correctly and we don't
 /// know how to recover from that.
 pub fn init_snp_pages<T: Translator>(snp_pages: SnpPageAddresses, mapper: &T) {
-    // First make sure the addresses look OK: they are not null, each point to the
-    // start of a 4KiB page, and within the expected memory range.
+    // First make sure the addresses look OK: they are not null, each point to
+    // the start of a 4KiB page, and within the expected memory range.
     assert_page_in_valid_range(snp_pages.cpuid_page_address);
     assert_page_in_valid_range(snp_pages.secrets_page_address);
 

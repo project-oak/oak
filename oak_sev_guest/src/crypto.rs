@@ -146,9 +146,9 @@ impl GuestMessageEncryptor {
         if buffer.len() != source.header.auth_header.message_size as usize {
             return Err("invalid message length");
         }
-        // The source message is in memory that is shared with the hypervisor, so we
-        // must not decrypt the payload in place. Copy the encrypted payload
-        // into the buffer and decrypt it there.
+        // The source message is in memory that is shared with the hypervisor,
+        // so we must not decrypt the payload in place. Copy the encrypted
+        // payload into the buffer and decrypt it there.
         buffer.copy_from_slice(&source.payload[0..buffer.len()]);
         let tag = Tag::from_slice(&source.header.auth_tag[0..size_of::<Tag>()]);
         self.cipher

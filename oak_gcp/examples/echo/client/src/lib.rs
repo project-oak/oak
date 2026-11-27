@@ -74,8 +74,8 @@ impl EchoClient {
         let mut response_stream =
             client.oak_session(rx).await.context("couldn't send stream request")?.into_inner();
 
-        // We don't have a noise client impl yet, so we need to manage the session
-        // manually.
+        // We don't have a noise client impl yet, so we need to manage the
+        // session manually.
         let rekor_public_key = VerifyingKey::from_public_key_der(&get_rekor_v1_public_key_raw())
             .map_err(|e| anyhow::anyhow!("failed to parse rekor public key: {}", e))?;
 

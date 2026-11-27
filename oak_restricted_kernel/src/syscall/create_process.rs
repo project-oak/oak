@@ -25,9 +25,9 @@ pub fn syscall_unstable_create_proccess(buf: UserSpacePtr, count: c_size_t) -> c
     if count == 0 {
         return Errno::EINVAL as isize;
     }
-    // `buf`/`count` are untrusted ring-3 input, and the kernel reads this range as
-    // an ELF image. Validation (whole range in user space, non-wrapping) happens
-    // centrally inside `as_bytes`.
+    // `buf`/`count` are untrusted ring-3 input, and the kernel reads this range
+    // as an ELF image. Validation (whole range in user space, non-wrapping)
+    // happens centrally inside `as_bytes`.
     // Safety: the borrow lives only for this call.
     let elf_binary_buffer = match unsafe { buf.as_bytes(count) } {
         Some(data) => data,
@@ -50,7 +50,8 @@ fn unstable_create_proccess(buf: &[u8]) -> Result<!, Errno> {
         crate::processes::ElfExecuteable::new(copied_elf_binary.into_boxed_slice())
             .inspect_err(|err| log::error!("failed to parse application elf file: {:?}", err))
             .map_err(|_| Errno::EINVAL)?;
-    // Safety: application is assumed to be a valid ELF file, syscalls are setup.
+    // Safety: application is assumed to be a valid ELF file, syscalls are
+    // setup.
     unsafe {
         Process::from_elf_executeable(&elf_executeable)
             .inspect_err(|err| log::error!("failed to load elf file into memory: {:?}", err))

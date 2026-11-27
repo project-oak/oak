@@ -97,8 +97,8 @@ where
             .open(PHYS_MEM_PATH)
             .context("couldn't open attester memory device for reading")?;
 
-        // Safety: we have checked it is within a reserved region, so the Linux kernel
-        // will not use it for anything else.
+        // Safety: we have checked it is within a reserved region, so the Linux
+        // kernel will not use it for anything else.
         let start_ptr = unsafe {
             mmap(
                 None,
@@ -111,9 +111,10 @@ where
             )?
         };
 
-        // Calculate the attester start pointer using the offset between `start`` and
-        // `eventlog_start``. The serialized attester is stored 4 KiB after the start of
-        // the event log. The attester region starts with an 8 byte magic number.
+        // Calculate the attester start pointer using the offset between
+        // `start`` and `eventlog_start``. The serialized attester is stored 4
+        // KiB after the start of the event log. The attester region starts with
+        // an 8 byte magic number.
         let attester_offset = (eventlog_start.as_u64() - start.as_u64() + Size4KiB::SIZE) as usize;
 
         anyhow::ensure!(
@@ -121,17 +122,18 @@ where
             "serialized attester is not in sensitive memory range"
         );
 
-        // Safety: we have checked that the magic number pointer falls in the sensitive
-        // memory range.
+        // Safety: we have checked that the magic number pointer falls in the
+        // sensitive memory range.
         let magic_ptr = unsafe { start_ptr.add(attester_offset) } as *const u64;
         anyhow::ensure!(magic_ptr.is_aligned(), "attester magic number is not properly aligned");
-        // Safety: we have checked that the magic number pointer is correctly aligned.
+        // Safety: we have checked that the magic number pointer is correctly
+        // aligned.
         let magic = unsafe { magic_ptr.read() };
         anyhow::ensure!(magic == STAGE0_DICE_PROTO_MAGIC, "attester magic number is invalid");
         // Note: adding 1 to the pointer adds 8 bytes since points to a `u64`.
         //
-        // Safety: we have checked that the data after the magic number pointer falls in
-        // the sensitive memory range.
+        // Safety: we have checked that the data after the magic number pointer
+        // falls in the sensitive memory range.
         let attester_ptr = unsafe { magic_ptr.add(1) } as *const u8;
 
         Ok(Self {
@@ -178,8 +180,8 @@ where
         let attester_size = (self.start_ptr as usize + self.sensitive_memory_length)
             .checked_sub(self.attester_ptr as usize)
             .context("invalid attester pointer")?;
-        // Safety: We calculated the length to make sure it fits in the sensitive memory
-        // range.
+        // Safety: We calculated the length to make sure it fits in the
+        // sensitive memory range.
         let attester_bytes =
             unsafe { std::slice::from_raw_parts(self.attester_ptr, attester_size) };
 
@@ -194,8 +196,8 @@ impl<A> Drop for SensitiveDataMemory<A> {
         // know it is backed by physical memory and is reserved.
         (unsafe { std::slice::from_raw_parts_mut(self.start_ptr, self.sensitive_memory_length) })
             .zeroize();
-        // Safety: We've mapped the memory, this struct is only used once, the only
-        // reference to this memory is being dropped.
+        // Safety: We've mapped the memory, this struct is only used once, the
+        // only reference to this memory is being dropped.
         unsafe {
             munmap(self.start_ptr as *mut core::ffi::c_void, self.sensitive_memory_length)
                 .expect("Failed to unmap layer0 dice memory")

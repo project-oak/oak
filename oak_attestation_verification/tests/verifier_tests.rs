@@ -802,8 +802,8 @@ fn containers_invalid_boot_loader_fails() {
         reference_values::Type::OakContainers(oc) => oc,
         _ => panic!("wrong reference value type"),
     };
-    // The boot loader version can never reach 256, since it is represented as a u8
-    // in the attestation report.
+    // The boot loader version can never reach 256, since it is represented as a
+    // u8 in the attestation report.
     oc.root_layer
         .as_mut()
         .expect("no root layer")
@@ -906,8 +906,8 @@ fn verify_rk_invalid_boot_loader_fails() {
         reference_values::Type::OakRestrictedKernel(rk) => rk,
         _ => panic!("wrong reference value type"),
     };
-    // The boot loader version can never reach 256, since it is represented as a u8
-    // in the attestation report.
+    // The boot loader version can never reach 256, since it is represented as a
+    // u8 in the attestation report.
     rk.root_layer
         .as_mut()
         .expect("no root layer")
@@ -1141,9 +1141,9 @@ manipulate_tests! {
 fn forged_rk_application_event_is_detected() {
     let mut d = AttestationData::load_milan_rk_staging();
 
-    // The genuine evidence has event_log[1] = ApplicationLayerData with the real
-    // app binary digest. A MITM replaces it with a forged ApplicationLayerData
-    // containing an attacker-chosen digest.
+    // The genuine evidence has event_log[1] = ApplicationLayerData with the
+    // real app binary digest. A MITM replaces it with a forged
+    // ApplicationLayerData containing an attacker-chosen digest.
     let forged_binary_digest = [
         0xDE, 0xAD, 0xBE, 0xEF, 0xDE, 0xAD, 0xBE, 0xEF, 0xDE, 0xAD, 0xBE, 0xEF, 0xDE, 0xAD, 0xBE,
         0xEF, 0xDE, 0xAD, 0xBE, 0xEF, 0xDE, 0xAD, 0xBE, 0xEF, 0xDE, 0xAD, 0xBE, 0xEF, 0xDE, 0xAD,

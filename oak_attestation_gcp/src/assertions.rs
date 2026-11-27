@@ -168,8 +168,8 @@ impl AssertionVerifier for GcpAssertionVerifier {
             }
         } else {
             // Fail closed: an unset `container_image` must not silently disable
-            // workload identity verification. Callers that really want this must
-            // opt in explicitly via `skip_workload_verification`.
+            // workload identity verification. Callers that really want this
+            // must opt in explicitly via `skip_workload_verification`.
             return Err(anyhow!(
                 "container_image reference values missing: workload identity cannot be verified; set skip_workload_verification to explicitly opt out"
             )

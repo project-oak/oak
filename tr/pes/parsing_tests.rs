@@ -432,20 +432,20 @@ fn test_signer_identifier_subject_key_identifier_der() {
     let ski_bytes = hex_octet_string("0102030405060708090a0b0c0d0e0f1011121314");
     let sid = time_stamp_token::SignerIdentifier::SubjectKeyIdentifier(ski_bytes.clone());
     let sid_der = sid.to_der().expect("should encode SubjectKeyIdentifier");
-    // `[0] IMPLICIT SubjectKeyIdentifier` must use context-specific primitive tag 0
-    // (0x80).
+    // `[0] IMPLICIT SubjectKeyIdentifier` must use context-specific primitive
+    // tag 0 (0x80).
     assert_eq!(sid_der[0], 0x80);
     let decoded_sid = time_stamp_token::SignerIdentifier::from_der(&sid_der)
         .expect("should decode SubjectKeyIdentifier");
     assert_eq!(decoded_sid, sid);
 
-    // Unexpected tag (e.g. OCTET STRING 0x04 instead of SEQUENCE or [0] IMPLICIT)
-    // must fail.
+    // Unexpected tag (e.g. OCTET STRING 0x04 instead of SEQUENCE or [0]
+    // IMPLICIT) must fail.
     let wrong_tag_der = ski_bytes.to_der().unwrap();
     assert!(time_stamp_token::SignerIdentifier::from_der(&wrong_tag_der).is_err());
 
-    // Round-trip inside `SignerInfo` (version 3 per RFC 5652 Section 5.3 when using
-    // SKI).
+    // Round-trip inside `SignerInfo` (version 3 per RFC 5652 Section 5.3 when
+    // using SKI).
     let signer_info = time_stamp_token::SignerInfo {
         version: 3,
         sid,

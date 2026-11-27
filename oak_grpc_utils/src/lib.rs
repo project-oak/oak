@@ -53,8 +53,9 @@ pub fn generate_grpc_code<P: AsRef<Path>>(
 
     // TODO(#1093): Move all proto generation to a common crate.
 
-    // Generate the normal (non-Oak) server and client code for the gRPC service,
-    // along with the Rust types corresponding to the message definitions.
+    // Generate the normal (non-Oak) server and client code for the gRPC
+    // service, along with the Rust types corresponding to the message
+    // definitions.
     let mut config = tonic_prost_build::configure()
         .build_client(options.build_client)
         .build_server(options.build_server);
@@ -67,9 +68,9 @@ pub fn generate_grpc_code<P: AsRef<Path>>(
 
 fn set_protoc_env_if_unset() {
     if std::env::var("PROTOC").is_err() {
-        // Use the system protoc if no override is set, so prost-build does not try to
-        // use the bundled one that we remove as part of the vendoring process.
-        // Safety: this is a build-time utility.
+        // Use the system protoc if no override is set, so prost-build does not
+        // try to use the bundled one that we remove as part of the vendoring
+        // process. Safety: this is a build-time utility.
         unsafe {
             std::env::set_var("PROTOC", "protoc");
         }

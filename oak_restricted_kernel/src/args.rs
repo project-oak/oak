@@ -35,8 +35,8 @@ pub struct Args {
 impl Args {
     /// Returns the full command line argument string.
     pub fn args(&self) -> &'static str {
-        // Safety: `Args::args()` can only be called after `init_args` is called.
-        // Ostensibly, we could cache this in a Lazy as well, but that's
+        // Safety: `Args::args()` can only be called after `init_args` is
+        // called. Ostensibly, we could cache this in a Lazy as well, but that's
         // probably not worth it.
         #[allow(static_mut_refs)]
         unsafe {
@@ -60,8 +60,8 @@ pub fn init_args(args: &CStr) -> core::result::Result<Args, &str> {
     let args = args
         .to_str()
         .map_err(|core::str::Utf8Error { .. }| "kernel arguments are not valid UTF-8")?;
-    // Safety: this is called once early in the initialization process from a single
-    // thread, so there will not be any concurrent writes.
+    // Safety: this is called once early in the initialization process from a
+    // single thread, so there will not be any concurrent writes.
     #[allow(static_mut_refs)]
     unsafe { ARGS.try_push_str(args) }
         .map_err(|arrayvec::CapacityError { .. }| "kernel arguments too long")?;

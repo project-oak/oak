@@ -32,22 +32,23 @@ impl Connector {
     /// cloneable [`ConnectorHandle`] for it.
     pub fn spawn(inner: Box<dyn oak_channel::Channel>) -> ConnectorHandle {
         // A message based communication channel that permits other parts of the
-        // untrusted launcher to send requests to the task that handles communicating
-        // with the runtime and receive responses.
+        // untrusted launcher to send requests to the task that handles
+        // communicating with the runtime and receive responses.
         let (request_sender, mut request_receiver) =
             mpsc::unbounded_channel::<(Vec<u8>, ResponseSender)>();
 
-        // Spawn task to handle communicating with the runtime and receiving responses.
+        // Spawn task to handle communicating with the runtime and receiving
+        // responses.
         tokio::spawn(async move {
             let mut connector = Self {
                 inner: ClientChannelHandle::new(inner),
                 request_encoder: RequestEncoder::default(),
             };
             while let Some((request, response_sender)) = request_receiver.recv().await {
-                // At the moment requests are sent sequentially, and in FIFO order. The next
-                // request is sent only once a response to the previous message
-                // has been implemented. TODO(#2848): Implement message
-                // prioritization, and non sequential invocations.
+                // At the moment requests are sent sequentially, and in FIFO
+                // order. The next request is sent only once a response to the
+                // previous message has been implemented. TODO(#2848): Implement
+                // message prioritization, and non sequential invocations.
                 let response = connector.invoke(request.as_ref());
                 response_sender.send(response).unwrap();
             }

@@ -306,15 +306,17 @@ impl PciBar {
                 let value = value & !0b1111;
 
                 if size == PciMemoryBarSize::Size64 {
-                    // For 64-bit BARs, we need to read the next register as well.
+                    // For 64-bit BARs, we need to read the next register as
+                    // well.
                     access.write(bdf, Self::BAR_REGISTER_OFFSET + offset + 1, 0xFFFF_FFFF)?;
                     let upper_half =
                         access.read(bdf, Self::BAR_REGISTER_OFFSET + offset + 1)? as u64;
 
-                    // The size is the two's complement of the masked register value. A
-                    // BAR that reports no size bits would make `!mask + 1` overflow, and
-                    // a resulting size of zero divides by zero in the resource allocator,
-                    // so reject it instead of trusting the value the device read back.
+                    // The size is the two's complement of the masked register
+                    // value. A BAR that reports no size bits would make `!mask
+                    // + 1` overflow, and a resulting size of zero divides by
+                    // zero in the resource allocator, so reject it instead of
+                    // trusting the value the device read back.
                     let mask = (upper_half << 32) + (value as u64);
                     if mask == 0 {
                         return Err("invalid BAR");
@@ -558,8 +560,9 @@ mod tests {
     fn test_zero_size_memory32_bar_rejected() {
         let mut access = MockConfigAccess::new();
         access.expect_write().return_const(Ok(()));
-        // 32-bit memory BAR that reads back with the prefetchable bit set but no size
-        // bits. Computing `!value + 1` over the zero mask used to overflow.
+        // 32-bit memory BAR that reads back with the prefetchable bit set but
+        // no size bits. Computing `!value + 1` over the zero mask used to
+        // overflow.
         access
             .expect_read()
             .with(mockall_eq(Bdf::root()), mockall_eq(PciBar::BAR_REGISTER_OFFSET))
@@ -571,7 +574,8 @@ mod tests {
     fn test_zero_size_memory64_bar_rejected() {
         let mut access = MockConfigAccess::new();
         access.expect_write().return_const(Ok(()));
-        // 64-bit memory BAR whose lower and upper halves both report a zero size mask.
+        // 64-bit memory BAR whose lower and upper halves both report a zero
+        // size mask.
         access
             .expect_read()
             .with(mockall_eq(Bdf::root()), mockall_eq(PciBar::BAR_REGISTER_OFFSET))

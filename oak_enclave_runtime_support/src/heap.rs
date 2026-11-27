@@ -44,8 +44,9 @@ unsafe impl FlexSource for Source {
         };
 
         oak_restricted_kernel_interface::syscall::mmap(
-            // TODO(#3864): One we start compiling C++ applications internally using the Oak
-            // Toolchain, we won't need to manually separate Rust and C++ heaps.
+            // TODO(#3864): One we start compiling C++ applications internally
+            // using the Oak Toolchain, we won't need to manually separate Rust
+            // and C++ heaps.
             Some(0x100_0000_0000 as *const core::ffi::c_void),
             size.try_into().ok()?,
             MmapProtection::PROT_READ | MmapProtection::PROT_WRITE,

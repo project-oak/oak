@@ -111,8 +111,8 @@ mod tests {
         let mut attestation_data = try_decode_length_delimited_proto(&serialized_data).unwrap();
         oak_stage0_dice::dice_data_proto_to_stage0_dice_data(&attestation_data)
             .expect("couldn't create struct from proto");
-        // Zero out the copy of the private key in the proto that we just created if it
-        // exists.
+        // Zero out the copy of the private key in the proto that we just
+        // created if it exists.
         if let Some(certificate_authority) = attestation_data.certificate_authority.as_mut() {
             certificate_authority.eca_private_key.zeroize()
         };

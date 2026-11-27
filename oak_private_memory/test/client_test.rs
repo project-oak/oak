@@ -469,8 +469,8 @@ async fn test_get_memories_by_id() {
     assert_eq!(response.memories[0].id, id2);
     assert!(response.not_found_ids.is_empty());
 
-    // Test fetching with a non-existent ID - should return found ones and report
-    // not found
+    // Test fetching with a non-existent ID - should return found ones and
+    // report not found
     let response = client
         .get_memories_by_id(
             vec![
@@ -488,8 +488,8 @@ async fn test_get_memories_by_id() {
     assert!(returned_ids.contains(&id1));
     assert!(returned_ids.contains(&id3));
     assert_eq!(response.not_found_ids.len(), 2);
-    assert!(response.not_found_ids.contains(&"non_existent_id".to_string()));
-    assert!(response.not_found_ids.contains(&"another_missing".to_string()));
+    assert!(response.not_found_ids.iter().any(|i| i == "non_existent_id"));
+    assert!(response.not_found_ids.iter().any(|i| i == "another_missing"));
 
     // Test with all non-existent IDs
     let response = client
@@ -1937,7 +1937,8 @@ async fn test_session_cap_rejections_are_counted() {
 
 fn config_with_unreachable_map_count_ratio(db_addr: std::net::SocketAddr) -> ApplicationConfig {
     ApplicationConfig {
-        // Rounds the map-count limit down to 0, which any running process exceeds.
+        // Rounds the map-count limit down to 0, which any running process
+        // exceeds.
         max_map_count_ratio: f64::MIN_POSITIVE,
         ..default_test_application_config(db_addr)
     }

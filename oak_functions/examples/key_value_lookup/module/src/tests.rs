@@ -115,11 +115,11 @@ fn bench_wasm_handler(bencher: &mut Bencher) {
     // `summary` will be `None` in that case. So, here we first check that
     // `summary` is not empty.
     if let Ok(Some(summary)) = summary {
-        // `summary.mean` is in nanoseconds, even though it is not explicitly documented
-        // in https://doc.rust-lang.org/test/stats/struct.Summary.html.
+        // `summary.mean` is in nanoseconds, even though it is not explicitly
+        // documented in https://doc.rust-lang.org/test/stats/struct.Summary.html.
         let elapsed = Duration::from_nanos(summary.mean as u64);
-        // We expect the `mean` time for loading the test Wasm module and running its
-        // main function to be less than a fixed threshold.
+        // We expect the `mean` time for loading the test Wasm module and
+        // running its main function to be less than a fixed threshold.
         assert!(elapsed < Duration::from_millis(5), "elapsed time: {:.0?}", elapsed);
     }
 }

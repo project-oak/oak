@@ -173,8 +173,8 @@ pub(crate) fn verify_endorsement_wrapper(
 pub enum WorkloadReferenceValues {
     ImageReferenceValue(Box<BinaryReferenceValue>),
     // See https://cloud.google.com/confidential-computing/confidential-space/docs/reference/token-claims#workload-container-claims
-    // TODO: b/439861326 - Remove this field once endorsements are supported with Oak Transparent
-    // release.
+    // TODO: b/439861326 - Remove this field once endorsements are supported
+    // with Oak Transparent release.
     ContainerImageReferencePrefix(String),
 }
 
@@ -496,34 +496,36 @@ mod tests {
 
         let result = policy.report(current_time, &event.encode_to_vec(), &endorsement.into());
 
+        let report = result.expect("report should succeed");
+        assert_eq!(report.session_binding_public_key, BINDING_KEY_BYTES);
+        assert_matches!(report.public_key_verification, Ok(()));
+        assert_matches!(report.workload_endorsement_verification, Some(Ok(())));
         assert_matches!(
-            result,
-            Ok(ConfidentialSpaceVerificationReport {
-                ref session_binding_public_key,
-                public_key_verification: Ok(()),
-                token_report: AttestationTokenVerificationReport {
-                    has_required_claims: Ok(()),
+            report.token_report,
+            AttestationTokenVerificationReport {
+                has_required_claims: Ok(()),
+                validity: Ok(()),
+                verification: Ok(_),
+                issuer_report: Ok(CertificateReport {
                     validity: Ok(()),
-                    verification: Ok(_),
-                    issuer_report: Ok(CertificateReport {
-                        validity: Ok(()),
-                        verification: Ok(()),
-                        issuer_report: box IssuerReport::OtherCertificate(Ok(CertificateReport {
-                            validity: Ok(()),
-                            verification: Ok(()),
-                            issuer_report: box IssuerReport::Root,
-                        })),
-                    }),
-                },
-                workload_endorsement_verification: Some(Ok(())),
-            }) if *session_binding_public_key == BINDING_KEY_BYTES
+                    verification: Ok(()),
+                    ref issuer_report,
+                }),
+            } if matches!(
+                issuer_report.as_ref(),
+                IssuerReport::OtherCertificate(Ok(CertificateReport {
+                    validity: Ok(()),
+                    verification: Ok(()),
+                    issuer_report,
+                })) if matches!(issuer_report.as_ref(), IssuerReport::Root)
+            )
         );
     }
 
     #[test]
     fn confidential_space_policy_report_succeeds_unendorsed() {
-        // The time has been set inside the validity interval of the test token and the
-        // root certificate.
+        // The time has been set inside the validity interval of the test token
+        // and the root certificate.
         let current_time = make_instant!("2025-07-01T17:31:32Z");
 
         let event = create_public_key_event(&BINDING_KEY_BYTES);
@@ -539,27 +541,29 @@ mod tests {
 
         let result = policy.report(current_time, &event.encode_to_vec(), &endorsement.into());
 
+        let report = result.expect("report should succeed");
+        assert_eq!(report.session_binding_public_key, BINDING_KEY_BYTES);
+        assert_matches!(report.public_key_verification, Ok(()));
+        assert_matches!(report.workload_endorsement_verification, None);
         assert_matches!(
-            result,
-            Ok(ConfidentialSpaceVerificationReport {
-                ref session_binding_public_key,
-                public_key_verification: Ok(()),
-                token_report: AttestationTokenVerificationReport {
-                    has_required_claims: Ok(()),
+            report.token_report,
+            AttestationTokenVerificationReport {
+                has_required_claims: Ok(()),
+                validity: Ok(()),
+                verification: Ok(_),
+                issuer_report: Ok(CertificateReport {
                     validity: Ok(()),
-                    verification: Ok(_),
-                    issuer_report: Ok(CertificateReport {
-                        validity: Ok(()),
-                        verification: Ok(()),
-                        issuer_report: box IssuerReport::OtherCertificate(Ok(CertificateReport {
-                            validity: Ok(()),
-                            verification: Ok(()),
-                            issuer_report: box IssuerReport::Root,
-                        })),
-                    }),
-                },
-                workload_endorsement_verification: None,
-            }) if *session_binding_public_key == BINDING_KEY_BYTES
+                    verification: Ok(()),
+                    ref issuer_report,
+                }),
+            } if matches!(
+                issuer_report.as_ref(),
+                IssuerReport::OtherCertificate(Ok(CertificateReport {
+                    validity: Ok(()),
+                    verification: Ok(()),
+                    issuer_report,
+                })) if matches!(issuer_report.as_ref(), IssuerReport::Root)
+            )
         );
     }
 

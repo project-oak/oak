@@ -85,8 +85,8 @@ impl InvocationChannel {
     }
 
     pub fn read_message<M: message::Message>(&mut self) -> anyhow::Result<(M, Timer)> {
-        // `message_buffer` will contain the full message we are going to read. Instead
-        // of allocating separate buffers and copying data into
+        // `message_buffer` will contain the full message we are going to read.
+        // Instead of allocating separate buffers and copying data into
         // `message_buffer`, we will ensure that `message_buffer` has enough
         // capacity. There will be at least one frame, so we start with
         // the maximum size of a single frame body as initial capacity.
@@ -105,9 +105,9 @@ impl InvocationChannel {
             return Ok((M::decode(&message_buffer[..]), timer));
         }
 
-        // The length of the entire message is encoded in the body of the first frame.
-        // The length includes the first frame. Decode it so the buffer needs to
-        // be resized/copied at most once.
+        // The length of the entire message is encoded in the body of the first
+        // frame. The length includes the first frame. Decode it so the buffer
+        // needs to be resized/copied at most once.
         let message_length: usize = {
             let range = message::LENGTH_OFFSET..(message::LENGTH_OFFSET + message::LENGTH_SIZE);
             let length_bytes =
@@ -118,9 +118,9 @@ impl InvocationChannel {
                 .expect("couldn't convert message length to usize")
         };
 
-        // This likely causes a copy of the pre-existing data, but we needed to read the
-        // first frame to figure out how much space we need for the entire
-        // message. No more resizes are going to happen from here.
+        // This likely causes a copy of the pre-existing data, but we needed to
+        // read the first frame to figure out how much space we need for the
+        // entire message. No more resizes are going to happen from here.
         let additional_capacity = message_length
             .checked_sub(frame::MAX_BODY_SIZE)
             .context("message length is smaller than the first frame")?;

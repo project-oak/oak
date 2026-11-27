@@ -15,8 +15,6 @@
 //
 
 #![no_std]
-#![feature(never_type)]
-#![feature(unwrap_infallible)]
 
 use alloc::sync::Arc;
 

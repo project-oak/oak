@@ -168,8 +168,8 @@ impl MockAttester {
             .as_ref()
             .map_err(anyhow::Error::msg)
             .and_then(|d| {
-                // TODO: b/368022950 - Remove dependency on `oak_attestation` once Restricted
-                // Kernel uses Protobuf for the Evidence.
+                // TODO: b/368022950 - Remove dependency on `oak_attestation`
+                // once Restricted Kernel uses Protobuf for the Evidence.
                 evidence_and_event_log_to_proto(d.evidence.clone(), d.encoded_event_log.as_deref())
                     .context("couldn't convert evidence to proto")
             })

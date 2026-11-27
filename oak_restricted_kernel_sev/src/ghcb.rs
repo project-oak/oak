@@ -69,12 +69,12 @@ pub fn init(snp_enabled: bool) {
 /// that would have caused the page to be marked as encrypted.
 pub fn reshare_ghcb<M: Mapper<Size4KiB>>(mapper: &mut M) {
     let ghcb_page = get_ghcb_page();
-    // Safety: we only change the encrypted flag, all other flags for the GHCB pages
-    // are as they were set during the kernel memory initialisation.
+    // Safety: we only change the encrypted flag, all other flags for the GHCB
+    // pages are as they were set during the kernel memory initialisation.
     unsafe {
         match mapper.update_flags(
-            // Turn the 2M page into a 4K page. This unwrap will not fail, as 2M pages are
-            // 4K-aligned by definition.
+            // Turn the 2M page into a 4K page. This unwrap will not fail, as 2M
+            // pages are 4K-aligned by definition.
             Page::from_start_address(ghcb_page.start_address()).unwrap(),
             encryption_aware_page_table_flags(
                 PageTableFlags::PRESENT
@@ -89,7 +89,8 @@ pub fn reshare_ghcb<M: Mapper<Size4KiB>>(mapper: &mut M) {
         };
     }
 
-    // Reset the GHCB in case something touched it while it was marked as encrypted.
+    // Reset the GHCB in case something touched it while it was marked as
+    // encrypted.
     GHCB_PROTOCOL.get().expect("GHCB not initialized").lock().reset();
 }
 
@@ -102,9 +103,9 @@ fn init_ghcb_early(snp_enabled: bool) -> GhcbProtocol<'static, Ghcb> {
 
     let ghcb_page = get_ghcb_page();
     let mut mapper = get_identity_mapped_encrypted_page_table();
-    // Safety: we only remove the encrypted bit as the initial pages created by the
-    // stage 0 firmware are only marked as present and writable, and possibly
-    // encrypted.
+    // Safety: we only remove the encrypted bit as the initial pages created by
+    // the stage 0 firmware are only marked as present and writable, and
+    // possibly encrypted.
     unsafe {
         match mapper.update_flags(
             ghcb_page,
@@ -118,8 +119,8 @@ fn init_ghcb_early(snp_enabled: bool) -> GhcbProtocol<'static, Ghcb> {
         };
     }
     if snp_enabled {
-        // It is OK to crash if we cannot find the physical frame that contains the
-        // GHCB.
+        // It is OK to crash if we cannot find the physical frame that contains
+        // the GHCB.
         let ghcb_frame = PhysFrame::<Size2MiB>::from_start_address(
             mapper
                 .translate_virtual(ghcb_page.start_address())
@@ -127,10 +128,10 @@ fn init_ghcb_early(snp_enabled: bool) -> GhcbProtocol<'static, Ghcb> {
         )
         .expect("the GHCB physical address is not correctly aligned");
 
-        // Since we don't have the GHCB set up already we need to use the MSR protocol
-        // to mark every individual 4KiB area in the 2MiB page as shared in the
-        // RMP. It is OK to crash if we cannot share the GHCB with the
-        // hypervisor.
+        // Since we don't have the GHCB set up already we need to use the MSR
+        // protocol to mark every individual 4KiB area in the 2MiB page as
+        // shared in the RMP. It is OK to crash if we cannot share the GHCB with
+        // the hypervisor.
         change_snp_state_for_frame(&ghcb_frame, MsrPageAssignment::Shared)
             .expect("couldn't change SNP state for frame");
 

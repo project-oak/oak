@@ -92,7 +92,7 @@ impl Response {
     /// is larger than `body_size`.
     pub fn pad(&self, body_size: usize) -> anyhow::Result<Self> {
         if self.body.len() <= body_size {
-            let mut body = self.body.as_slice().to_vec();
+            let mut body = self.body.to_vec();
             // Set the length to the actual length of the body before padding.
             let length = body.len() as u64;
             // Add trailing 0s

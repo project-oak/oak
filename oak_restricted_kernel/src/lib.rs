@@ -31,9 +31,7 @@
 
 #![no_std]
 #![feature(abi_x86_interrupt)]
-#![feature(allocator_api)]
 #![feature(c_size_t)]
-#![feature(never_type)]
 
 mod acpi;
 mod args;
@@ -113,7 +111,8 @@ pub static BASE_L4_PAGE_TABLE: OnceCell<Pin<Box<PageTable>>> = OnceCell::new();
 pub static VMA_ALLOCATOR: Spinlock<VirtualAddressAllocator<Size2MiB>> =
     Spinlock::new(VirtualAddressAllocator::new(Page::range(
         // Assign 32 TB of virtual memory for this allocator.
-        // Safety: these addresses are constants and thus we know they're page-aligned.
+        // Safety: these addresses are constants and thus we know they're
+        // page-aligned.
         unsafe {
             Page::from_start_address_unchecked(VirtAddr::new_truncate(0xFFFF_C900_0000_0000))
         },
@@ -145,8 +144,8 @@ pub fn start_kernel<P: Platform + crate::hal::KernelPlatform + 'static>(info: &B
         log::warn!("error disabling 8259 PIC: {}", err);
     }
 
-    // We need to be done with the boot info struct before intializing memory. For
-    // example, the multiboot protocol explicitly states data can be placed
+    // We need to be done with the boot info struct before intializing memory.
+    // For example, the multiboot protocol explicitly states data can be placed
     // anywhere in memory; therefore, it's highly likely we will overwrite some
     // data after we initialize the heap. args::init_args() caches the arguments
     // (as long they are of reasonable length) in a static variable, allowing us
@@ -157,8 +156,8 @@ pub fn start_kernel<P: Platform + crate::hal::KernelPlatform + 'static>(info: &B
     let protocol = info.protocol();
     info!("Boot protocol:  {}", protocol);
 
-    // Safety: in the linker script we specify that the ELF header should be placed
-    // at 0x200000.
+    // Safety: in the linker script we specify that the ELF header should be
+    // placed at 0x200000.
     let program_headers = unsafe { elf::get_phdrs(VirtAddr::new(0x20_0000)) };
 
     let ramdisk = info.ramdisk().expect("expected to find a ramdisk");
@@ -170,9 +169,9 @@ pub fn start_kernel<P: Platform + crate::hal::KernelPlatform + 'static>(info: &B
     set_initial_page_tables(program_headers);
 
     // Re-map boot params to the new virtual address.
-    // Safety: we know we're addressing valid memory that contains the correct data
-    // structure, as we're just translating addresses differently due to the new
-    // page tables.
+    // Safety: we know we're addressing valid memory that contains the correct
+    // data structure, as we're just translating addresses differently due to
+    // the new page tables.
     let info = unsafe {
         #[allow(clippy::unnecessary_cast)]
         (PAGE_TABLES
@@ -202,8 +201,8 @@ pub fn start_kernel<P: Platform + crate::hal::KernelPlatform + 'static>(info: &B
         (sensitive_dice_data.read_stage0_dice_data(), sensitive_dice_data.read_encoded_eventlog())
     };
 
-    // Okay. We've got page tables and a heap. Set up the "late" IDT, this time with
-    // descriptors for user mode.
+    // Okay. We've got page tables and a heap. Set up the "late" IDT, this time
+    // with descriptors for user mode.
     let double_fault_stack = mm::allocate_stack();
     let privileged_interrupt_stack = mm::allocate_stack();
     let double_fault_stack_index =
@@ -266,12 +265,12 @@ fn load_application(ramdisk: &Ramdisk, info: &BootParams) -> Box<[u8]> {
     };
 
     // Safety:
-    // We rely on the firmware to ensure this range is valid and backed by physical
-    // memory.
-    // We rely on the wrapper that loaded the kernel ELF file into memory, to ensure
-    // it didn't over overwrite the ramdisk range.
-    // We excluded this range from the frame allocator so it cannot be used by the
-    // heap allocator.
+    // We rely on the firmware to ensure this range is valid and backed by
+    // physical memory.
+    // We rely on the wrapper that loaded the kernel ELF file into memory, to
+    // ensure it didn't over overwrite the ramdisk range.
+    // We excluded this range from the frame allocator so it cannot be used by
+    // the heap allocator.
     let slice: &[u8] = unsafe {
         core::slice::from_raw_parts::<u8>(
             virt_addr.as_mut_ptr(),
@@ -313,8 +312,8 @@ fn get_channel<'a, A: Allocator + Sync, P: Platform + 'a>(
     alloc: &'a A,
     acpi: Option<&mut Acpi>,
 ) -> Box<dyn Channel + 'a> {
-    // If we weren't told which channel to use, arbitrarily pick the first one in
-    // the `ChannelType` enum. Depending on features that are enabled, this
+    // If we weren't told which channel to use, arbitrarily pick the first one
+    // in the `ChannelType` enum. Depending on features that are enabled, this
     // means that the enum acts as kind of a reverse priority list for defaults.
     let chan_type = kernel_args
         .get("channel")
@@ -344,15 +343,15 @@ pub fn panic(info: &PanicInfo) -> ! {
 fn set_initial_page_tables(program_headers: &[ProgramHeader]) {
     let pml4_frame = mm::initial_pml4(program_headers).unwrap();
     // Prevent execution code in data only memory pages.
-    // Safety: executeable memory is assumed to be appropiately marked in the page
-    // table.
+    // Safety: executeable memory is assumed to be appropiately marked in the
+    // page table.
     unsafe {
         x86_64::registers::model_specific::Efer::update(|flags| {
             flags.insert(x86_64::registers::model_specific::EferFlags::NO_EXECUTE_ENABLE)
         });
     };
-    // Safety: the new page tables keep the identity mapping at -2GB intact, so it's
-    // safe to load the new page tables.
+    // Safety: the new page tables keep the identity mapping at -2GB intact, so
+    // it's safe to load the new page tables.
     let prev_page_table = unsafe { PAGE_TABLES.lock().replace(pml4_frame) };
     assert!(
         prev_page_table.is_none(),

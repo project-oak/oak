@@ -274,7 +274,8 @@ mod flags_tests {
         let (name, digest) = parse_named_digest(&format!("gpt-oss:20b=sha256:{hex}")).unwrap();
         assert_eq!(name, "gpt-oss:20b");
         assert_eq!(digest["sha256"], hex);
-        // The Oak protos spell it differently, and it is normalized on the way in.
+        // The Oak protos spell it differently, and it is normalized on the way
+        // in.
         assert_eq!(parse_named_digest(&format!("m=sha2_256:{hex}")).unwrap().1["sha256"], hex);
     }
 

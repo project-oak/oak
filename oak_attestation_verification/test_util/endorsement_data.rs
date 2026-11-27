@@ -60,8 +60,8 @@ const KEY_ID: u32 = 4711;
 pub struct EndorsementData {
     // Direct access to data, needed for legacy endorsement verification.
     //
-    // TODO: b/379268663 - Stop populating the old-style fields endorser_public_key
-    //                     and rekor_public_key.
+    // TODO: b/379268663 - Stop populating the old-style fields
+    // endorser_public_key                     and rekor_public_key.
     pub endorsement: Vec<u8>,
     pub signature: Vec<u8>,
     pub log_entry: Vec<u8>,

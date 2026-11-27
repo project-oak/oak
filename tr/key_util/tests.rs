@@ -47,7 +47,7 @@ fn test_convert_inverse_right() {
     assert!(
         actual.eq(&d.rekor_public_key_pem),
         "expected: {:?} actual: {:?}",
-        &d.rekor_public_key_pem,
+        d.rekor_public_key_pem,
         actual
     );
 }

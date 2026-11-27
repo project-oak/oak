@@ -16,7 +16,6 @@
 
 #![no_std]
 #![feature(associated_type_defaults)]
-#![feature(never_type)]
 #![feature(try_blocks)]
 
 extern crate alloc;
@@ -119,7 +118,8 @@ pub fn client_invoke<T: Transport, Req: prost::Message, Res: prost::Message + De
     let request_body = request.encode_to_vec();
     let request_wrapper = RequestWrapper { method_id, body: request_body };
     let request_wrapper_bytes = request_wrapper.encode_to_vec();
-    // This may result in tranport errors, corresponding to the outer Result layer.
+    // This may result in tranport errors, corresponding to the outer Result
+    // layer.
     let response_wrapper_bytes = transport.invoke(&request_wrapper_bytes)?;
     let result: Result<Res, Status> = try {
         let response_wrapper =
@@ -155,7 +155,8 @@ pub async fn async_client_invoke<
     let request_body = request.encode_to_vec();
     let request = RequestWrapper { method_id, body: request_body };
     let request_bytes = request.encode_to_vec();
-    // This may result in tranport errors, corresponding to the outer Result layer.
+    // This may result in tranport errors, corresponding to the outer Result
+    // layer.
     let response_bytes = transport.invoke(&request_bytes).await?;
     let result: Result<Res, Status> = try {
         let response = ResponseWrapper::decode(response_bytes.as_ref()).map_err(|err| {

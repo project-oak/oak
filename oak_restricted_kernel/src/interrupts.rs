@@ -57,12 +57,12 @@ extern "x86-interrupt" fn double_fault_handler(
     stack_frame: InterruptStackFrame,
     _error_code: u64,
 ) -> ! {
-    // We're not calling `panic!` here because (a) the panic location would be all
-    // wrong (the error is not in the fault handler itself as the location would
-    // suggest), (b) in theory the panic handler itself could cause a double
-    // fault, and (c) we want to be sure that we shut down the machine after us.
-    // Note that for double fault handlers the error code will always be 0, so
-    // there's no point in logging that.
+    // We're not calling `panic!` here because (a) the panic location would be
+    // all wrong (the error is not in the fault handler itself as the location
+    // would suggest), (b) in theory the panic handler itself could cause a
+    // double fault, and (c) we want to be sure that we shut down the machine
+    // after us. Note that for double fault handlers the error code will always
+    // be 0, so there's no point in logging that.
     error!("KERNEL PANIC: DOUBLE FAULT");
     error!("Instruction pointer: {:#016x}", stack_frame.deref().instruction_pointer.as_u64());
     error!("Code segment: {:#x}", stack_frame.deref().code_segment.0);
@@ -202,8 +202,8 @@ pub fn init_idt_early<P: crate::hal::KernelPlatform>() {
 
     P::add_additional_interrupt_handlers(&mut idt);
 
-    // Safety: unfortunately we have to escape from the borrow checker here, as we
-    // know the IDT is 'static but the `idt` variable (the mutex lock) is not
+    // Safety: unfortunately we have to escape from the borrow checker here, as
+    // we know the IDT is 'static but the `idt` variable (the mutex lock) is not
     // 'static, so calling `idt.load()` will not work.
     unsafe { idt.load_unsafe() };
 }

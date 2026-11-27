@@ -52,9 +52,9 @@ impl<S: PageSize, const N: usize> BitmapAllocator<S, N> {
     /// frames in that range. Initially, the allocator will mark the whole
     /// range as invalid.
     pub const fn new(range: PhysFrameRange<S>) -> Self {
-        // Unfortunately there doesn't seem to be a way to hoist this to the type
-        // system. We also have to crudely reimplement `range.count()` here as
-        // `count()` is not a const fn.
+        // Unfortunately there doesn't seem to be a way to hoist this to the
+        // type system. We also have to crudely reimplement `range.count()` here
+        // as `count()` is not a const fn.
         let num_frames =
             (range.end.start_address().as_u64() - range.start.start_address().as_u64()) / S::SIZE;
         let expected = bitvec::mem::elts::<u64>(num_frames as usize);
@@ -97,8 +97,8 @@ impl<S: PageSize, const N: usize> BitmapAllocator<S, N> {
             .iter_ones()
             // Identify streaks of zeroes: for example, 0100 will yield (0,0), (2,2), (2,3)
             .scan(None, |state, idx| {
-                let start_idx = state.map_or_else(
-                    || idx,
+                let start_idx = state.map_or(
+                    idx,
                     |(start_idx, end_idx)| if idx == end_idx + 1 { start_idx } else { idx },
                 );
                 *state = Some((start_idx, idx));
@@ -147,8 +147,9 @@ impl<S: PageSize, const N: usize> BitmapAllocator<S, N> {
             .find(|(_, window)| window.all())
             .map(|(idx, _)| (idx, idx + num))?;
 
-        // Safety: unwrapping these indexes is safe as we obtained them by indexing
-        // valid entries in the map, so they shouldn't be outside the range.
+        // Safety: unwrapping these indexes is safe as we obtained them by
+        // indexing valid entries in the map, so they shouldn't be outside the
+        // range.
         self.allocate(PhysFrame::range(
             self.frame(start_idx).unwrap(),
             self.frame(end_idx).unwrap(),

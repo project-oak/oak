@@ -14,7 +14,6 @@
 // limitations under the License.
 
 #![cfg_attr(not(feature = "std"), no_std)]
-#![feature(never_type)]
 
 macro_rules! include_proto {
     ($package: tt) => {

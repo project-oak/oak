@@ -30,8 +30,8 @@ use x86_64::structures::paging::{PageSize, Size4KiB};
 pub struct FirmwareMailbox {
     is_address_set: AtomicBool, // Atomic: prevent compiler omitting writes.
 
-    // For performance, add 7 bytes padding so os_mailbox_address fits in one 8-byte block.
-    // And to match the structure declared in tdx.s.
+    // For performance, add 7 bytes padding so os_mailbox_address fits in one
+    // 8-byte block. And to match the structure declared in tdx.s.
     reserved_1: [u8; 7],
 
     /// OS Mailbox Address. Only valid when is_address_set is true.

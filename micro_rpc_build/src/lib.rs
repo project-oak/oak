@@ -116,34 +116,34 @@ fn generate_service(service: &Service, receiver_type: ReceiverType) -> anyhow::R
     let server_name = server_name(service_name);
     let mut lines = Vec::new();
     lines.extend(vec![
-        format!("#[derive(Clone)]"),
+        "#[derive(Clone)]".to_string(),
         format!("pub struct {server_name}<S> {{"),
-        format!("    service: S"),
-        format!("}}"),
-        format!(""),
+        "    service: S".to_string(),
+        "}".to_string(),
+        String::new(),
         format!("impl <S: {service_name}> ::micro_rpc::Transport for {server_name}<S> {{"),
-        format!("    fn invoke(&mut self, request_bytes: &[u8]) -> Result<::prost::alloc::vec::Vec<u8>, !> {{"),
-        format!("        let response: ::micro_rpc::ResponseWrapper = self"),
-        format!("            .invoke_inner(request_bytes)"),
-        format!("            .into();"),
-        format!("        let response_bytes = response.encode_to_vec();"),
-        format!("        Ok(response_bytes)"),
-        format!("    }}"),
-        format!("}}"),
-        format!(""),
+        "    fn invoke(&mut self, request_bytes: &[u8]) -> Result<::prost::alloc::vec::Vec<u8>, !> {".to_string(),
+        "        let response: ::micro_rpc::ResponseWrapper = self".to_string(),
+        "            .invoke_inner(request_bytes)".to_string(),
+        "            .into();".to_string(),
+        "        let response_bytes = response.encode_to_vec();".to_string(),
+        "        Ok(response_bytes)".to_string(),
+        "    }".to_string(),
+        "}".to_string(),
+        String::new(),
         format!("impl <S: {service_name}> {server_name}<S> {{"),
-        format!("    pub fn new(service: S) -> Self {{"),
-        format!("        Self {{ service }}"),
-        format!("    }}"),
+        "    pub fn new(service: S) -> Self {".to_string(),
+        "        Self { service }".to_string(),
+        "    }".to_string(),
         // invoke_inner returns either a successful response body, or an error represented as Status.
-        format!("    fn invoke_inner(&mut self, request_bytes: &[u8]) -> Result<::prost::alloc::vec::Vec<u8>, ::micro_rpc::Status> {{"),
-        format!("        let request = ::micro_rpc::RequestWrapper::decode(request_bytes).map_err(|err| {{"),
-        format!("            ::micro_rpc::Status::new_with_message("),
-        format!("                ::micro_rpc::StatusCode::Internal,"),
-        format!("                ::micro_rpc::format!(\"Client failed to deserialize the response: {{:?}}\", err),"),
-        format!("            )"),
-        format!("        }})?;"),
-        format!("        match request.method_id {{"),
+        "    fn invoke_inner(&mut self, request_bytes: &[u8]) -> Result<::prost::alloc::vec::Vec<u8>, ::micro_rpc::Status> {".to_string(),
+        "        let request = ::micro_rpc::RequestWrapper::decode(request_bytes).map_err(|err| {".to_string(),
+        "            ::micro_rpc::Status::new_with_message(".to_string(),
+        "                ::micro_rpc::StatusCode::Internal,".to_string(),
+        "                ::micro_rpc::format!(\"Client failed to deserialize the response: {:?}\", err),".to_string(),
+        "            )".to_string(),
+        "        })?;".to_string(),
+        "        match request.method_id {".to_string(),
     ]);
     lines.extend(
         service
@@ -156,19 +156,19 @@ fn generate_service(service: &Service, receiver_type: ReceiverType) -> anyhow::R
             .flatten(),
     );
     lines.extend(vec![
-        format!("            _ => Err(::micro_rpc::Status::new("),
-        format!("                ::micro_rpc::StatusCode::Unimplemented,"),
-        format!("            ))"),
-        format!("        }}"),
-        format!("    }}"),
-        format!("}}"),
-        format!(""),
+        "            _ => Err(::micro_rpc::Status::new(".to_string(),
+        "                ::micro_rpc::StatusCode::Unimplemented,".to_string(),
+        "            ))".to_string(),
+        "        }".to_string(),
+        "    }".to_string(),
+        "}".to_string(),
+        String::new(),
         format!("pub trait {service_name}: Sized {{"),
     ]);
     lines.extend(
         service.methods.iter().flat_map(|method| generate_service_method(method, receiver_type)),
     );
-    lines.extend(vec![format!("}}"), format!("")]);
+    lines.extend(vec!["}".to_string(), String::new()]);
     Ok(lines.into_iter().intersperse("\n".to_string()).collect())
 }
 
@@ -181,15 +181,15 @@ fn generate_service_client(service: &Service, asynchronous: bool) -> anyhow::Res
     let mut lines = Vec::new();
     lines.extend(vec![
         format!("pub struct {client_name}<T: {transport_trait}> {{",),
-        format!("    transport: T"),
-        format!("}}"),
-        format!(""),
+        "    transport: T".to_string(),
+        "}".to_string(),
+        String::new(),
         format!("impl <T: {transport_trait}> {client_name}<T> {{"),
-        format!("    pub fn new(transport: T) -> Self {{"),
-        format!("        Self {{"),
-        format!("            transport"),
-        format!("        }}"),
-        format!("    }}"),
+        "    pub fn new(transport: T) -> Self {".to_string(),
+        "        Self {".to_string(),
+        "            transport".to_string(),
+        "        }".to_string(),
+        "    }".to_string(),
     ]);
     lines.extend(
         service
@@ -201,7 +201,7 @@ fn generate_service_client(service: &Service, asynchronous: bool) -> anyhow::Res
             .into_iter()
             .flatten(),
     );
-    lines.extend(vec![format!("}}"), format!("")]);
+    lines.extend(vec!["}".to_string(), String::new()]);
     Ok(lines.into_iter().intersperse("\n".to_string()).collect())
 }
 
@@ -222,13 +222,13 @@ fn generate_client_method(method: &Method, asynchronous: bool) -> anyhow::Result
         } else {
             format!("        ::micro_rpc::client_invoke(&mut self.transport, {method_id}, request)")
         },
-        format!("    }}"),
+        "    }".to_string(),
     ])
 }
 
 fn generate_server_handler(method: &Method) -> anyhow::Result<Vec<String>> {
-    // This handler appears inside a `match` block in the server implementation. Its
-    // purpose is to parse the incoming request buffer as an object of the
+    // This handler appears inside a `match` block in the server implementation.
+    // Its purpose is to parse the incoming request buffer as an object of the
     // correct type, and dispatch a reference to that parsed object to the
     // underlying service implementation, provided by the developer, which deals
     // with type safe generated objects instead of raw byte buffers.
@@ -242,17 +242,15 @@ fn generate_server_handler(method: &Method) -> anyhow::Result<Vec<String>> {
         format!(
             "                let request = <{request_type}>::decode(request.body.as_ref()).map_err(|err| {{"
         ),
-        format!("                    ::micro_rpc::Status::new_with_message("),
-        format!("                        ::micro_rpc::StatusCode::Internal,"),
-        format!(
-            "                        ::micro_rpc::format!(\"Service failed to deserialize the request: {{:?}}\", err)"
-        ),
-        format!("                    )"),
-        format!("                }})?;"),
+        "                    ::micro_rpc::Status::new_with_message(".to_string(),
+        "                        ::micro_rpc::StatusCode::Internal,".to_string(),
+        "                        ::micro_rpc::format!(\"Service failed to deserialize the request: {:?}\", err)".to_string(),
+        "                    )".to_string(),
+        "                })?;".to_string(),
         format!("                let response = self.service.{method_name}(request)?;"),
-        format!("                let response_body = response.encode_to_vec();"),
-        format!("                Ok(response_body)"),
-        format!("            }}",),
+        "                let response_body = response.encode_to_vec();".to_string(),
+        "                Ok(response_body)".to_string(),
+        "            }".to_string(),
     ])
 }
 

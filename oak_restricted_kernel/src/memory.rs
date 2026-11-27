@@ -82,9 +82,9 @@ impl GrowableHeap {
         let mut pt_guard = PAGE_TABLES.lock();
         let mapper = pt_guard.get_mut().unwrap();
 
-        // Safety: if the page is already mapped, then we'll get an error and thus we
-        // won't overwrite any existing mappings, Otherwise, creating a new
-        // mapping is safe as the memory is currently unused and thus there
+        // Safety: if the page is already mapped, then we'll get an error and
+        // thus we won't overwrite any existing mappings, Otherwise, creating a
+        // new mapping is safe as the memory is currently unused and thus there
         // should be no references to that memory.
         unsafe {
             mapper
@@ -132,15 +132,16 @@ impl GrowableHeap {
     }
 
     pub fn allocate_first_fit(&mut self, layout: Layout) -> Result<NonNull<u8>, ()> {
-        // Try allocating the data structure; if the allocation fails, grow the heap and
-        // try again until we succeed (or until we can't extend ourselves any
-        // further)
+        // Try allocating the data structure; if the allocation fails, grow the
+        // heap and try again until we succeed (or until we can't extend
+        // ourselves any further)
         loop {
             match self.heap.allocate_first_fit(layout) {
                 Ok(ptr) => return Ok(ptr),
                 Err(()) => {
                     self.extend().map_err(|err| log::error!("{}", err))?;
-                    // Safety: this is safe as we've just mapped a fresh 2 MiB page for the heap.
+                    // Safety: this is safe as we've just mapped a fresh 2 MiB
+                    // page for the heap.
                     unsafe { self.heap.extend(Size2MiB::SIZE as usize) };
                 }
             }
@@ -203,9 +204,9 @@ pub fn init_kernel_heap(range: PageRange<Size2MiB>) -> Result<(), &'static str> 
 /// Sets up a heap of shared memory used for communication between the guest and
 /// host.
 pub fn init_guest_host_heap<P: Platform>() {
-    // Allocate a section for guest-host communication (without the `ENCRYPTED` bit
-    // set) We'll allocate 2*2MiB, as virtio needs more than 2 MiB for its data
-    // structures.
+    // Allocate a section for guest-host communication (without the `ENCRYPTED`
+    // bit set) We'll allocate 2*2MiB, as virtio needs more than 2 MiB for its
+    // data structures.
     let guest_host_frames = FRAME_ALLOCATOR.lock().allocate_contiguous(2).unwrap();
 
     let guest_host_pages = {
@@ -228,10 +229,10 @@ pub fn init_guest_host_heap<P: Platform>() {
         P::change_frame_state(frame, PageAssignment::Shared);
     }
 
-    // Safety: initializing the new heap is safe as the frame allocator guarantees
-    // we're not overwriting any other memory; writing to the static mut is safe
-    // as we're in the initialization code and thus there can be no concurrent
-    // access.
+    // Safety: initializing the new heap is safe as the frame allocator
+    // guarantees we're not overwriting any other memory; writing to the static
+    // mut is safe as we're in the initialization code and thus there can be no
+    // concurrent access.
     if crate::GUEST_HOST_HEAP
         .set(
             unsafe {
@@ -278,8 +279,8 @@ unsafe fn init_guest_host_allocator<S: PageSize, M: Mapper<S>>(
         pages.end.start_address().as_u64()
     );
 
-    // Safety: the caller guarantees that the page range is valid, mapped, and not
-    // in use, so the memory backing this allocator is safe to allocate from
+    // Safety: the caller guarantees that the page range is valid, mapped, and
+    // not in use, so the memory backing this allocator is safe to allocate from
     // without conflicting references.
     Ok(unsafe {
         BumpAllocator::new(
@@ -354,10 +355,11 @@ impl SensitiveDiceDataMemory {
         let dice_data_virt_addr = fetch_virtual_address(&dice_data_phys_addr);
         let eventlog_virt_addr = fetch_virtual_address(&eventlog_phys_addr);
 
-        // If the dice attester is passed to this layer, read it and pass it along to
-        // the struct.
+        // If the dice attester is passed to this layer, read it and pass it
+        // along to the struct.
         // TODO: b/463325402 - Have the Oak Restricted Kernel depend on the dice
-        // attester in the future instead of the event log and dice data C-struct.
+        // attester in the future instead of the event log and dice data
+        // C-struct.
         let dice_data_attestation_virt_addr =
             if let Some(dice_data_attestation_addr) = dice_data_attestation_addr {
                 assert!(info.e820_table().iter().any(|entry| {

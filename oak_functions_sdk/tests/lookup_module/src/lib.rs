@@ -51,7 +51,7 @@ impl TestManager<'static> {
         let test = self
             .tests
             .get(&test_name as &str)
-            .ok_or_else(|| anyhow!("couldn't find test: {}", &test_name))?;
+            .ok_or_else(|| anyhow!("couldn't find test: {}", test_name))?;
         test(&test_name);
         Ok(())
     }
@@ -67,7 +67,8 @@ impl TestManager<'static> {
         let second_read_request =
             oak_functions_sdk::read_request().expect("couldn't read second request");
         assert_eq!(second_read_request, first_request_body.as_bytes());
-        // If assert_eq fails then run_test will return with an empty response body.
+        // If assert_eq fails then run_test will return with an empty response
+        // body.
         oak_functions_sdk::write_response(b"DoubleReadResponse").expect("couldn't write response")
     }
 
@@ -123,8 +124,8 @@ impl TestManager<'static> {
     /// Tests [`oak_functions_sdk::storage_get_item`] when the key is large. The
     /// lookup data is set in the integration test.
     fn test_storage_get_item_huge_key(_key: &str) {
-        // Easier to ignore key from request, just create the same as in the integration
-        // test.
+        // Easier to ignore key from request, just create the same as in the
+        // integration test.
         let key: Vec<u8> = vec![42u8; 1 << 20];
         let value = oak_functions_sdk::storage_get_item(&key)
             .expect("couldn't receive response")

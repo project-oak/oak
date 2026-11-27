@@ -88,8 +88,9 @@ impl Policy<[u8]> for TransparentStage0Policy {
         compare_kernel_layer_measurement_digests(&event, &expected_values)
             .context("comparing kernel event digests")?;
 
-        // The validity of the attestation result is the intersection of the validity of
-        // the reference values and the validity of the endorsements.
+        // The validity of the attestation result is the intersection of the
+        // validity of the reference values and the validity of the
+        // endorsements.
         let validity = intersect_all_validity([
             expected_values.kernel.as_ref().and_then(|k| {
                 intersect_all_validity([
@@ -261,8 +262,9 @@ impl Policy<[u8]> for TransparentLayer1Policy {
             .context("comparing userspace measurement")?;
         endorsement_validities.push(expected_digests_validity(&userspace_expected).cloned());
 
-        // The validity of the attestation result is the intersection of the validity of
-        // the reference values and the validity of the endorsements.
+        // The validity of the attestation result is the intersection of the
+        // validity of the reference values and the validity of the
+        // endorsements.
         let validity = intersect_all_validity(endorsement_validities);
 
         let mut result = EventAttestationResults {
@@ -323,10 +325,10 @@ impl TransparentLayer2Policy {
 
         let endorsement = endorsement.unwrap_or_default();
 
-        // If binary_mpms is not specified in the reference values, fall back to the
-        // singular binary_mpm field in both the reference values and the endorsement.
-        // The deprecated singular reference value carries no position, so it is
-        // expanded to one entry per package.
+        // If binary_mpms is not specified in the reference values, fall back to
+        // the singular binary_mpm field in both the reference values and the
+        // endorsement. The deprecated singular reference value carries no
+        // position, so it is expanded to one entry per package.
         #[allow(deprecated)]
         let (ref_values, binary_mpms) = if self.reference_values.binary_mpms.is_empty() {
             let ref_values = self
@@ -355,9 +357,9 @@ impl TransparentLayer2Policy {
             event.packages.len()
         );
 
-        // If fewer endorsements were provided than there are packages (e.g. because
-        // reference values include a Skip and the caller omitted endorsements), pad
-        // the list with empty SignedEndorsement defaults.
+        // If fewer endorsements were provided than there are packages (e.g.
+        // because reference values include a Skip and the caller omitted
+        // endorsements), pad the list with empty SignedEndorsement defaults.
         let mut binary_mpms = binary_mpms;
         if binary_mpms.len() < event.packages.len() {
             binary_mpms.resize_with(event.packages.len(), SignedEndorsement::default);
@@ -368,8 +370,8 @@ impl TransparentLayer2Policy {
             alloc::vec::Vec::with_capacity(event.packages.len());
 
         for (i, package) in event.packages.iter().enumerate() {
-            // The ordering of the endorsements must match the order of the packages in the
-            // attestation evidence.
+            // The ordering of the endorsements must match the order of the
+            // packages in the attestation evidence.
             let matching_endorsement = &binary_mpms[i];
 
             if let Some(ref e) = matching_endorsement.endorsement {
@@ -403,8 +405,8 @@ impl TransparentLayer2Policy {
             candidates.push(accepted);
         }
 
-        // Each reference value entry may be consumed by at most one package, so a
-        // `Skip` entry cannot satisfy several packages at once.
+        // Each reference value entry may be consumed by at most one package, so
+        // a `Skip` entry cannot satisfy several packages at once.
         let assignment = match_packages_to_ref_values(&candidates, ref_values.len())
             .context("packages could not be matched one-to-one with reference values")?;
 
@@ -450,8 +452,9 @@ impl Policy<[u8]> for TransparentLayer2Policy {
 
         let endorsement = endorsement.unwrap_or_default();
 
-        // If binary_mpms is not specified in the reference values, fall back to the
-        // singular binary_mpm field in both the reference values and the endorsement.
+        // If binary_mpms is not specified in the reference values, fall back to
+        // the singular binary_mpm field in both the reference values and the
+        // endorsement.
         #[allow(deprecated)]
         let (ref_values, binary_mpms) = if self.reference_values.binary_mpms.is_empty() {
             let ref_values = self
@@ -473,9 +476,9 @@ impl Policy<[u8]> for TransparentLayer2Policy {
             event.packages.len()
         );
 
-        // If fewer endorsements were provided than there are packages (e.g. because
-        // reference values include a Skip and the caller omitted endorsements), pad
-        // the list with empty SignedEndorsement defaults.
+        // If fewer endorsements were provided than there are packages (e.g.
+        // because reference values include a Skip and the caller omitted
+        // endorsements), pad the list with empty SignedEndorsement defaults.
         let mut binary_mpms = binary_mpms;
         if binary_mpms.len() < event.packages.len() {
             binary_mpms.resize_with(event.packages.len(), SignedEndorsement::default);
@@ -487,8 +490,8 @@ impl Policy<[u8]> for TransparentLayer2Policy {
             alloc::vec::Vec::new();
 
         for (i, package) in event.packages.iter().enumerate() {
-            // The ordering of the endorsements must match the order of the packages in the
-            // attestation evidence.
+            // The ordering of the endorsements must match the order of the
+            // packages in the attestation evidence.
             let matching_endorsement = &binary_mpms[i];
 
             if let Some(ref e) = matching_endorsement.endorsement {
@@ -858,8 +861,8 @@ mod tests {
         };
         let endorsement_variant: Variant = kernel_endorsement.into();
 
-        // kernel_cmd_line_text is Skip because transparent measurements provide a
-        // digest, not the raw command line.
+        // kernel_cmd_line_text is Skip because transparent measurements provide
+        // a digest, not the raw command line.
         let skip_trv = TextReferenceValue { r#type: Some(TrvType::Skip(SkipVerification {})) };
         let reference_values = KernelLayerReferenceValues {
             kernel: Some(test_util::kernel_binary_reference_value_for_endorser_pk(public_key)),
@@ -998,7 +1001,8 @@ mod tests {
         let result = policy.verify(verify_time, &evidence, &endorsement_variant);
 
         let result = result.expect("verification should succeed");
-        // Intersection: max(not_before) = 2025-09-15, min(not_after) = 2025-11-01.
+        // Intersection: max(not_before) = 2025-09-15, min(not_after) =
+        // 2025-11-01.
         let expected_validity = make_expected_validity(userspace_not_before, userspace_not_after);
         assert_eq!(get_validity(&result), Some(&expected_validity));
     }
@@ -1185,7 +1189,8 @@ mod tests {
 
         let layer2_endorsement = CbLayer2TransparentEndorsement {
             binary_mpm: None,
-            // The second endorsement is duplicate, so it won't match "unendorsed/2.0"
+            // The second endorsement is duplicate, so it won't match
+            // "unendorsed/2.0"
             binary_mpms: vec![binary_mpm_signed.clone(), binary_mpm_signed],
         };
         let endorsement_variant: Variant = layer2_endorsement.into();
@@ -1244,8 +1249,8 @@ mod tests {
             &event,
         );
 
-        // binary_mpms is set in the endorsement; binary_mpm is also set but will
-        // be ignored because binary_mpms takes precedence.
+        // binary_mpms is set in the endorsement; binary_mpm is also set but
+        // will be ignored because binary_mpms takes precedence.
         let layer2_endorsement = CbLayer2TransparentEndorsement {
             binary_mpm: Some(binary_mpm_signed.clone()),
             binary_mpms: vec![binary_mpm_signed],
@@ -1319,10 +1324,11 @@ mod tests {
         };
         let endorsement_variant: Variant = layer2_endorsement.into();
 
-        // ref_values.binary_mpms has one entry (Skip), so the binary_mpms path is
-        // taken. The endorsement's binary_mpms is empty, but because the ref value
-        // is Skip the missing endorsement is padded with a default and verification
-        // succeeds—the binary_mpm endorsement field is still ignored.
+        // ref_values.binary_mpms has one entry (Skip), so the binary_mpms path
+        // is taken. The endorsement's binary_mpms is empty, but because the ref
+        // value is Skip the missing endorsement is padded with a default and
+        // verification succeeds—the binary_mpm endorsement field is still
+        // ignored.
         let reference_values = CbLayer2TransparentReferenceValues {
             binary_mpm: None,
             binary_mpms: vec![MpmReferenceValue {
@@ -1652,7 +1658,8 @@ mod tests {
             "type.googleapis.com/oak.attestation.v1.Stage0TransparentMeasurements",
             &Stage0TransparentMeasurements::default(),
         );
-        // Set tag to tdxRootTransparent while keeping Stage0TransparentMeasurements.
+        // Set tag to tdxRootTransparent while keeping
+        // Stage0TransparentMeasurements.
         let mut event = Event::decode(evidence.as_slice()).unwrap();
         event.tag = "tdxRootTransparent".to_string();
 
@@ -1676,7 +1683,8 @@ mod tests {
         let err = policy.verify(TEST_TIME, &proto_bytes_evidence, &Variant::default()).unwrap_err();
         assert!(format!("{err:#}").contains("expected empty payload"), "unexpected error: {err:#}");
 
-        // Trailing garbage inside Any.value must be rejected by protobuf decoding.
+        // Trailing garbage inside Any.value must be rejected by protobuf
+        // decoding.
         let garbage_evidence =
             make_tdx_root_transparent_event("tdxRootTransparent", EMPTY_TYPE_URL, vec![0xff]);
         let err = policy.verify(TEST_TIME, &garbage_evidence, &Variant::default()).unwrap_err();

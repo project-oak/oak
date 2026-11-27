@@ -85,8 +85,8 @@ fn debug_print_td_mailbox() {
     serial::debug!("ADDR_OF_TD_MAILBOX: ", addr_of!(TD_MAILBOX) as u64);
     // Safety: TD_MAILBOX_START points to valid TEMPMEM memory as defined
     // in layout.ld. The VMM allocates this temporary memory for us.
-    // Safe because we are only reading the first 16 bytes out of TD_MAILBOX_SIZE
-    // (4k).
+    // Safe because we are only reading the first 16 bytes out of
+    // TD_MAILBOX_SIZE (4k).
     serial::debug!("TD_MAILBOX FIRST QUAD (is_address_set): ", unsafe {
         *(addr_of!(TD_MAILBOX) as *const u64)
     });
@@ -160,10 +160,10 @@ fn accept_tdx_memory(e820_table: &[oak_linux_boot_params::BootE820Entry]) {
     let mut page_tables = init_tdx_page_tables();
     let min_addr = 0xA0000;
 
-    // SECURITY: The stage0 firmware ROM (the BFV) is mapped just below 4 GiB and
-    // was added as MAPPED private memory by TDH.MEM.PAGE.ADD during TD build. A
-    // malicious hypervisor must not be able to make us "accept" it as RAM via the
-    // unmeasured TD HOB and hand it to the kernel.
+    // SECURITY: The stage0 firmware ROM (the BFV) is mapped just below 4 GiB
+    // and was added as MAPPED private memory by TDH.MEM.PAGE.ADD during TD
+    // build. A malicious hypervisor must not be able to make us "accept" it as
+    // RAM via the unmeasured TD HOB and hand it to the kernel.
     // TODO: b/360256588 - use TD-HoB to replace the e820_table here
     for entry in e820_table {
         if entry.entry_type() != Some(E820EntryType::RAM) || entry.addr() < min_addr {
@@ -173,9 +173,10 @@ fn accept_tdx_memory(e820_table: &[oak_linux_boot_params::BootE820Entry]) {
         let end = entry.addr().checked_add(entry.size()).unwrap_or_else(|| {
             panic!("invalid E820 RAM entry [{:#x}, +{:#x})", entry.addr(), entry.size())
         });
-        // Defense-in-depth: refuse to accept memory that overlaps the firmware ROM
-        // window. The ALREADY_ACCEPTED panic in accept_memory.rs is the primary
-        // mitigation; this check makes the attack fail before any TDCALL is issued.
+        // Defense-in-depth: refuse to accept memory that overlaps the firmware
+        // ROM window. The ALREADY_ACCEPTED panic in accept_memory.rs is the
+        // primary mitigation; this check makes the attack fail before any
+        // TDCALL is issued.
         if (entry.addr() as u64) < oak_stage0::FIRMWARE_ROM_GUARD.end
             && (end as u64) > oak_stage0::FIRMWARE_ROM_GUARD.start
         {
@@ -220,7 +221,8 @@ fn accept_tdx_memory(e820_table: &[oak_linux_boot_params::BootE820Entry]) {
 fn handle_legacy_memory(e820_table: &[oak_linux_boot_params::BootE820Entry]) {
     // Locate the legacy range [0xC_0000, 0x10_0000) (option ROM area and SMBIOS
     // range) in the E820 table.
-    // Unwrap() will panic if entry not found with expected start, size, and type.
+    // Unwrap() will panic if entry not found with expected start, size, and
+    // type.
     let legacy_range_entry = e820_table
         .iter()
         .find(|entry| {
@@ -230,9 +232,9 @@ fn handle_legacy_memory(e820_table: &[oak_linux_boot_params::BootE820Entry]) {
         })
         .expect("couldn't find legacy memory range");
 
-    // Accept the legacy range since legacy code may scan it even if the range is
-    // marked as reserved: the SMBIOS entry point table search, and Linux's iBFT
-    // search, which reads 0xC0000 onwards.
+    // Accept the legacy range since legacy code may scan it even if the range
+    // is marked as reserved: the SMBIOS entry point table search, and Linux's
+    // iBFT search, which reads 0xC0000 onwards.
     let range = PhysFrame::<Size4KiB>::range(
         PhysFrame::from_start_address(PhysAddr::new(legacy_range_entry.addr() as u64)).unwrap(),
         PhysFrame::from_start_address(PhysAddr::new(
@@ -308,8 +310,8 @@ impl Platform for Tdx {
 
     fn change_frame_state(frame: PhysFrame<Size4KiB>, state: PageAssignment) {
         let range = PhysFrame::range(frame, frame + 1);
-        // Safety: mapping a GPA is safe if the caller maps it correctly in the page
-        // tables.
+        // Safety: mapping a GPA is safe if the caller maps it correctly in the
+        // page tables.
         unsafe {
             map_gpa(range, state).expect("mapping GPA");
         }
@@ -322,8 +324,8 @@ impl Platform for Tdx {
     }
 
     fn revalidate_page(page: Page<Size4KiB>) {
-        // In stage0 we use identity mapping, so the page's virtual start address
-        // corresponds directly to a physical frame at the same address.
+        // In stage0 we use identity mapping, so the page's virtual start
+        // address corresponds directly to a physical frame at the same address.
         let frame =
             PhysFrame::<Size4KiB>::from_start_address(PhysAddr::new(page.start_address().as_u64()))
                 .unwrap();
@@ -343,8 +345,9 @@ impl Platform for Tdx {
     }
 
     fn init_memory_encryption() -> bool {
-        // Safety: we use the correct shared bit location that was set by the bootstrap
-        // assembly. All the relevant pages tables are updated after this is set.
+        // Safety: we use the correct shared bit location that was set by the
+        // bootstrap assembly. All the relevant pages tables are updated after
+        // this is set.
         unsafe {
             enable_memory_encryption(MemoryEncryptionConfiguration::SharedBit(
                 get_tdx_shared_bit() as u8,
@@ -385,13 +388,14 @@ impl FirmwarePlatform for Tdx {
     }
 
     fn finalize_acpi_tables(tables: &mut AcpiTables) -> Result<(), &'static str> {
-        // In TDX, we need add a MultiprocessorWakeupStructure (ACPI specification table
-        // 5.43) entry with the OS Mailbox Address to the MADT table. If
-        // the MADT is not the last structure, then we need to move it down so
-        // that it is the last one, where it has space to grow.
+        // In TDX, we need add a MultiprocessorWakeupStructure (ACPI
+        // specification table 5.43) entry with the OS Mailbox Address to the
+        // MADT table. If the MADT is not the last structure, then we need to
+        // move it down so that it is the last one, where it has space to grow.
 
-        // We assume that TD_MAILBOX has been initialized by `initialize_platform`.
-        // Safety: Only BSP writes to mailbox and uses atomics.
+        // We assume that TD_MAILBOX has been initialized by
+        // `initialize_platform`. Safety: Only BSP writes to mailbox and uses
+        // atomics.
         let os_mailbox_address = unsafe {
             TD_MAILBOX
                 .get_os_mailbox_address()
@@ -401,8 +405,8 @@ impl FirmwarePlatform for Tdx {
         let mut new_madt_buf = None;
         if let Some(madt) = tables.try_find_table_mut::<Madt>()? {
             info!("Finalize ACPI: Found a MADT in RSDT/XSDT.");
-            // Safety: The header is in the ACPI memory range, guaranteed by `AcpiTables`,
-            // so it's safe to attempt this transmute.
+            // Safety: The header is in the ACPI memory range, guaranteed by
+            // `AcpiTables`, so it's safe to attempt this transmute.
             let old_madt_addr = VirtAddr::from_ptr(madt.as_bytes().as_ptr());
             info!("Finalize ACPI: Found a MADT at {:?}", madt.as_bytes().as_ptr_range());
             let new_madt = set_or_append_mp_wakeup(madt, os_mailbox_address)?;
@@ -410,14 +414,15 @@ impl FirmwarePlatform for Tdx {
             if let Some(new_madt) = new_madt {
                 // MADT was relocated
                 //
-                // Safety: This is bit of a hack. Ideally we'd use something like
-                // `IntoBytes::as_mut_bytes()` for this, but `Madt` is not `FromBytes` (it's
-                // `TryFromBytes`, because of the header). Zerocopy insists on `FromBytes`, as
-                // that's a way to guarantee that even if you change something in the raw byte
-                // buffer, the `Madt` stays valid.
+                // Safety: This is bit of a hack. Ideally we'd use something
+                // like `IntoBytes::as_mut_bytes()` for this, but `Madt` is not
+                // `FromBytes` (it's `TryFromBytes`, because of the header).
+                // Zerocopy insists on `FromBytes`, as that's a way to guarantee
+                // that even if you change something in the raw byte buffer, the
+                // `Madt` stays valid.
                 //
-                // Our situation here is different: we won't treat `new_madt` as a `Madt` after
-                // this, so changing the buffer is okay.
+                // Our situation here is different: we won't treat `new_madt` as
+                // a `Madt` after this, so changing the buffer is okay.
                 new_madt_buf = Some((old_madt_addr, unsafe {
                     core::slice::from_raw_parts_mut(
                         new_madt as *mut _ as *mut u8,

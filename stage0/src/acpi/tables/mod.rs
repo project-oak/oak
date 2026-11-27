@@ -212,7 +212,8 @@ impl Display for DescriptionHeader<[u8; 4]> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_fmt(format_args!(
             "Entry {} ({:#x}-{:#x}): {:?}",
-            // Per the ACPI spec, the signature is in ASCII, which is always valid UTF-8.
+            // Per the ACPI spec, the signature is in ASCII, which is always
+            // valid UTF-8.
             core::str::from_utf8(&self.signature)
                 .expect("invalid ACPI table signature; not valid UTF-8"),
             self.addr_range().start,
@@ -498,12 +499,13 @@ mod tests {
         let rsdt = rsdt.as_bytes().to_vec();
 
         // This bypasses the normal allocation methods completely as we need to
-        // guarantee that the RSDT lands somewhere in the 32-bit address space. This
-        // can't be guaranteed using the normal Rust mechanics, so we need to use the
-        // underlying libc code to mmap us a chunk of memory with a 32-bit pointer.
+        // guarantee that the RSDT lands somewhere in the 32-bit address space.
+        // This can't be guaranteed using the normal Rust mechanics, so we need
+        // to use the underlying libc code to mmap us a chunk of memory with a
+        // 32-bit pointer.
         let rsdt = {
-            // Safety: mmap allocates us a new chunk of anonymous memory that was previously
-            // unused.
+            // Safety: mmap allocates us a new chunk of anonymous memory that
+            // was previously unused.
             let raw_ptr = unsafe {
                 libc::mmap(
                     std::ptr::null_mut(),

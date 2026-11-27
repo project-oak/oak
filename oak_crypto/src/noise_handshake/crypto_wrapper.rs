@@ -183,8 +183,8 @@ pub fn p256_scalar_mult(
     let point = p256::EncodedPoint::from_bytes(point).map_err(|_| ())?;
     let affine_point = p256::AffinePoint::from_encoded_point(&point);
     if !bool::from(affine_point.is_some()) {
-        // The peer's point is considered public input and so we don't need to work in
-        // constant time.
+        // The peer's point is considered public input and so we don't need to
+        // work in constant time.
         return Err(());
     }
     // unwrap: `is_some` checked just above.

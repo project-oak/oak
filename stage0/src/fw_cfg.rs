@@ -173,16 +173,16 @@ impl<P: crate::Platform> FwCfg<P> {
             selector: port_factory.new_writer(FWCFG_PORT_SELECTOR),
             data: port_factory.new_reader(FWCFG_PORT_DATA),
             dma_high: port_factory.new_writer(FWCFG_PORT_DMA),
-            // The DMA address must be big-endian encoded, so the low address is 4 bytes further
-            // than the high address.
+            // The DMA address must be big-endian encoded, so the low address is
+            // 4 bytes further than the high address.
             dma_low: port_factory.new_writer(FWCFG_PORT_DMA + 4),
             dma_buf: Shared::new_in(DmaBuffer::default(), alloc),
             dma_access: Shared::new_in(FwCfgDmaAccess::default(), alloc),
             dma_enabled: false,
         };
 
-        // Make sure the fw_cfg device is available. If the device is not available,
-        // writing and reading to I/O ports is undefined behaviour.
+        // Make sure the fw_cfg device is available. If the device is not
+        // available, writing and reading to I/O ports is undefined behaviour.
         fwcfg.write_selector(FwCfgItems::Signature as u16)?;
         let mut signature = [0u8; SIGNATURE.len()];
         fwcfg.read(&mut signature)?;
@@ -215,8 +215,8 @@ impl<P: crate::Platform> FwCfg<P> {
     pub unsafe fn dir(&mut self) -> impl Iterator<Item = DirEntry> + '_ {
         self.write_selector(FwCfgItems::FileDir as u16).unwrap();
 
-        // We don't represent FwCfgFiles as a struct, as you can't do that in safe Rust.
-        // Therefore, read fields individually.
+        // We don't represent FwCfgFiles as a struct, as you can't do that in
+        // safe Rust. Therefore, read fields individually.
         let count = {
             let mut buf = [0u8; 4];
             self.read(&mut buf).unwrap();
@@ -398,8 +398,8 @@ impl<P: crate::Platform> FwCfg<P> {
 
     fn read_buf(&mut self, buf: &mut [u8]) -> Result<(), &'static str> {
         for i in buf {
-            // Safety: We make sure that the device is available in `new()`, so reading from
-            // the port is safe.
+            // Safety: We make sure that the device is available in `new()`, so
+            // reading from the port is safe.
             *i = unsafe { self.data.try_read() }?;
         }
         Ok(())
@@ -422,28 +422,28 @@ impl<P: crate::Platform> FwCfg<P> {
         // We always use an identity mapping. We use the shared DMA buffer as a
         // bounce-buffer to account for potential memory encryption.
         let address = PhysAddr::new(self.dma_buf.data.as_ptr() as usize as u64);
-        // The length of the buffer will always fit in 32 bits, since we only map the
-        // first 1GiB of physical memory to virtual memory.
+        // The length of the buffer will always fit in 32 bits, since we only
+        // map the first 1GiB of physical memory to virtual memory.
         let length = chunk.len() as u32;
         *self.dma_access = FwCfgDmaAccess::new(ControlFlags::READ, length, address);
         let dma_access_address = self.dma_access.as_ref() as *const _ as usize as u64;
         let dma_low = (dma_access_address & 0xFFFFFFFF) as u32;
         let dma_high = (dma_access_address >> 32) as u32;
-        // The DMA address halves must be written in big endian format, and the high
-        // half must be written before the low half.
-        // Safety: We make sure that the device is available in `new()`, so writing to
-        // the ports is safe.
+        // The DMA address halves must be written in big endian format, and the
+        // high half must be written before the low half.
+        // Safety: We make sure that the device is available in `new()`, so
+        // writing to the ports is safe.
         unsafe {
             self.dma_high.try_write(dma_high.to_be())?;
             self.dma_low.try_write(dma_low.to_be())?;
         }
 
-        // Memory fence to make sure that the DMA operation is complete before we read
-        // the result.
+        // Memory fence to make sure that the DMA operation is complete before
+        // we read the result.
         core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
 
-        // The control field will be cleared if the DMA operation is complete and
-        // successful.
+        // The control field will be cleared if the DMA operation is complete
+        // and successful.
         if self.dma_access.control != 0 {
             Err("fw_cfg DMA failed")
         } else {
@@ -521,7 +521,8 @@ pub struct FwCfgDmaAccess {
     control: u32,
     length: u32,
     address: u64,
-    // Eat up the rest of the memory to ensure we're the only data structure on this page.
+    // Eat up the rest of the memory to ensure we're the only data structure on
+    // this page.
     padding: [u8; 4080],
 }
 static_assertions::assert_eq_size!(FwCfgDmaAccess, [u8; Size4KiB::SIZE as usize]);
@@ -534,7 +535,8 @@ impl Default for FwCfgDmaAccess {
 
 impl FwCfgDmaAccess {
     const fn new(flags: ControlFlags, length: u32, address: PhysAddr) -> Self {
-        // All the values in this structure is expected to be big endian encoded.
+        // All the values in this structure is expected to be big endian
+        // encoded.
         FwCfgDmaAccess {
             control: flags.bits().to_be(),
             length: length.to_be(),

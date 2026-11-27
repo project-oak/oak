@@ -45,9 +45,9 @@ pub fn try_load_initial_ram_disk<P: crate::Platform>(
     check_non_overlapping(address, size, kernel_info.start(), kernel_info.len())
         .expect("initial RAM disk location overlaps with the kernel");
 
-    // Safety: We already checked that the slice falls in a suitable memory range
-    // and does not overlap with the kernel. We only write to the slice and
-    // don't assume anything about its layout or alignment.
+    // Safety: We already checked that the slice falls in a suitable memory
+    // range and does not overlap with the kernel. We only write to the slice
+    // and don't assume anything about its layout or alignment.
     let buf = unsafe { slice::from_raw_parts_mut::<u8>(address.as_mut_ptr(), size) };
     let actual_size = fw_cfg.read_file(&file, buf).expect("could not read initial RAM disk");
     assert_eq!(actual_size, size, "initial RAM disk size did not match expected size");

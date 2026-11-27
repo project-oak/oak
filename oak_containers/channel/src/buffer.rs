@@ -28,7 +28,8 @@ use bytes::{Buf, Bytes};
 /// of buffers leaking into the types.
 #[derive(Clone, Default)]
 pub struct Buffer {
-    // VecDeque so that appends would be cheap; Bytes so that clone() would be (relatively) cheap.
+    // VecDeque so that appends would be cheap; Bytes so that clone() would be
+    // (relatively) cheap.
     buffers: VecDeque<Bytes>,
 
     // Current buffer for iteration.
@@ -64,8 +65,8 @@ impl Buf for Buffer {
             self.index += 1;
         }
 
-        // If we advance to remaining(), don't crash, as now the index is now past the
-        // boundary.
+        // If we advance to remaining(), don't crash, as now the index is now
+        // past the boundary.
         if self.index < self.buffers.len() {
             self.buffers[self.index].advance(cnt);
         }

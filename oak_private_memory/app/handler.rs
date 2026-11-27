@@ -634,8 +634,9 @@ impl SealedMemorySessionHandler {
                 Err(LoadDbError::Status(status)) => return Err(status),
                 Err(LoadDbError::Undecryptable(decrypt_error)) => decrypt_error,
             };
-            // A concurrent rotation may have committed between KeySync's DEK and
-            // metadata reads; re-read the stored DEK before counting a failure.
+            // A concurrent rotation may have committed between KeySync's DEK
+            // and metadata reads; re-read the stored DEK before counting a
+            // failure.
             let rotated_dek = if dek_switches < MAX_KEY_SYNC_DEK_SWITCHES {
                 let stored_dek = crate::dek::read_stored_dek(&mut db_client, &uid, &kek)
                     .await
@@ -743,7 +744,8 @@ impl SealedMemorySessionHandler {
             // Another concurrent UserRegistration may have inserted the row
             // between our initial read and this insert-only write (returning
             // ALREADY_EXISTS, or ABORTED if the row was subsequently locked).
-            // Re-read the winning row instead of failing or overwriting its DEK.
+            // Re-read the winning row instead of failing or overwriting its
+            // DEK.
             let raced_with_another_writer = err.downcast_ref::<tonic::Status>().is_some_and(|s| {
                 matches!(s.code(), tonic::Code::AlreadyExists | tonic::Code::Aborted)
             });
@@ -1035,7 +1037,8 @@ impl SealedMemorySessionHandler {
         let result = match self.admit_request() {
             Ok(()) => self.handle_request_variant(request_variant).await,
             Err(status) => {
-                // Free the decoded request right away: memory is critically low.
+                // Free the decoded request right away: memory is critically
+                // low.
                 drop(request_variant);
                 Err(status)
             }
@@ -1217,8 +1220,8 @@ async fn get_or_create_db(
         debug!("no blob for {}", uid);
     }
 
-    // This case can happen if the user is just registered, or the metadata database
-    // somehow did not exist.
+    // This case can happen if the user is just registered, or the metadata
+    // database somehow did not exist.
     // The version is empty, indicating that we can unconditionally write the
     // database.
     let config = IcingDatabaseConfig {
@@ -1517,7 +1520,8 @@ mod tests {
         assert!(memory_is_readable(&session_b, &meta_a).await);
         assert!(!memory_is_readable(&session_b, &convo_b).await);
 
-        // Closing after an aborted sync leaves no uncommitted changes to persist.
+        // Closing after an aborted sync leaves no uncommitted changes to
+        // persist.
         drop(session_b);
         assert!(!rx_b.try_recv().unwrap().database.changed());
 
@@ -1665,8 +1669,9 @@ mod tests {
         assert!(memory_is_readable(&reset_session, &concurrent_new).await);
         assert!(memory_is_readable(&reset_session, &pre_existing).await);
 
-        // Commit a follow-up write on `reset_session` so `flush_pending_blob_deletes`
-        // runs and proves the rolled-back `ResetMemory` left no stale blob deletes.
+        // Commit a follow-up write on `reset_session` so
+        // `flush_pending_blob_deletes` runs and proves the rolled-back
+        // `ResetMemory` left no stale blob deletes.
         let follow_up = add_memory(&reset_session).await;
         reset_session.sync_database_handler(fail_on_conflict_request()).await.unwrap();
 
@@ -2154,14 +2159,16 @@ mod tests {
             ..Default::default()
         };
 
-        // Registration alone leaves the session uninitialized: add_memory fails.
+        // Registration alone leaves the session uninitialized: add_memory
+        // fails.
         let error = handler
             .add_memory_handler(AddMemoryRequest { memory: Some(memory()) })
             .await
             .unwrap_err();
         assert_eq!(error.code(), tonic::Code::FailedPrecondition);
 
-        // After an explicit key sync, the session exists and add_memory succeeds.
+        // After an explicit key sync, the session exists and add_memory
+        // succeeds.
         let key_sync = handler.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
         assert_eq!(key_sync.status(), key_sync_response::Status::Success);
         let response =
@@ -2955,7 +2962,8 @@ mod tests {
         let (bad_handler, _bad_rx) = connect_handler_with_metrics(db_addr, harness.metrics.clone());
         start_session_with_changes(&bad_handler, panic_uid).await;
         let mut bad_context = bad_handler.session_context().await.take().unwrap();
-        // AES-GCM key initialization panics when the DEK length is not 32 bytes.
+        // AES-GCM key initialization panics when the DEK length is not 32
+        // bytes.
         *bad_context.dek = vec![0u8; 7];
 
         let (retry_handler, _retry_rx) =
@@ -3169,7 +3177,8 @@ mod tests {
                 (failure_series("total", "RESOURCE_EXHAUSTED"), 1),
             ])
         );
-        // `session_rejected` counts only new session rejections, not follow-up RPCs.
+        // `session_rejected` counts only new session rejections, not follow-up
+        // RPCs.
         assert_eq!(snapshot.counter_increments(&before, "session_rejected"), BTreeMap::new());
 
         // Once RAM drops back into the 80%..=90% band (85% used), the open
@@ -3433,8 +3442,8 @@ mod tests {
         let memory_id = add_tagged(&handler, "kept").await;
         handler.sync_database_handler(SyncDatabaseRequest::default()).await.unwrap();
         let stored_blobs_before = sorted_stored_blob_ids(&service).await;
-        // Let the lock lapse while the commit is in flight, so the host refuses it
-        // and the rotation has to roll back, which then fails.
+        // Let the lock lapse while the commit is in flight, so the host refuses
+        // it and the rotation has to roll back, which then fails.
         let (arrived, release) = service.hold_next_metadata_write().await;
         let lose_the_lock = async {
             arrived.await.unwrap();

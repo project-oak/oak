@@ -49,8 +49,8 @@ static_assertions::assert_eq_size!(GenericAddressStructure, [u8; 12usize]);
 #[derive(Clone, Debug, Immutable, IntoBytes, KnownLayout, TryFromBytes)]
 #[repr(C, packed)]
 pub struct FadtAcpi2 {
-    // The Revision field must be "2".."4" (the ACPI major version, with the minor version in
-    // `fadt_minor_version`.
+    // The Revision field must be "2".."4" (the ACPI major version, with the
+    // minor version in `fadt_minor_version`.
     pub header: DescriptionHeader<Signature>,
 
     // The remaining fields are a complex list of components describing
@@ -58,8 +58,8 @@ pub struct FadtAcpi2 {
     pub firmware_ctrl: u32,
     pub dsdt_address: u32,
 
-    // Reserved bits. Populated in ACPI 1.0, but removed in ACPI 2.0. Remains for compatibility
-    // only
+    // Reserved bits. Populated in ACPI 1.0, but removed in ACPI 2.0. Remains
+    // for compatibility only
     _reserved1: u8,
 
     preferred_power_management_profile: u8,
@@ -119,7 +119,8 @@ pub struct FadtAcpi2 {
 
     fadt_minor_version: u8,
 
-    // If provided, ACPI spec requires prioritizing this over the 32-bit addresses
+    // If provided, ACPI spec requires prioritizing this over the 32-bit
+    // addresses
     pub extended_firmware_control: u64,
     pub extended_dsdt_address: u64,
 
@@ -247,7 +248,8 @@ impl AcpiTable for FadtAcpi5 {
 #[derive(Immutable, IntoBytes, KnownLayout, TryFromBytes)]
 #[repr(C, packed)]
 pub struct FadtAcpi6 {
-    // The Revision field in the header must be "6", otherwise the first fields are the same.
+    // The Revision field in the header must be "6", otherwise the first fields
+    // are the same.
     fadt_acpi_5: FadtAcpi5,
 
     // ACPI 6.0 introduces the "Hypervisor Vendor Identity" field

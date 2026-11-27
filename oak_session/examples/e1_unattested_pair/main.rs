@@ -41,9 +41,9 @@ use intro_import::*;
 // each other like this. For a slightly more realistic example, see
 // unattested_pair_split.
 fn main() {
-    // Create a client session configured with non attestation, and using "NN" noise
-    // handshake. For most of the examples here we will use the NoiseNN handshake
-    // type, an unauthenticated key exchange.
+    // Create a client session configured with non attestation, and using "NN"
+    // noise handshake. For most of the examples here we will use the NoiseNN
+    // handshake type, an unauthenticated key exchange.
     let client_config_builder: SessionConfigBuilder =
         SessionConfig::builder(AttestationType::Unattested, HandshakeType::NoiseNN);
     let mut client_session = ClientSession::create(client_config_builder.build())
@@ -55,23 +55,23 @@ fn main() {
     let mut server_session = ServerSession::create(server_config_builder.build())
         .expect("Failed to create server session");
 
-    // To start the communications channel, we need to go through the initialization
-    // sequence. This includes attestation exchanges, attestation verifications,
-    // session bindings, and crypto handshakes.
+    // To start the communications channel, we need to go through the
+    // initialization sequence. This includes attestation exchanges, attestation
+    // verifications, session bindings, and crypto handshakes.
     //
     // The following sequence works for initialization sequences in any session
     // configuration.
     //
-    // Note that in most real use cases, the sender and receiver side will have a
-    // loop like this. See unattested_pair_split for a more realistic example.
+    // Note that in most real use cases, the sender and receiver side will have
+    // a loop like this. See unattested_pair_split for a more realistic example.
     while !client_session.is_open() && !server_session.is_open() {
         if !client_session.is_open() {
             // The client will send the next init request.
             let request = client_session.next_init_message().expect("Failed to get init message");
             // The server will receive the next init request
-            // A failure could occur if the client sends the wrong kind of message,
-            // for example, sending an encrypted message when the initialization
-            // sequence is still in process.
+            // A failure could occur if the client sends the wrong kind of
+            // message, for example, sending an encrypted message when the
+            // initialization sequence is still in process.
             server_session
                 .handle_init_message(request)
                 .expect("server failed to handle init request");

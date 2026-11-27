@@ -40,11 +40,12 @@ impl Mmio {
     /// The caller must ensure that the base address is the start of a valid
     /// 4KiB MMIO region.
     pub unsafe fn new(base_address: PhysAddr, size: usize) -> Self {
-        // Tehcnically we only need a chunk of virtual memory (as we remap the physical
-        // memory backing it anyway), but the easiest way how to get a chunk of virtual
-        // memory is just to allocate it using the normal mechanisms. This means there
-        // will be a chunk of physical memory sitting unmapped and unused, but that
-        // should not matter for our use case.
+        // Tehcnically we only need a chunk of virtual memory (as we remap the
+        // physical memory backing it anyway), but the easiest way how to get a
+        // chunk of virtual memory is just to allocate it using the normal
+        // mechanisms. This means there will be a chunk of physical memory
+        // sitting unmapped and unused, but that should not matter for our use
+        // case.
         let layout = Layout::from_size_align(size, Size4KiB::SIZE as usize).unwrap();
         let mmio_memory = VirtAddr::from_ptr(unsafe { alloc(layout) });
 
@@ -103,8 +104,8 @@ impl Drop for Mmio {
         tables.pt_0[self.mmio_memory.p1_index()] = self.old_pte.clone();
         flush_all();
 
-        // Safety: we've allocated the memory from the global allocator with `alloc` in
-        // `BaseMMIO::new` with the same layout.
+        // Safety: we've allocated the memory from the global allocator with
+        // `alloc` in `BaseMMIO::new` with the same layout.
         unsafe { dealloc(self.mmio_memory.as_mut_ptr(), self.layout) };
     }
 }

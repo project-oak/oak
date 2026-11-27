@@ -253,8 +253,8 @@ async fn test_certificate_rotation_works() -> Result<(), Box<dyn std::error::Err
         let _ = server2.put_tls_frame(&frame)?;
         let frame = server2.get_tls_frame()?;
 
-        // Client rejects the untrusted certificate emitted by the server's rotated
-        // session
+        // Client rejects the untrusted certificate emitted by the server's
+        // rotated session
         let result = client2.put_tls_frame(&frame);
         assert!(result.is_err(), "Client should reject the untrusted certificate");
     }
@@ -393,8 +393,8 @@ async fn test_custom_verifier_invalid_self_signed_succeeds_with_custom_ok()
         custom_cert_verifier: None,
     })?;
 
-    // Client trusts CA, so server's untrusted self-signed is rejected by standard
-    // PKI. But custom verifier returns OK.
+    // Client trusts CA, so server's untrusted self-signed is rejected by
+    // standard PKI. But custom verifier returns OK.
     let client_ctx = OakSessionTlsClientContext::create(ClientContextConfig {
         server_trust_anchor_provider: Some(utils::create_static_trust_anchor_provider(ca_cert)),
         tls_identity_provider: None,
@@ -553,7 +553,8 @@ async fn test_custom_server_name_mismatch_fails_even_when_custom_ok()
     })?;
 
     // Client expects a different server name → SAN mismatch.
-    // Even if custom verifier returns Ok(()), SAN mismatch must surface and fail.
+    // Even if custom verifier returns Ok(()), SAN mismatch must surface and
+    // fail.
     let client_ctx = OakSessionTlsClientContext::create(ClientContextConfig {
         server_trust_anchor_provider: None,
         tls_identity_provider: None,

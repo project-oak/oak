@@ -39,8 +39,8 @@ use AttestationRequestError::{InternalError, OtherError};
 /// session since it does not contain information about the user session (i.e. a
 /// nonce).
 pub fn read_confidential_space_attestation() -> Result<String, AttestationRequestError> {
-    // The path to the Confidential Space attestation token file, as documented in
-    // Google Cloud documentation[^1].
+    // The path to the Confidential Space attestation token file, as documented
+    // in Google Cloud documentation[^1].
     //
     // [^1]: https://cloud.google.com/confidential-computing/confidential-space/docs/create-customize-workloads#expired-tokens
     const CONFIDENTIAL_SPACE_ATTESTATION_TOKEN_PATH: &str =
@@ -84,8 +84,8 @@ pub fn request_attestation_token(
     let stream = UnixStream::connect(TEE_SERVER_SOCKET_PATH)
         .map_err(|e| InternalError("Failed to connect to TEE server".to_string(), e.into()))?;
 
-    // Create a JSON request body. The token type is set to "PKI" to indicate that
-    // the token is a public key infrastructure token.
+    // Create a JSON request body. The token type is set to "PKI" to indicate
+    // that the token is a public key infrastructure token.
     let request_body = serde_json::json!({
         "token_type": "PKI",
         "audience": audience,
@@ -208,7 +208,8 @@ fn http_request(
                         .map_err(|e| InternalError("Malformed chunk size".to_string(), e.into()))?;
 
                     if chunk_size == 0 {
-                        // This is the last chunk. Consume the trailing CRLF and break.
+                        // This is the last chunk. Consume the trailing CRLF and
+                        // break.
                         reader.read_line(&mut String::new()).map_err(|e| {
                             InternalError("Failed to read final CRLF".to_string(), e.into())
                         })?;

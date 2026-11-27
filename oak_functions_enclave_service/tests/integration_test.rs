@@ -195,9 +195,9 @@ fn it_should_error_on_invalid_wasm_module() {
     let response_result: Result<Vec<u8>, micro_rpc::Status> = response.into();
     log::info!("response_result: {:?}", response_result);
 
-    // The error is encrypted and sent only to the client, and should say something
-    // about the Wasm module not being valid. The error is mostly user facing,
-    // so its details may change in the future, but here we check for a
+    // The error is encrypted and sent only to the client, and should say
+    // something about the Wasm module not being valid. The error is mostly user
+    // facing, so its details may change in the future, but here we check for a
     // reasonable substring.
     assert!(response_result.is_err());
     let err = response_result.unwrap_err();
@@ -347,8 +347,8 @@ fn it_should_handle_wasm_panic() {
 
             log::debug!("response outer bytes: {:?}", response_outer_bytes);
 
-            // There is an additional layer of wrapping around the response, so we need to
-            // unwrap it.
+            // There is an additional layer of wrapping around the response, so
+            // we need to unwrap it.
             let response_inner =
                 micro_rpc::ResponseWrapper::decode(response_outer_bytes.as_slice())
                     .map_err(|err| {
@@ -381,7 +381,7 @@ fn it_should_handle_wasm_panic() {
         .into_ok()
         .expect("couldn't receive response");
 
-    // The current behaviour is that the panic is ignored and the response is the
-    // latest value written.
+    // The current behaviour is that the panic is ignored and the response is
+    // the latest value written.
     assert_eq!(request_data, echo_and_panic_response.data);
 }

@@ -62,8 +62,8 @@ pub fn encode_length_delimited_proto<T: Message>(message: &T) -> Vec<u8> {
     let len = message.encoded_len();
     let mut result = Vec::with_capacity(len + core::mem::size_of::<usize>());
     result.extend_from_slice(&len.to_le_bytes());
-    // Ok to unwrap, since this will only panic if the vec doesn't have sufficient
-    // capacity.
+    // Ok to unwrap, since this will only panic if the vec doesn't have
+    // sufficient capacity.
     message.encode(&mut result).unwrap();
     result
 }

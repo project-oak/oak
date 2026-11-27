@@ -81,8 +81,8 @@ pub struct InstanceSessionBinder {
 
 impl InstanceSessionBinder {
     pub fn create() -> anyhow::Result<Self> {
-        // TODO: b/368030563 - Add a separate session binding key and use it instead
-        // of signing key.
+        // TODO: b/368030563 - Add a separate session binding key and use it
+        // instead of signing key.
         let signer = InstanceSigner::create().context("couldn't get binding key")?;
 
         let signature_binder = SignatureBinderBuilder::default()

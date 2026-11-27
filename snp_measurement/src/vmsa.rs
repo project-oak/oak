@@ -43,7 +43,8 @@ pub fn get_boot_vmsa(cpu_family: u8, cpu_model: u8, cpu_stepping: u8, qemu: bool
         result.vmsa.mxcsr = 0x1f80;
         result.vmsa.x87_fcw = 0x37f;
     } else {
-        // We expect a slightly different initial state for g_pat when not using QEMU.
+        // We expect a slightly different initial state for g_pat when not using
+        // QEMU.
         result.vmsa.g_pat = 0x00070106;
     }
     result.vmsa.sev_features = 0x00000001;

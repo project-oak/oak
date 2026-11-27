@@ -61,7 +61,8 @@ impl MemoryBlobStore {
 
         let mut new_blob_ids = Vec::with_capacity(memories.len());
         let mut ciphertext_bytes = 0;
-        // Group by coarsened expiration since WriteDataBlobs takes one TTL per batch.
+        // Group by coarsened expiration since WriteDataBlobs takes one TTL per
+        // batch.
         let mut by_expiration: BTreeMap<(i64, i32), (Timestamp, Vec<DataBlob>)> = BTreeMap::new();
         for memory in &memories {
             let Some(memory) = memory else {

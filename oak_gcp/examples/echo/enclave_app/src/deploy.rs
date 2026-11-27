@@ -92,9 +92,9 @@ fn main() -> Result<()> {
     }
 
     if let Some(cosign_key_path) = &args.cosign_key {
-        // If the path does not have a scheme, like gcpkms://, assume it's a local file.
-        // Local files can be password protected, so we check for that and ask for the
-        // password if necessary.
+        // If the path does not have a scheme, like gcpkms://, assume it's a
+        // local file. Local files can be password protected, so we check for
+        // that and ask for the password if necessary.
         if !cosign_key_path.contains("://") {
             let key_content = std::fs::read_to_string(cosign_key_path)?;
             if key_content.contains("ENCRYPTED") && std::env::var("COSIGN_PASSWORD").is_err() {

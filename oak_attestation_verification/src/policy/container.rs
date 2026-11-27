@@ -128,7 +128,8 @@ mod tests {
         let event = &d.evidence.event_log.as_ref().unwrap().encoded_events[CONTAINER_EVENT_INDEX];
         let endorsement = &d.endorsements.events[CONTAINER_EVENT_INDEX];
         let ref_values = get_oc_reference_values(&d.reference_values);
-        // TODO: b/382550581 - Container reference values currently skip verification.
+        // TODO: b/382550581 - Container reference values currently skip
+        // verification.
         let policy = ContainerPolicy::new(ref_values.container_layer.as_ref().unwrap());
 
         let result = policy.verify(d.make_valid_time(), event, endorsement);

@@ -750,7 +750,8 @@ impl TryFrom<&[u8]> for ArtifactDigestSha2_256 {
 }
 
 impl OakDigestDisplay for ArtifactDigestSha2_256 {
-    // # TODO: b/335458726 - Stop permitting unexported code once mod is completed.
+    // # TODO: b/335458726 - Stop permitting unexported code once mod is
+    // completed.
     #[allow(dead_code)]
     fn provenance_link(&self) -> String {
         format!("https://search.sigstore.dev/?hash={}", hex::encode(self.0))

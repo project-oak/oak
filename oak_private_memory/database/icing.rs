@@ -207,12 +207,14 @@ enum RemovalKind {
 /// in-memory metadata database, but not yet committed to durable storage.
 #[allow(dead_code)]
 enum MutationOperation {
-    // No action for this one, it just indicates that the database was newly created.
+    // No action for this one, it just indicates that the database was newly
+    // created.
     Create,
 
     // A memory was added (or upserted). The content blob will have been written
-    // separately; this operation contains the metadata and associated views that
-    // need to be re-written to a new database version on version conflicts.
+    // separately; this operation contains the metadata and associated views
+    // that need to be re-written to a new database version on version
+    // conflicts.
     AddMemory {
         metadata: PendingMetadata,
         views: Vec<PendingLlmViewMetadata>,
@@ -224,10 +226,11 @@ enum MutationOperation {
 
     // The item with the given ID was removed. The associated blob ID is
     // recorded so that the external blob soft-delete can be deferred until
-    // after the Icing index has been successfully persisted (crash consistency).
-    // Note that exact operation timing is not maintained. So if another session
-    // wrote this ID later than the remove occurred, but wrote its metadatabase
-    // back earlier, this remove would still result in removing the item.
+    // after the Icing index has been successfully persisted (crash
+    // consistency). Note that exact operation timing is not maintained. So if
+    // another session wrote this ID later than the remove occurred, but wrote
+    // its metadatabase back earlier, this remove would still result in removing
+    // the item.
     Remove {
         memory_id: MemoryId,
         blob_id: BlobId,
@@ -271,7 +274,8 @@ impl PendingMetadata {
                 .saturating_mul(1000)
                 .saturating_add(i64::from(created_timestamp.nanos) / 1_000_000);
             let timestamp_ms = std::cmp::max(0, timestamp_ms) as u64;
-            // Set the document's creation timestamp for Icing's CreationTimestamp ranking
+            // Set the document's creation timestamp for Icing's
+            // CreationTimestamp ranking
             document_builder.set_creation_timestamp_ms(timestamp_ms);
             document_builder.add_int64_property(
                 CREATED_TIMESTAMP_NAME.as_bytes(),
@@ -1034,13 +1038,14 @@ impl IcingMetaDatabase {
     }
 
     // Adds a new memory to the cache.
-    // The generated metadata is returned so that it can be re-applied if needed.
+    // The generated metadata is returned so that it can be re-applied if
+    // needed.
     pub fn add_memory(&mut self, memory: &Memory, blob_id: BlobId) -> anyhow::Result<()> {
         let old_blob_id = self.get_blob_id_by_memory_id_point_lookup(&memory.id)?;
         // Check if the memory already exists.
         if old_blob_id.is_some() {
-            // The memory already exists with a different blob id, so we need to delete it
-            // to clear the views before adding it again.
+            // The memory already exists with a different blob id, so we need to
+            // delete it to clear the views before adding it again.
             self.delete_memories_with_kind(
                 [memory.id.clone()].as_ref(),
                 RemovalKind::UpsertCleanup,
@@ -1905,8 +1910,8 @@ impl IcingMetaDatabase {
                 icing::scoring_spec_proto::ranking_strategy::Code::AdvancedScoringExpression.into(),
             ),
             // We take the max of embedding scores and (creation time - 1e20).
-            // Since embedding scores are in the range 0-1, this ensures any memory
-            // with embeddings will be ranked above any memory without.
+            // Since embedding scores are in the range 0-1, this ensures any
+            // memory with embeddings will be ranked above any memory without.
             advanced_scoring_expression: Some(
                 "maxOrDefault(this.childrenRankingSignals(), this.creationTimestamp() - 1e20)"
                     .to_string(),
@@ -1987,9 +1992,10 @@ impl IcingMetaDatabase {
             rank_by: Some(
                 icing::scoring_spec_proto::ranking_strategy::Code::AdvancedScoringExpression.into(),
             ),
-            // Take the max of text view relevance scores and (creation time - 1e20).
-            // Since relevance scores are non-negative, this ensures any memory with
-            // a matching text view is ranked above any memory without.
+            // Take the max of text view relevance scores and (creation time -
+            // 1e20). Since relevance scores are non-negative, this ensures any
+            // memory with a matching text view is ranked above any memory
+            // without.
             advanced_scoring_expression: Some(
                 "maxOrDefault(this.childrenRankingSignals(), this.creationTimestamp() - 1e20)"
                     .to_string(),
@@ -2490,12 +2496,13 @@ impl IcingMetaDatabase {
                 }
                 MutationOperation::Remove { memory_id, blob_id, kind } => {
                     // Opportunistic TTL cleanup must not delete a memory whose
-                    // blob changed in `new_db` (e.g., concurrent TTL extension).
+                    // blob changed in `new_db` (e.g., concurrent TTL
+                    // extension).
                     if *kind == RemovalKind::ExpiredCleanup {
                         match new_db.get_blob_id_by_memory_id_point_lookup(memory_id) {
                             Ok(Some(head_blob_id)) if head_blob_id == *blob_id => new_db
                                 .delete_memories_with_kind(
-                                    &[memory_id.to_string()],
+                                    std::slice::from_ref(memory_id),
                                     RemovalKind::ExpiredCleanup,
                                 )
                                 .map(|_| ()),
@@ -2508,7 +2515,7 @@ impl IcingMetaDatabase {
                         // correct blob_id is recorded. If it's already gone, it
                         // is silently skipped.
                         new_db
-                            .delete_memories_with_kind(&[memory_id.to_string()], *kind)
+                            .delete_memories_with_kind(std::slice::from_ref(memory_id), *kind)
                             .map(|_| ())
                     }
                 }
@@ -2537,8 +2544,9 @@ impl IcingMetaDatabase {
             MutationOperation::Reset => {
                 // Check if any documents exist in the remote index prior to the
                 // Reset. If count > 0, it means a concurrent session
-                // created/held memories on the remote head (`Database::reset_memory`
-                // clears local additions before calling `IcingMetaDatabase::reset`).
+                // created/held memories on the remote head
+                // (`Database::reset_memory` clears local additions before
+                // calling `IcingMetaDatabase::reset`).
                 if self.count_documents_by_schema(SCHEMA_NAME)? > 0 {
                     return Ok(Some(WriteConflict::new(
                         "memories were concurrently created before reset",
@@ -3264,8 +3272,8 @@ mod tests {
         // First concurrent changer is "written back" first.
         let db2_exported = db2.export().expect("Failed to export db 2").encode_to_vec();
 
-        // When db3 writeback detects that it needs a fresher copy, it will import with
-        // its own changes.
+        // When db3 writeback detects that it needs a fresher copy, it will
+        // import with its own changes.
         let (db3_prime, outcome) = IcingMetaDatabase::import_with_changes(
             tempdir(),
             db2_exported.as_slice(),
@@ -3416,8 +3424,9 @@ mod tests {
         db2.delete_memories(std::slice::from_ref(&mid_b))?;
         let (_mid_e, bid_e) = add_test_memory(&mut db2, "E");
 
-        // Second concurrent changer import and first changer removes B and C, add F
-        // The remove will be redundant, but should not cause error or failures.
+        // Second concurrent changer import and first changer removes B and C,
+        // add F The remove will be redundant, but should not cause error or
+        // failures.
         let mut db3 = IcingMetaDatabase::import(db1_exported.as_slice(), test_config())?;
         db3.delete_memories(&[mid_b.clone(), mid_c.clone()])?;
         let (_mid_f, bid_f) = add_test_memory(&mut db3, "F");
@@ -3425,8 +3434,8 @@ mod tests {
         // First concurrent changer is "written back" first.
         let db2_exported = db2.export().expect("Failed to export db 2").encode_to_vec();
 
-        // When db3 writeback detects that it needs a fresher copy, it will import with
-        // its own changes.
+        // When db3 writeback detects that it needs a fresher copy, it will
+        // import with its own changes.
         let (db3_prime, outcome) = IcingMetaDatabase::import_with_changes(
             tempdir(),
             db2_exported.as_slice(),
@@ -3512,8 +3521,8 @@ mod tests {
         db2.add_memory(&mem_a, bid_a.clone())?;
         let db2_exported = db2.export().expect("Failed to export db 2").encode_to_vec();
 
-        // Second concurrent changer also adds memory with name "shared_name" but
-        // different ID
+        // Second concurrent changer also adds memory with name "shared_name"
+        // but different ID
         let mut db3 = IcingMetaDatabase::import(db1_exported.as_slice(), test_config())?;
         let mem_b = Memory {
             id: "B".to_string(),
@@ -3533,8 +3542,8 @@ mod tests {
         )?;
         assert_eq!(outcome, Ok(0));
 
-        // The memory from db3 (bid_b) should have overwritten the one from db2 (bid_a)
-        // So only bid_b should be present for the tag.
+        // The memory from db3 (bid_b) should have overwritten the one from db2
+        // (bid_a) So only bid_b should be present for the tag.
         assert_that!(
             db3_prime.get_memories_by_tag("tag", 10, PageToken::Start),
             ok((elements_are![eq(bid_b.as_str())], eq(&PageToken::Start),))
@@ -3566,8 +3575,8 @@ mod tests {
         let mut db3 = IcingMetaDatabase::import(db1_exported.as_slice(), test_config())?;
         let _ = db3.reset();
 
-        // When db3 writeback detects that it needs a fresher copy, it will import with
-        // its own changes.
+        // When db3 writeback detects that it needs a fresher copy, it will
+        // import with its own changes.
         let (db3_prime, outcome) = IcingMetaDatabase::import_with_changes(
             tempdir(),
             db2_exported.as_slice(),
@@ -4433,7 +4442,8 @@ mod tests {
             )?;
         }
 
-        // Wrap in Arc<RwLock> — readers take read lock, writer takes write lock.
+        // Wrap in Arc<RwLock> — readers take read lock, writer takes write
+        // lock.
         let db = std::sync::Arc::new(std::sync::RwLock::new(db));
 
         let mut handles = Vec::new();
@@ -5478,7 +5488,8 @@ mod tests {
         let (mem_2, _) = add_test_memory(&mut base, "2");
         let base_bytes = base.export()?.encode_to_vec();
 
-        // Session deletes `mem_1` then resets while `mem_2` still exists in Head.
+        // Session deletes `mem_1` then resets while `mem_2` still exists in
+        // Head.
         let mut session = IcingMetaDatabase::import(base_bytes.as_slice(), test_config())?;
         session.delete_memories(&[mem_1])?;
         session.reset()?;

@@ -82,9 +82,9 @@ pub fn syscall_read(fd: c_int, buf: UserSpacePtr, count: c_size_t) -> c_ssize_t 
     if count == 0 {
         return 0;
     }
-    // Safety: the range is validated inside `as_bytes_mut`; the borrow lives only
-    // for this call and the calling process is paused for the duration of the
-    // syscall, so the user range is neither remapped nor aliased.
+    // Safety: the range is validated inside `as_bytes_mut`; the borrow lives
+    // only for this call and the calling process is paused for the duration of
+    // the syscall, so the user range is neither remapped nor aliased.
     let data = match unsafe { buf.as_bytes_mut(count) } {
         Some(data) => data,
         None => return Errno::EFAULT as isize,

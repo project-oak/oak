@@ -15,7 +15,6 @@
 //
 
 #![feature(iterator_try_collect)]
-#![feature(never_type)]
 
 mod attester;
 mod client;
@@ -148,8 +147,8 @@ pub async fn main<A: Attester + Serializable + 'static>(args: &Args) -> Result<(
         None
     };
 
-    // IPv6 addresses may take a moment or two to settle because of DAD, so if it
-    // fails, retry a couple of times.
+    // IPv6 addresses may take a moment or two to settle because of DAD, so if
+    // it fails, retry a couple of times.
     let mut client = new_launcher(args.launcher_addr.clone()).await.with_context(|| {
         format!("error creating the launcher client to address {}", args.launcher_addr)
     })?;
@@ -161,12 +160,12 @@ pub async fn main<A: Attester + Serializable + 'static>(args: &Args) -> Result<(
         buf
     };
 
-    // For safety we generate the DICE data for the next layer before processing the
-    // compressed system image.
+    // For safety we generate the DICE data for the next layer before processing
+    // the compressed system image.
     let system_image_event = oak_containers_attestation::create_system_layer_event(buf.clone());
     let encoded_event = system_image_event.encode_to_vec();
-    // Spawn the `extend`` operation on a separate thread to support cases where we
-    // have async attesters.
+    // Spawn the `extend`` operation on a separate thread to support cases where
+    // we have async attesters.
     let attester = tokio::runtime::Handle::current()
         .spawn_blocking(move || {
             attester.extend(&encoded_event)?;
@@ -189,15 +188,15 @@ pub async fn main<A: Attester + Serializable + 'static>(args: &Args) -> Result<(
 
     image::extract(buf, Path::new("/")).await.context("error loading the system image")?;
 
-    // If the image didn't contain a `/etc/machine-id` file, create a placeholder
-    // one that systemd will replace during startup. If you don't have that file
-    // at all, `systemd-machine-id-setup` unit will fail.
+    // If the image didn't contain a `/etc/machine-id` file, create a
+    // placeholder one that systemd will replace during startup. If you don't
+    // have that file at all, `systemd-machine-id-setup` unit will fail.
     if !Path::new("/etc/machine-id").exists() {
         fs::write("/etc/machine-id", []).context("error writing placeholder /etc/machine-id")?;
     }
 
-    // Write the DICE data to a well-known location as a length-delimited protobuf
-    // file.
+    // Write the DICE data to a well-known location as a length-delimited
+    // protobuf file.
     write_dice_data(Path::new("/oak"), &dice_data)?;
 
     // Configure eth0 down, as systemd will want to manage it itself and gets

@@ -67,6 +67,7 @@ rust_library(
         "mem",
         "mem-unaligned",
         "no_std",
+        "unmangled-names",
         "unstable",
     ],
     crate_name = "compiler_builtins",

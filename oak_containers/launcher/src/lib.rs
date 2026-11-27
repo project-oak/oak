@@ -163,10 +163,12 @@ impl Display for TrustedApplicationAddress {
 pub struct Launcher {
     vmm: qemu::Qemu,
     server: JoinHandle<Result<(), anyhow::Error>>,
-    // Endorsed Attestation Evidence consists of Attestation Evidence (initialized by the
-    // Orchestrator) and Attestation Endorsement (initialized by the Launcher).
+    // Endorsed Attestation Evidence consists of Attestation Evidence
+    // (initialized by the Orchestrator) and Attestation Endorsement
+    // (initialized by the Launcher).
     endorsed_evidence: Option<EndorsedEvidence>,
-    // Receiver that is used to get the Attestation Evidence from the server implementation.
+    // Receiver that is used to get the Attestation Evidence from the server
+    // implementation.
     evidence_receiver: Option<oneshot::Receiver<Evidence>>,
     app_ready_notifier: Option<oneshot::Receiver<()>>,
     trusted_app_channel: Channel,
@@ -223,12 +225,12 @@ impl Launcher {
 
         let trusted_app_channel = match args.communication_channel {
             ChannelType::Network => {
-                // Also get an open port for that QEMU can use for proxying requests to the
-                // server. Since we don't have a mechanism to pass this port to
-                // QEMU we have to unbind it by dropping it. There is a small
-                // window for a race condition, but since the assigned port will
-                // be random the probability of another process grabbing the
-                // port before QEMU can should be very low.
+                // Also get an open port for that QEMU can use for proxying
+                // requests to the server. Since we don't have a mechanism to
+                // pass this port to QEMU we have to unbind it by dropping it.
+                // There is a small window for a race condition, but since the
+                // assigned port will be random the probability of another
+                // process grabbing the port before QEMU can should be very low.
                 let host_proxy_port = TcpListener::bind(sockaddr).await?.local_addr()?.port();
                 Channel::Network { host_proxy_port, trusted_app_address: None }
             }
@@ -261,9 +263,10 @@ impl Launcher {
         Ok(Self {
             vmm,
             server,
-            // Attestation Evidence will be sent by the Orchestrator once generated.
-            // And after the Evidence is received it will be endorsed by the Launcher (it will
-            // provide corresponding hardware manufacturer's certificates).
+            // Attestation Evidence will be sent by the Orchestrator once
+            // generated. And after the Evidence is received it will be endorsed
+            // by the Launcher (it will provide corresponding hardware
+            // manufacturer's certificates).
             endorsed_evidence: None,
             evidence_receiver: Some(evidence_receiver),
             app_ready_notifier: Some(app_notifier_receiver),
@@ -285,8 +288,8 @@ impl Launcher {
     ) -> Result<TrustedApplicationAddress, anyhow::Error> {
         // If we haven't received a ready notification, wait for it.
         if let Some(receiver) = self.app_ready_notifier.take() {
-            // Set a timeout since we don't want to wait forever if the VM didn't start
-            // properly.
+            // Set a timeout since we don't want to wait forever if the VM
+            // didn't start properly.
             timeout(Duration::from_secs(VM_START_TIMEOUT), receiver).await??;
             match &mut self.trusted_app_channel {
                 Channel::Network { host_proxy_port, trusted_app_address } => {
@@ -311,8 +314,8 @@ impl Launcher {
         // If we haven't received an attestation evidence, wait for it.
         #[allow(deprecated)]
         if let Some(receiver) = self.evidence_receiver.take() {
-            // Set a timeout since we don't want to wait forever if the VM didn't start
-            // properly.
+            // Set a timeout since we don't want to wait forever if the VM
+            // didn't start properly.
             let evidence = timeout(Duration::from_secs(VM_START_TIMEOUT), receiver)
                 .await
                 .context("couldn't get attestation evidence before timeout")?

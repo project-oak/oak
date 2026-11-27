@@ -913,8 +913,8 @@ fn golden_attest_messages_and_tokens_assertions() -> anyhow::Result<()> {
         wire_encode_req(&client.get_outgoing_message()?.context("getting client attest request")?);
     assert_that!(actual_req_bytes, eq(&golden_attest_req));
 
-    // Feed the golden AttestRequest wire bytes directly into ServerSession (runs
-    // AMD SEV-SNP RK verification).
+    // Feed the golden AttestRequest wire bytes directly into ServerSession
+    // (runs AMD SEV-SNP RK verification).
     server
         .put_incoming_message(wire_decode_req(&golden_attest_req)?)
         .context("putting golden attest request into server")?;
@@ -924,14 +924,14 @@ fn golden_attest_messages_and_tokens_assertions() -> anyhow::Result<()> {
     );
     assert_that!(actual_resp_bytes, eq(&golden_attest_resp));
 
-    // Feed the golden AttestResponse wire bytes directly into ClientSession (runs
-    // AMD SEV-SNP OC verification).
+    // Feed the golden AttestResponse wire bytes directly into ClientSession
+    // (runs AMD SEV-SNP OC verification).
     client
         .put_incoming_message(wire_decode_resp(&golden_attest_resp)?)
         .context("putting golden attest response into client")?;
 
-    // Pin oak_session's own AttestationHandler binding token accumulation (bidi and
-    // both unidirectional directions) against the golden .bin files.
+    // Pin oak_session's own AttestationHandler binding token accumulation (bidi
+    // and both unidirectional directions) against the golden .bin files.
     let bidi_client_handler_cfg = add_peer_assertion_verifiers(
         add_self_assertions(
             SessionConfig::builder(AttestationType::Bidirectional, HandshakeType::NoiseNN),
@@ -1023,8 +1023,9 @@ fn golden_attest_messages_and_tokens_assertions() -> anyhow::Result<()> {
         eq(&read_testdata_bytes(GOLDEN_UNI_CLIENT_ATTESTATION_BINDING_TOKEN_PATH))
     );
 
-    // Pin oak_session's create_session_binding_token and BindableAssertion::bind
-    // outputs against the golden follow-up HandshakeRequest wire bytes.
+    // Pin oak_session's create_session_binding_token and
+    // BindableAssertion::bind outputs against the golden follow-up
+    // HandshakeRequest wire bytes.
     let head_bound_data = create_session_binding_token(&golden_bidi_token, &PINNED_HANDSHAKE_HASH);
     let frozen_bound_data =
         frozen_derive_session_binding_token(&golden_bidi_token, &PINNED_HANDSHAKE_HASH);
@@ -1291,8 +1292,8 @@ fn wire_unidirectional_server_attested_assertions_frozen_client_to_head_server()
         &bound_data,
     )?;
 
-    // Unidirectional server-attested requires no 3rd handshake message; server is
-    // immediately open.
+    // Unidirectional server-attested requires no 3rd handshake message; server
+    // is immediately open.
     verify_encrypted_exchange_with_server(&mut server, &mut frozen_cipher)?;
     assert_that!(
         server.get_session_binding_token(CHANNEL_BINDING_INFO)?.as_slice(),
@@ -1553,8 +1554,8 @@ fn wire_bidirectional_assertions_frozen_client_to_head_server() -> anyhow::Resul
     .build();
     let mut server = ServerSession::create(server_cfg).context("creating bidi server session")?;
 
-    // 1. Replay golden AttestRequest (RK client attestation) into ServerSession;
-    //    check golden AttestResponse.
+    // 1. Replay golden AttestRequest (RK client attestation) into
+    //    ServerSession; check golden AttestResponse.
     let golden_req_wire = read_testdata_bytes(GOLDEN_ATTEST_REQUEST_ASSERTIONS_PATH);
     server
         .put_incoming_message(wire_decode_req(&golden_req_wire)?)
@@ -1603,8 +1604,8 @@ fn wire_bidirectional_assertions_frozen_client_to_head_server() -> anyhow::Resul
         &bound_data,
     )?;
 
-    // 3. Frozen client sends 3rd handshake message (client assertion_bindings over
-    //    same bidi_token).
+    // 3. Frozen client sends 3rd handshake message (client assertion_bindings
+    //    over same bidi_token).
     let followup_wire = wire_encode_req(&SessionRequest {
         request: Some(session_request::Request::HandshakeRequest(HandshakeRequest {
             r#handshake_type: None,
@@ -1621,7 +1622,8 @@ fn wire_bidirectional_assertions_frozen_client_to_head_server() -> anyhow::Resul
         .context("putting client handshake followup into bidi server")?;
     assert_that!(server.get_outgoing_message()?, none());
 
-    // 4. Encrypted bidirectional application data + channel binding token check.
+    // 4. Encrypted bidirectional application data + channel binding token
+    //    check.
     verify_encrypted_exchange_with_server(&mut server, &mut frozen_cipher)?;
     assert_that!(
         server.get_session_binding_token(CHANNEL_BINDING_INFO)?.as_slice(),
@@ -1648,8 +1650,8 @@ fn wire_bidirectional_assertions_head_client_to_frozen_server() -> anyhow::Resul
     .build();
     let mut client = ClientSession::create(client_cfg).context("creating bidi client session")?;
 
-    // 1. ClientSession emits exact golden AttestRequest; Frozen server replies with
-    //    golden AttestResponse.
+    // 1. ClientSession emits exact golden AttestRequest; Frozen server replies
+    //    with golden AttestResponse.
     let req_wire = wire_encode_req(
         &client.get_outgoing_message()?.context("getting bidi client attest request")?,
     );
@@ -1665,8 +1667,8 @@ fn wire_bidirectional_assertions_head_client_to_frozen_server() -> anyhow::Resul
         ))?)
         .context("putting golden attest response into bidi client")?;
 
-    // 2. ClientSession sends initial HandshakeRequest; Frozen server replies with
-    //    assertion_bindings.
+    // 2. ClientSession sends initial HandshakeRequest; Frozen server replies
+    //    with assertion_bindings.
     let hs_req_wire = wire_encode_req(
         &client.get_outgoing_message()?.context("getting bidi client handshake request")?,
     );
@@ -1705,8 +1707,8 @@ fn wire_bidirectional_assertions_head_client_to_frozen_server() -> anyhow::Resul
         .context("putting handshake response into bidi client")?;
     assert_that!(client.is_open(), eq(false));
 
-    // 3. ClientSession emits 3rd handshake message (follow-up assertion_bindings);
-    //    Frozen server verifies it.
+    // 3. ClientSession emits 3rd handshake message (follow-up
+    //    assertion_bindings); Frozen server verifies it.
     let followup_wire = wire_encode_req(
         &client.get_outgoing_message()?.context("getting bidi client handshake followup")?,
     );
@@ -1723,7 +1725,8 @@ fn wire_bidirectional_assertions_head_client_to_frozen_server() -> anyhow::Resul
         &bound_data,
     )?;
 
-    // 4. Encrypted bidirectional application data + channel binding token check.
+    // 4. Encrypted bidirectional application data + channel binding token
+    //    check.
     verify_encrypted_exchange_with_client(&mut client, &mut frozen_cipher)?;
     assert_that!(
         client.get_session_binding_token(CHANNEL_BINDING_INFO)?.as_slice(),
@@ -1956,8 +1959,8 @@ fn wire_regression_legacy_unprefixed_binding_token_rejected() -> anyhow::Result<
     legacy_unprefixed_bidi_token
         .extend(frozen_legacy_unprefixed_serialize_assertions(&server_assertions));
 
-    // 1. Frozen server signing the deprecated unprefixed token must be rejected by
-    //    HEAD ClientSession.
+    // 1. Frozen server signing the deprecated unprefixed token must be rejected
+    //    by HEAD ClientSession.
     {
         let client_cfg = add_peer_assertion_verifiers(
             add_self_assertions(
@@ -2007,13 +2010,13 @@ fn wire_regression_legacy_unprefixed_binding_token_rejected() -> anyhow::Result<
                 })),
             })
             .context("putting handshake response with unprefixed binding into client")?;
-        // ClientSession verifies server bindings when transitioning out of Handshake on
-        // followup fetch.
+        // ClientSession verifies server bindings when transitioning out of
+        // Handshake on followup fetch.
         assert_that!(client.get_outgoing_message(), err(anything()));
     }
 
-    // 2. Frozen client signing the deprecated unprefixed token in 3rd message must
-    //    be rejected by HEAD ServerSession.
+    // 2. Frozen client signing the deprecated unprefixed token in 3rd message
+    //    must be rejected by HEAD ServerSession.
     {
         let server_cfg = add_peer_assertion_verifiers(
             add_self_assertions(
@@ -2078,10 +2081,11 @@ fn wire_tampered_assertion_or_binding_rejected() -> anyhow::Result<()> {
     let rk_bundle = GoldenAttestationBundle::load_rk_release();
     let oc_bundle = GoldenAttestationBundle::load_oc_release();
 
-    // Case 1: MITM injects an extra unverified assertion into golden AttestRequest
-    // (client -> server). ServerSession accepts AttestRequest (All aggregator
-    // ignores Unverified), but ServerAttestationHandler's attestation_binding_token
-    // diverges so handshake binding verification must fail.
+    // Case 1: MITM injects an extra unverified assertion into golden
+    // AttestRequest (client -> server). ServerSession accepts AttestRequest
+    // (All aggregator ignores Unverified), but ServerAttestationHandler's
+    // attestation_binding_token diverges so handshake binding verification must
+    // fail.
     {
         let server_cfg = add_peer_assertion_verifiers(
             add_self_assertions(
@@ -2127,8 +2131,8 @@ fn wire_tampered_assertion_or_binding_rejected() -> anyhow::Result<()> {
             };
         let (handshake_hash, _cipher) = initiator.process_handshake_response(&hs_resp)?;
 
-        // Honest client signs over original bidi_token (without the MITM-injected
-        // assertion).
+        // Honest client signs over original bidi_token (without the
+        // MITM-injected assertion).
         let honest_bidi_token = read_testdata_bytes(GOLDEN_BIDI_ATTESTATION_BINDING_TOKEN_PATH);
         let honest_bound_data =
             frozen_derive_session_binding_token(&honest_bidi_token, &handshake_hash);
@@ -2148,11 +2152,11 @@ fn wire_tampered_assertion_or_binding_rejected() -> anyhow::Result<()> {
         assert_that!(server.get_outgoing_message(), err(anything()));
     }
 
-    // Case 2: Symmetric MITM injection of an extra unverified assertion into golden
-    // AttestResponse (server -> client). ClientSession accepts AttestResponse (All
-    // aggregator ignores Unverified), but ClientAttestationHandler's
-    // attestation_binding_token diverges so verifying the honest server's binding
-    // must fail.
+    // Case 2: Symmetric MITM injection of an extra unverified assertion into
+    // golden AttestResponse (server -> client). ClientSession accepts
+    // AttestResponse (All aggregator ignores Unverified), but
+    // ClientAttestationHandler's attestation_binding_token diverges so
+    // verifying the honest server's binding must fail.
     {
         let client_cfg = add_peer_assertion_verifiers(
             add_self_assertions(
@@ -2193,8 +2197,8 @@ fn wire_tampered_assertion_or_binding_rejected() -> anyhow::Result<()> {
         let (noise_resp, handshake_hash, _cipher) =
             frozen_respond_nn_deterministic(FROZEN_SERVER_EPHEMERAL_SCALAR, &hs_req)?;
 
-        // Honest server signs over original bidi_token (without the MITM-injected
-        // assertion).
+        // Honest server signs over original bidi_token (without the
+        // MITM-injected assertion).
         let honest_bidi_token = read_testdata_bytes(GOLDEN_BIDI_ATTESTATION_BINDING_TOKEN_PATH);
         let honest_bound_data =
             frozen_derive_session_binding_token(&honest_bidi_token, &handshake_hash);
@@ -2216,8 +2220,8 @@ fn wire_tampered_assertion_or_binding_rejected() -> anyhow::Result<()> {
         assert_that!(client.get_outgoing_message(), err(anything()));
     }
 
-    // Case 3: Corrupted hardware report byte inside golden AttestResponse must fail
-    // the attestation step immediately.
+    // Case 3: Corrupted hardware report byte inside golden AttestResponse must
+    // fail the attestation step immediately.
     {
         let client_cfg = add_peer_assertion_verifiers(
             add_self_assertions(

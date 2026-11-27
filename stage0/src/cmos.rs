@@ -79,8 +79,8 @@ impl Cmos {
     }
 
     fn read(&mut self, index: u8) -> Result<u8, &'static str> {
-        // Safety: we've asked the caller to guarantee that these ports are exclusively
-        // available when calling new(), so accessing them is safe.
+        // Safety: we've asked the caller to guarantee that these ports are
+        // exclusively available when calling new(), so accessing them is safe.
         unsafe {
             self.index_port.try_write(index | NMI_DISABLE_BIT)?;
             self.data_port.try_read()

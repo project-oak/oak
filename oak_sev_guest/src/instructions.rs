@@ -88,8 +88,8 @@ pub fn pvalidate(
         if carry == 0 {
             Ok(())
         } else {
-            // If the carry flag is not 0, it indicates that the validated state was not
-            // changed.
+            // If the carry flag is not 0, it indicates that the validated state
+            // was not changed.
             Err(InstructionError::ValidationStatusNotUpdated)
         }
     } else {
@@ -146,9 +146,9 @@ static_assertions::assert_eq_size!(RmpPermission, u64);
 
 impl From<RmpPermission> for u64 {
     fn from(permission: RmpPermission) -> u64 {
-        // Safety: reinterpreting the struct as a u64 is safe because the types are
-        // guaranteed to have the same size and the struct is 8-byte aligned. We
-        // are not making any assumptions about the individual bits.
+        // Safety: reinterpreting the struct as a u64 is safe because the types
+        // are guaranteed to have the same size and the struct is 8-byte
+        // aligned. We are not making any assumptions about the individual bits.
         unsafe { core::mem::transmute(permission) }
     }
 }
@@ -249,9 +249,9 @@ pub fn vmgexit() {
     // Safety: this call does not modify the guest memory contents, so does not
     // violate memory safety.
     unsafe {
-        // The REP instruction modifier changes the VMMCALL instruction to be equivalent
-        // to the VMGEXIT call. This is used as the assembler does not recognise
-        // the VMGEXIT mnemonic.
+        // The REP instruction modifier changes the VMMCALL instruction to be
+        // equivalent to the VMGEXIT call. This is used as the assembler does
+        // not recognise the VMGEXIT mnemonic.
         asm!("rep vmmcall", options(nomem, nostack, preserves_flags));
     }
 }

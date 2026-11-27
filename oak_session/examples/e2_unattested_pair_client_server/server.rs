@@ -68,7 +68,8 @@ impl ServerComponent {
         println!("Server starting");
         for req in self.req_rx.iter() {
             if self.session.is_open() {
-                // If the server is open, we can decrypt the message, process it, and respond.
+                // If the server is open, we can decrypt the message, process
+                // it, and respond.
                 let mut request = self.session.decrypt(req).expect("failed to decrypt request");
 
                 request.reverse();
@@ -76,11 +77,12 @@ impl ServerComponent {
                 let response = self.session.encrypt(request).expect("failed to encrypt response");
                 self.resp_tx.send(response).expect("Failed to send response on channel");
             } else {
-                // If the session isn't open yet, we should assume the incoming message is an
-                // init message.
+                // If the session isn't open yet, we should assume the incoming
+                // message is an init message.
                 self.session.handle_init_message(req).expect("failed to handle init request");
 
-                // If the session still isn't open, we must have an init response to return.
+                // If the session still isn't open, we must have an init
+                // response to return.
                 if !self.session.is_open() {
                     let next =
                         self.session.next_init_message().expect("failed to get init response");

@@ -55,8 +55,8 @@ impl ApplicationKeysAttester for RtmrAttester {
         _group_kem_public_key: Option<&[u8]>,
         _group_verifying_key: Option<&VerifyingKey>,
     ) -> anyhow::Result<Evidence> {
-        // When using RTMRs we ignore the application keys, so we just return the
-        // evidence.
+        // When using RTMRs we ignore the application keys, so we just return
+        // the evidence.
         self.quote()
     }
 }
@@ -72,11 +72,11 @@ impl Attester for RtmrAttester {
         let digest = Sha384::digest(encoded_event);
         // We extend RTMR2 for all event log entries.
         //
-        // The `oak_configfs_tsm` API is async but the Attester trait is not, so we
-        // have to find the current async runtime handle. `Handle::current` will
-        // panic if this is not run inside a tokio runtime. This should be OK,
-        // since it is only used from Stage 1 and the Orchestrator which both
-        // use `tokio_main`.
+        // The `oak_configfs_tsm` API is async but the Attester trait is not, so
+        // we have to find the current async runtime handle. `Handle::current`
+        // will panic if this is not run inside a tokio runtime. This should be
+        // OK, since it is only used from Stage 1 and the Orchestrator which
+        // both use `tokio_main`.
         tokio::runtime::Handle::current()
             .block_on(oak_configfs_tsm::extend(oak_configfs_tsm::RTMR::RTMR2, digest.into()))
             .map(|_| ())
@@ -84,11 +84,11 @@ impl Attester for RtmrAttester {
     }
 
     fn quote(&self) -> anyhow::Result<Evidence> {
-        // The `oak_configfs_tsm` API is async but the Attester trait is not, so we
-        // have to find the current async runtime handle. `Handle::current` will
-        // panic if this is not run inside a tokio runtime. This should be OK,
-        // since this functions is only used from the Orchestrator which uses
-        // `tokio_main`.
+        // The `oak_configfs_tsm` API is async but the Attester trait is not, so
+        // we have to find the current async runtime handle. `Handle::current`
+        // will panic if this is not run inside a tokio runtime. This should be
+        // OK, since this functions is only used from the Orchestrator which
+        // uses `tokio_main`.
         let remote_attestation_report = tokio::runtime::Handle::current()
             .block_on(oak_configfs_tsm::get_quote(QUOTE_DATA))
             .context("couldn't get TDX quote")?;

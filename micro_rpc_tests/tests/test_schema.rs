@@ -17,9 +17,6 @@
 //! `micro_rpc_gen_services` crates. It needs to be separate from them in order
 //! to be able to invoke them at build time.
 
-#![feature(never_type)]
-#![feature(unwrap_infallible)]
-
 extern crate alloc;
 
 use micro_rpc::Transport;

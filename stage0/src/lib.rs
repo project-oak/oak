@@ -15,7 +15,7 @@
 //
 
 #![cfg_attr(not(test), no_std)]
-#![feature(allocator_api)]
+#![cfg_attr(test, feature(allocator_ext))]
 #![feature(slice_ptr_get)]
 #![allow(static_mut_refs)]
 
@@ -118,12 +118,12 @@ pub fn create_idt(_idt: &mut InterruptDescriptorTable) {}
 /// * `encrypted` - If not zero, the `encrypted`-th bit will be set in the page
 ///   tables.
 pub fn rust64_start<P: hal::Platform + hal::FirmwarePlatform>() -> ! {
-    // Ensure the BDA is zeroed out, lest some legacy code go looking for some data
-    // from there.
+    // Ensure the BDA is zeroed out, lest some legacy code go looking for some
+    // data from there.
     //
-    // This needs to happen before we initialize the page tables, as we leave the
-    // lower 4K unmapped when setting up the page tables (so that you'd crash when
-    // dereferencing a null pointer), but the BDA is at the 1K mark.
+    // This needs to happen before we initialize the page tables, as we leave
+    // the lower 4K unmapped when setting up the page tables (so that you'd
+    // crash when dereferencing a null pointer), but the BDA is at the 1K mark.
     //
     // Safety: this is the only place where we access the BDA.
     unsafe {
@@ -136,8 +136,8 @@ pub fn rust64_start<P: hal::Platform + hal::FirmwarePlatform>() -> ! {
     logging::init_logging::<P>();
     log::info!("starting...");
 
-    // Safety: we assume there won't be any other hardware devices using the fw_cfg
-    // IO ports.
+    // Safety: we assume there won't be any other hardware devices using the
+    // fw_cfg IO ports.
     let mut fwcfg = unsafe { fw_cfg::FwCfg::new(&BOOT_ALLOC) }.expect("fw_cfg device not found!");
 
     let mut zero_page = Box::new_in(zero_page::ZeroPage::new(), &BOOT_ALLOC);
@@ -187,13 +187,13 @@ pub fn rust64_start<P: hal::Platform + hal::FirmwarePlatform>() -> ! {
     // Set up the allocator for ACPI-related memory in the EBDA region.
     acpi::setup_low_allocator(&mut zero_page).unwrap();
 
-    // Grab 1 MB of memory for ACPI-related things, as not everything will fit into
-    // the EBDA. We want this space to be 1M in size, and to be as close to the 1GiB
-    // boundary as possible.
+    // Grab 1 MB of memory for ACPI-related things, as not everything will fit
+    // into the EBDA. We want this space to be 1M in size, and to be as close to
+    // the 1GiB boundary as possible.
     acpi::setup_high_allocator(&mut zero_page).unwrap();
 
-    // Look into PCI first as we need to know where the PCI memory ranges are before
-    // we build the ACPI tables.
+    // Look into PCI first as we need to know where the PCI memory ranges are
+    // before we build the ACPI tables.
     let pci_windows = pci::init::<P>(&mut fwcfg, &mut zero_page).unwrap();
 
     let mut acpi_digest = Sha256::default();
@@ -203,8 +203,8 @@ pub fn rust64_start<P: hal::Platform + hal::FirmwarePlatform>() -> ! {
     let mut acpi_sha2_256_digest = Measurement::default();
     acpi_sha2_256_digest[..].copy_from_slice(&acpi_digest[..]);
 
-    // Safety: this is the only place where we try to load a kernel, so the backing
-    // memory is unused.
+    // Safety: this is the only place where we try to load a kernel, so the
+    // backing memory is unused.
     let kernel =
         unsafe { kernel::Kernel::try_load_kernel_image(&mut fwcfg, zero_page.e820_table()) }
             .unwrap();
@@ -220,9 +220,9 @@ pub fn rust64_start<P: hal::Platform + hal::FirmwarePlatform>() -> ! {
 
     #[cfg(feature = "sev_kernel_hashes")]
     {
-        // Before writing these values to the event log, if a kernel hashes table was
-        // supplied, do a quick check to verify that the launch primitives are
-        // valid via measured direct boot
+        // Before writing these values to the event log, if a kernel hashes
+        // table was supplied, do a quick check to verify that the launch
+        // primitives are valid via measured direct boot
         assert!(P::validate_measured_boot(
             kernel_cmdline.as_bytes(),
             &ram_disk_sha2_256_digest,
@@ -280,7 +280,8 @@ pub fn rust64_start<P: hal::Platform + hal::FirmwarePlatform>() -> ! {
     };
 
     // Generate Stage0 Transparent Event Log data.
-    // TODO: b/452735395 - Update the attester to accept the new transparent event.
+    // TODO: b/452735395 - Update the attester to accept the new transparent
+    // event.
     let stage0_transparent_event =
         oak_stage0_dice::encode_stage0_transparent_event(stage0_transparent_event_proto);
     let transparent_event_sha2_256_digest = Sha256::digest(&stage0_transparent_event).to_vec();
@@ -311,8 +312,8 @@ pub fn rust64_start<P: hal::Platform + hal::FirmwarePlatform>() -> ! {
         oak_stage0_dice::dice_data_proto_to_stage0_dice_data(&attestation_data)
             .expect("couldn't create attestation data struct");
 
-    // Zero out the copy of the private key in the proto that we just created if it
-    // exists.
+    // Zero out the copy of the private key in the proto that we just created if
+    // it exists.
     if let Some(certificate_authority) = attestation_data.certificate_authority.as_mut() {
         certificate_authority.eca_private_key.zeroize()
     };
@@ -336,12 +337,12 @@ pub fn rust64_start<P: hal::Platform + hal::FirmwarePlatform>() -> ! {
 
     // Write Eventlog data to memory.
     let mut event_log = Vec::with_capacity_in(PAGE_SIZE, &crate::BOOT_ALLOC);
-    // Ensure that Eventlog is not too big. The 8 bytes are reserved for the size of
-    // the encoded eventlog proto.
+    // Ensure that Eventlog is not too big. The 8 bytes are reserved for the
+    // size of the encoded eventlog proto.
     let serialized_event_log = encode_length_delimited_proto(&event_log_proto);
     assert!(serialized_event_log.len() < PAGE_SIZE);
-    // First copy the size of the encoded proto in Little Endian format. Then copy
-    // the actual EventLog.
+    // First copy the size of the encoded proto in Little Endian format. Then
+    // copy the actual EventLog.
     event_log.extend_from_slice(serialized_event_log.as_bytes());
     let event_log_data = event_log.leak().as_ptr() as usize;
     // Reserve memory containing Eventlog Data.
@@ -353,12 +354,12 @@ pub fn rust64_start<P: hal::Platform + hal::FirmwarePlatform>() -> ! {
 
     sensitive_attestation_data_length += PAGE_SIZE;
 
-    // TODO: b/360223468 - Combine the DiceData proto with the EventLog Proto and
-    // write all of it in memory.
+    // TODO: b/360223468 - Combine the DiceData proto with the EventLog Proto
+    // and write all of it in memory.
     // Write DiceData protobuf bytes to memory.
     let mut encoded_attestation_proto = Vec::with_capacity_in(DOUBLE_PAGE_SIZE, &crate::BOOT_ALLOC);
-    // Ensure that DiceData proto bytes is not too big. The 8 bytes are reserved for
-    // the size of the encoded DiceData proto.
+    // Ensure that DiceData proto bytes is not too big. The 8 bytes are reserved
+    // for the size of the encoded DiceData proto.
     assert!(
         serialized_attestation_data.len()
             < DOUBLE_PAGE_SIZE - size_of_val(&STAGE0_DICE_PROTO_MAGIC)
@@ -366,7 +367,8 @@ pub fn rust64_start<P: hal::Platform + hal::FirmwarePlatform>() -> ! {
     // Insert a magic number to ensure the correctness of the data being read.
     encoded_attestation_proto.extend_from_slice(STAGE0_DICE_PROTO_MAGIC.to_le_bytes().as_slice());
     encoded_attestation_proto.extend_from_slice(serialized_attestation_data.as_ref());
-    // Zero out the serialized proto since it contains a copy of the private key.
+    // Zero out the serialized proto since it contains a copy of the private
+    // key.
     serialized_attestation_data.zeroize();
 
     let encoded_attestation_proto_data = encoded_attestation_proto.leak();
@@ -380,9 +382,9 @@ pub fn rust64_start<P: hal::Platform + hal::FirmwarePlatform>() -> ! {
     sensitive_attestation_data_length += DOUBLE_PAGE_SIZE;
 
     // Append the DICE data address to the kernel command-line.
-    // TODO: b/463325402 - Remove eventlog and dice data from kernel command-line
-    // and only use the new DICE_DATA_ATTESTATION_PARAM arg with the serialized
-    // attester.
+    // TODO: b/463325402 - Remove eventlog and dice data from kernel
+    // command-line and only use the new DICE_DATA_ATTESTATION_PARAM arg with
+    // the serialized attester.
     let extra = format!(
         "--{DICE_DATA_CMDLINE_PARAM}={attestation_data:p} --{EVENTLOG_CMDLINE_PARAM}={event_log_data:#x} --{DICE_DATA_LENGTH_CMDLINE_PARAM}={sensitive_attestation_data_length}"
     );
@@ -403,8 +405,8 @@ pub fn rust64_start<P: hal::Platform + hal::FirmwarePlatform>() -> ! {
 
     log::info!("jumping to kernel at {:#018x}", kernel.entry().as_u64());
 
-    // Clean-ups we need to do just before we jump to the kernel proper: clean up
-    // the early GHCB and FW_CFG DMA buffers we used, and switch back to a
+    // Clean-ups we need to do just before we jump to the kernel proper: clean
+    // up the early GHCB and FW_CFG DMA buffers we used, and switch back to a
     // hugepage for the first 2M of memory.
     drop(fwcfg);
     // After the call to `deinit_platform`:

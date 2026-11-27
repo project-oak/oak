@@ -301,8 +301,8 @@ impl<AP: AttestationHandler, H: HandshakeHandler> Step<AP, H> {
     /// typically remains in `Invalid` or the previous state if the
     /// transition was aborted early.
     fn next(&mut self) -> Result<(), Error> {
-        // We can't transition between states without using this temp variable while
-        // ensuring the memory safety because of the objects' lifetime.
+        // We can't transition between states without using this temp variable
+        // while ensuring the memory safety because of the objects' lifetime.
         let old_state = mem::replace(self, Step::Invalid);
         match old_state {
             Step::Attestation {
@@ -335,9 +335,10 @@ impl<AP: AttestationHandler, H: HandshakeHandler> Step<AP, H> {
                     return Err(anyhow!("attestation failed: {:?}", attestation_failure_reason));
                 }
 
-                // The peer bindings are expected whenever the peer provides evidence that can
-                // be bound to the session. Even if the evidence hasn't been verified the peer
-                // is expected (and required) to send the bindings for the evidence that it
+                // The peer bindings are expected whenever the peer provides
+                // evidence that can be bound to the session. Even if the
+                // evidence hasn't been verified the peer is expected (and
+                // required) to send the bindings for the evidence that it
                 // supplies.
                 let expect_peer_bindings =
                     attestation_state.peer_attestation_verdict.needs_session_bindings();

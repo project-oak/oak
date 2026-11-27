@@ -96,8 +96,8 @@ pub(crate) fn extract_evidence_values(evidence: &Evidence) -> anyhow::Result<Evi
         #[derive(Debug, PartialEq)]
         enum EvidenceType {
             OakContainers,
-            // Evidence from an older build of Oak Containers that uses deprecated event protos
-            // in stage1 and the orchestrator.
+            // Evidence from an older build of Oak Containers that uses
+            // deprecated event protos in stage1 and the orchestrator.
             LegacyOakContainers,
             OakRestrictedKernel,
             CB,
@@ -253,8 +253,8 @@ pub(crate) fn extract_evidence_values(evidence: &Evidence) -> anyhow::Result<Evi
         )
         .context("parsing final DICE layer certificate")?;
 
-        // Determine the type of evidence from the claims in the certificate for the
-        // final.
+        // Determine the type of evidence from the claims in the certificate for
+        // the final.
         if let Ok(container_layer_data) = extract_container_layer_data(final_layer_claims) {
             match &evidence.layers[..] {
                 [kernel_layer, system_layer] => {
@@ -287,7 +287,8 @@ pub(crate) fn extract_evidence_values(evidence: &Evidence) -> anyhow::Result<Evi
             extract_application_layer_data(final_layer_claims)
         {
             match &evidence.layers[..] {
-                // TODO: b/527437181 - Update when RK produces 2 layers instead of 1.
+                // TODO: b/527437181 - Update when RK produces 2 layers instead
+                // of 1.
                 [kernel_layer] => {
                     let kernel_layer = Some(
                         extract_kernel_values(
@@ -349,8 +350,8 @@ pub fn extract_root_values(root_layer: &RootLayerEvidence) -> anyhow::Result<Roo
             Ok(RootLayerData { report: Some(Report::Tdx(converted_attestation_report)) })
         }
         TeePlatform::None => {
-            // We use an unsigned, mostly empty AMD SEV-SNP attestation report as a fake
-            // when not running in a TEE.
+            // We use an unsigned, mostly empty AMD SEV-SNP attestation report
+            // as a fake when not running in a TEE.
             let report =
                 AttestationReport::ref_from_bytes(&root_layer.remote_attestation_report)
                     .map_err(|err| anyhow::anyhow!("invalid fake attestation report: {}", err))?;

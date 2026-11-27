@@ -56,8 +56,8 @@ impl<const N: usize> SampleStore for StaticSampleStore<N> {
             // generate a random number in [0..samples)
             let mut buf = [0u8; 8];
             getrandom::getrandom(&mut buf[..]).unwrap();
-            // This will introduce a small bias, but it should be small enough for our use
-            // case.
+            // This will introduce a small bias, but it should be small enough
+            // for our use case.
             usize::from_ne_bytes(buf) % self.samples
         };
 
@@ -78,8 +78,8 @@ impl<const N: usize> SampleStore for StaticSampleStore<N> {
         let size = core::cmp::min(N, self.samples);
         let slice = &mut array[..size];
         slice.sort_unstable();
-        // samples > 0 (because of the check above) and N > 0 (as otherwise `new()`
-        // would fail), so `size` will always be at least 1.
+        // samples > 0 (because of the check above) and N > 0 (as otherwise
+        // `new()` would fail), so `size` will always be at least 1.
         let index = (size as f64 - 1.0) * n / 100.0;
         slice.get(index as usize).copied()
     }
@@ -127,8 +127,8 @@ mod tests {
     pub fn probabilistic_replacement() {
         let mut store = StaticSampleStore::<10>::new().unwrap();
         (1..=10).for_each(|_| store.record(0));
-        // This will now get difficult, as replacing entries is probabilistic. But we
-        // should get at least one hit.
+        // This will now get difficult, as replacing entries is probabilistic.
+        // But we should get at least one hit.
         (1..=10).for_each(|_| store.record(10));
         assert_eq!(store.percentile(100.0), Some(10));
     }

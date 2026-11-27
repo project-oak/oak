@@ -111,8 +111,8 @@ pub fn verify_root_attestation_signature(
             let vcek_cert = Certificate::from_der(tee_certificate)
                 .map_err(|err| anyhow::anyhow!("couldn't parse VCEK certificate: {:?}", err))?;
 
-            // Ensure the Attestation report is properly signed by the platform and the
-            // corresponding certificate is signed by AMD.
+            // Ensure the Attestation report is properly signed by the platform
+            // and the corresponding certificate is signed by AMD.
             verify_amd_sev_snp_attestation_report_validity(
                 current_time,
                 check_cert_expiry,
@@ -196,8 +196,8 @@ pub fn verify_amd_sev_attestation_report_values(
     attestation_report_values: &AmdAttestationReport,
     expected_values: &AmdSevExpectedValues,
 ) -> anyhow::Result<()> {
-    // Stage 0 only destroys VMPCK0, so we only trust attestation reports that were
-    // generated in VMPL0.
+    // Stage 0 only destroys VMPCK0, so we only trust attestation reports that
+    // were generated in VMPL0.
     anyhow::ensure!(
         attestation_report_values.vmpl == 0,
         "attestation report was not generated from VMPL {}, not VMPL 0",

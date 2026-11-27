@@ -212,7 +212,8 @@ fn main() -> Result<()> {
         save_cache(&versions_path, &all_versions_cache)?;
     }
 
-    // Apply filter for report (may differ from collection filter for full fetches)
+    // Apply filter for report (may differ from collection filter for full
+    // fetches)
     let total_count = data.len();
     let report_data: Vec<&CrateData> = if let Some(ref f) = cli.filter {
         let f_lower = f.to_lowercase();

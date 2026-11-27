@@ -259,7 +259,8 @@ pub unsafe extern "C" fn server_get_peer_attestation_evidence(
 fn safe_server_get_peer_attestation_evidence(session: &ServerSession) -> ErrorOrRustBytes {
     match session.get_peer_attestation_evidence() {
         Ok(session_evidence) => {
-            // Convert session::AttestationEvidence to proto::AttestationEvidence
+            // Convert session::AttestationEvidence to
+            // proto::AttestationEvidence
             let proto_evidence = CollectedAttestation {
                 endorsed_evidence: session_evidence.evidence,
                 session_bindings: session_evidence.evidence_bindings,

@@ -155,7 +155,8 @@ async fn handle_request(
     let mut req_builder = state.client.request(parts.method.clone(), target_url.clone());
 
     // Copy headers, excluding Host which is set by reqwest based on URL,
-    // and hop-by-hop headers that shouldn't be forwarded or are managed by reqwest.
+    // and hop-by-hop headers that shouldn't be forwarded or are managed by
+    // reqwest.
     for (name, value) in &parts.headers {
         match name.as_str() {
             "host" | "content-length" | "transfer-encoding" | "connection" => continue,

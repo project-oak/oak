@@ -75,9 +75,9 @@ impl ApplicationKeysAttester for DiceAttester {
         group_kem_public_key: Option<&[u8]>,
         group_verifying_key: Option<&VerifyingKey>,
     ) -> anyhow::Result<Evidence> {
-        // The last evidence layer contains the certificate for the current signing key.
-        // Since the builder contains an existing signing key there must be at
-        // least one layer of evidence that contains the certificate.
+        // The last evidence layer contains the certificate for the current
+        // signing key. Since the builder contains an existing signing key there
+        // must be at least one layer of evidence that contains the certificate.
 
         let layer_evidence = self
             .evidence
@@ -87,7 +87,8 @@ impl ApplicationKeysAttester for DiceAttester {
         let claims_set = get_claims_set_from_certificate_bytes(&layer_evidence.eca_certificate)
             .map_err(anyhow::Error::msg)?;
 
-        // The issuer for the application keys is the subject of the final layer.
+        // The issuer for the application keys is the subject of the final
+        // layer.
         let issuer_id = claims_set.subject.ok_or_else(|| anyhow!("no subject in certificate"))?;
 
         let mut evidence = self.evidence;
@@ -163,10 +164,10 @@ impl ApplicationKeysAttester for DiceAttester {
 
 impl Attester for DiceAttester {
     fn extend(&mut self, encoded_event: &[u8]) -> anyhow::Result<()> {
-        // The last evidence layer contains the certificate for the current signing key.
-        // Since the builder contains an existing signing key there must be at least one
-        // layer of evidence that contains the certificate, or a root layer that is
-        // bound to the attestation report.
+        // The last evidence layer contains the certificate for the current
+        // signing key. Since the builder contains an existing signing key there
+        // must be at least one layer of evidence that contains the certificate,
+        // or a root layer that is bound to the attestation report.
         let issuer_id = get_issuer_id(self)?;
         // Generate a signing key for the next layer.
         let (signing_key, verifying_key) = generate_ecdsa_key_pair();
@@ -201,8 +202,8 @@ impl Attester for DiceAttester {
             .encoded_events
             .push(encoded_event.to_vec());
 
-        // Replacing the signing key will cause the previous signing key to be dropped,
-        // which will zero out its memory.
+        // Replacing the signing key will cause the previous signing key to be
+        // dropped, which will zero out its memory.
         self.signing_key = signing_key;
         Ok(())
     }
@@ -268,8 +269,8 @@ impl TransparentAttester for DiceAttester {
             .encoded_events
             .push(transparent_encoded_event.to_vec());
 
-        // Replacing the signing key will cause the previous signing key to be dropped,
-        // which will zero out its memory.
+        // Replacing the signing key will cause the previous signing key to be
+        // dropped, which will zero out its memory.
         self.signing_key = signing_key;
         Ok(())
     }
@@ -418,10 +419,10 @@ fn application_keys_to_proto(
 }
 
 fn get_issuer_id(dice_attester: &DiceAttester) -> anyhow::Result<String> {
-    // The last evidence layer contains the certificate for the current signing key.
-    // Since the builder contains an existing signing key there must be at least one
-    // layer of evidence that contains the certificate, or a root layer that is
-    // bound to the attestation report.
+    // The last evidence layer contains the certificate for the current signing
+    // key. Since the builder contains an existing signing key there must be at
+    // least one layer of evidence that contains the certificate, or a root
+    // layer that is bound to the attestation report.
     let issuer_id = match dice_attester
         .evidence
         .layers

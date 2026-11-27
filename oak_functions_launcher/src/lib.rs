@@ -148,7 +148,7 @@ async fn intialize_enclave(
         .unwrap();
     log::info!(
         "read Wasm file from disk {} ({})",
-        &wasm.display(),
+        wasm.display(),
         ubyte::ByteUnit::Byte(wasm_bytes.len() as u64)
     );
 

@@ -72,8 +72,8 @@ macro_rules! read_testdata {
     ($file:expr) => {{
         let this_file = std::file!();
         // file! gives a path relative to the workspace root, e.g.,
-        // "oak_attestation_gcp/src/policy.rs". We want to find the crate directory
-        // by finding the "src" directory and taking its parent.
+        // "oak_attestation_gcp/src/policy.rs". We want to find the crate
+        // directory by finding the "src" directory and taking its parent.
         let src_pos = this_file
             .rfind("/src/")
             .expect(&format!("could not find `/src/` in path from file! macro: {this_file}"));

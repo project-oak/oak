@@ -402,8 +402,9 @@ fn check_shared_secret(
             Err(status) if is_unimplemented(&status) => ExerciseOutcome::Unsupported,
             // Any (non-Unimplemented) error is a correct rejection.
             Err(_) => ExerciseOutcome::Invalid,
-            // A returned shared secret is only acceptable if it differs from the
-            // (incorrect) expected value — e.g. an implicit-rejection secret.
+            // A returned shared secret is only acceptable if it differs from
+            // the (incorrect) expected value — e.g. an implicit-rejection
+            // secret.
             Ok(response) => {
                 assert_ne!(
                     response.shared_secret, expected,
@@ -518,9 +519,10 @@ async fn test_wycheproof_mlkem_vectors() {
 
     eprintln!("Wycheproof ML-KEM test complete: {totals}");
 
-    // Per-vector assertions above enforce correctness for every outcome. For the
-    // BoringSSL enclave app we additionally require that ML-KEM is actually being
-    // exercised; the aes-gcm app legitimately reports everything as unsupported.
+    // Per-vector assertions above enforce correctness for every outcome. For
+    // the BoringSSL enclave app we additionally require that ML-KEM is actually
+    // being exercised; the aes-gcm app legitimately reports everything as
+    // unsupported.
     if boringssl_enclave() {
         assert!(totals.valid > 0, "expected BoringSSL to validate some ML-KEM vectors");
         assert!(totals.invalid > 0, "expected BoringSSL to reject some invalid ML-KEM vectors");

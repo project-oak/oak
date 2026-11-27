@@ -215,9 +215,9 @@ pub fn verify_quote_cert_chain_and_extract_leaf(
     } else {
         Err(anyhow!("certification data is not a PCK certificate chain"))
     }?;
-    // The PCK certificate chain includes the root certificate, but we want to make
-    // sure it matches the actual root certificate that was published. So we replace
-    // the provided root certificate with the actual published one.
+    // The PCK certificate chain includes the root certificate, but we want to
+    // make sure it matches the actual root certificate that was published. So
+    // we replace the provided root certificate with the actual published one.
     certificates.pop().ok_or_else(|| anyhow!("certificate chain is empty"))?;
     let root = Certificate::from_pem(PCK_ROOT.as_bytes())
         .map_err(anyhow::Error::msg)
@@ -228,8 +228,8 @@ pub fn verify_quote_cert_chain_and_extract_leaf(
     let leaf = signee.clone();
     // Make sure the leaf certificate is valid.
     check_certificate_validity(verification_time, &leaf)?;
-    // Each certificate must be signed by the next one in the chain and the signer
-    // must be valid.
+    // Each certificate must be signed by the next one in the chain and the
+    // signer must be valid.
     for (intermediate_count, signer) in chain.enumerate() {
         check_certificate_validity(verification_time, signer)?;
         anyhow::ensure!(
@@ -404,9 +404,9 @@ impl RtmrEmulator {
     /// Extends the RTMR with the new SHA2-384 digest.
     pub fn extend(&mut self, digest: &[u8; SHA2_384_DIGEST_SIZE]) {
         let mut current = self.state.to_vec();
-        // Extension is done by concatenating the current state and the new digest, and
-        // then calculating the SHA2-384 digest of that value. See section 5.4.6 of the
-        // [Intel® TDX Module v1.5 ABI Specification](https://cdrdv2.intel.com/v1/dl/getContent/817877?fileName=intel-tdx-module-1.5-abi-spec-348551004.pdf)
+        // Extension is done by concatenating the current state and the new
+        // digest, and then calculating the SHA2-384 digest of that value. See
+        // section 5.4.6 of the [Intel® TDX Module v1.5 ABI Specification](https://cdrdv2.intel.com/v1/dl/getContent/817877?fileName=intel-tdx-module-1.5-abi-spec-348551004.pdf)
         // for more information.
         current.extend_from_slice(digest.as_slice());
         self.state = Sha384::from_contents(&current).into();

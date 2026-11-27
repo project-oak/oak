@@ -298,7 +298,7 @@ impl EndorsementLoader {
             .any(|c| c.r#type == INLINE_CLAIM_TYPE || c.r#type == MPM_CLAIM_TYPE)
         {
             let hex_digest = get_hex_digest_from_statement(&statement)?;
-            subject = Some(self.storage.get_file(&format!("sha2-256:{}", &hex_digest.sha2_256))?);
+            subject = Some(self.storage.get_file(&format!("sha2-256:{}", hex_digest.sha2_256))?);
         }
 
         let signature_hash =

@@ -85,21 +85,21 @@ impl ZeroPage {
     ) -> Option<(&'static [u8], [u8; 32])> {
         let file = fw_cfg.get_setup_file()?;
         let size = file.size();
-        // We temporarily copy the setup data to the end of available mapped virtual
-        // memory.
+        // We temporarily copy the setup data to the end of available mapped
+        // virtual memory.
         let start = find_suitable_dma_address(size, self.inner.e820_table())
             .expect("no suitable DMA address available");
         let address = crate::phys_to_virt(start);
 
-        // Safety: we have confirmed that the memory is backed by physical RAM and not
-        // currently used for anything else. We will overwrite all of it, so
-        // it does not have to be initialized.
+        // Safety: we have confirmed that the memory is backed by physical RAM
+        // and not currently used for anything else. We will overwrite all of
+        // it, so it does not have to be initialized.
         let buf = unsafe { slice::from_raw_parts_mut::<u8>(address.as_mut_ptr(), size) };
         let actual_size = fw_cfg.read_file(&file, buf).expect("could not read setup data");
         assert_eq!(actual_size, size, "setup data did not match expected size");
-        // The initial ram disk location and size are not constant. We will overwrite it
-        // later anyway, so we overwrite it with zeros before measuring so
-        // we can get consistent measurement. See <https://www.kernel.org/doc/html/v6.7/arch/x86/boot.html> for
+        // The initial ram disk location and size are not constant. We will
+        // overwrite it later anyway, so we overwrite it with zeros before
+        // measuring so we can get consistent measurement. See <https://www.kernel.org/doc/html/v6.7/arch/x86/boot.html> for
         // information on the  field offsets.
         *u32::mut_from_bytes(&mut buf[0x218..0x21C]).expect("invalid slice for initrd location") =
             0;
@@ -107,19 +107,20 @@ impl ZeroPage {
 
         let measurement = buf.measure();
 
-        // The header information starts at offset 0x01F1 from the start of the setup
-        // data.
+        // The header information starts at offset 0x01F1 from the start of the
+        // setup data.
         let hdr_start = 0x1F1usize;
-        // We can determine the end of the setup header information by adding the value
-        // of the byte at offset 0x201 to the value 0x202. That byte is supplied by the
-        // untrusted host, and a newer kernel may declare a header larger than the one
-        // we keep, so clamp the range to the size of `hdr` and to the data we read.
+        // We can determine the end of the setup header information by adding
+        // the value of the byte at offset 0x201 to the value 0x202. That byte
+        // is supplied by the untrusted host, and a newer kernel may declare a
+        // header larger than the one we keep, so clamp the range to the size of
+        // `hdr` and to the data we read.
         let dest = self.inner.hdr.as_mut_bytes();
         let hdr_end =
             (0x202usize + (buf[0x201] as usize)).min(hdr_start + dest.len()).min(buf.len());
         let src = &buf[hdr_start..hdr_end];
-        // If we are loading an older kernel, the setup header might be a bit shorter.
-        // New fields for more recent versions of the boot protocol are
+        // If we are loading an older kernel, the setup header might be a bit
+        // shorter. New fields for more recent versions of the boot protocol are
         // added to the end of the setup header and there is padding after
         // header, so the resulting data stucture should still be understood
         // correctly by the kernel.
@@ -145,15 +146,15 @@ impl ZeroPage {
             Some(e820_entries) => e820_entries,
             None => {
                 log::debug!("using fw_cfg to create the E820 table");
-                // Safety: BootE820Entry has the same structure as what qemu uses, and we're
-                // limiting ourselves to up to 128 entries.
+                // Safety: BootE820Entry has the same structure as what qemu
+                // uses, and we're limiting ourselves to up to 128 entries.
                 match unsafe { fw_cfg.read_file_by_name(c"etc/e820", &mut self.inner.e820_table) } {
                     Ok(len_bytes) => len_bytes / size_of::<BootE820Entry>(),
                     Err(err) => {
                         log::warn!("failed to read 'etc/e820': {}, falling back to CMOS", err);
 
-                        // We don't support the early reservation entries, so panic if there are
-                        // any.
+                        // We don't support the early reservation entries, so
+                        // panic if there are any.
                         if fw_cfg.read_e820_reservation_table_size().unwrap_or(0) > 0 {
                             panic!("QEMU_E820_RESERVATION_TABLE was not empty!");
                         }
@@ -184,14 +185,14 @@ impl ZeroPage {
     /// Overrides the layout of the legacy region [0xA0000,0x100000), whatever
     /// the VMM put there.
     fn apply_legacy_memory_layout(&mut self) {
-        // We leave a gap in the region [0xA0000,0xC0000) since historically this
-        // contained the VGA frame buffer.
+        // We leave a gap in the region [0xA0000,0xC0000) since historically
+        // this contained the VGA frame buffer.
         self.ensure_e820_gap(0xA_0000, 0x2_0000);
-        // Reserve [0xC0000,0x100000) (the option ROM area and the SMBIOS range) as
-        // Stage0 initializes this memory to handle legacy scans of it. Besides the
-        // SMBIOS entry point search, Linux scans [0x80000,0x100000) minus the VGA
-        // window for an iBFT on every non-EFI boot (`reserve_ibft_region()`,
-        // <https://github.com/torvalds/linux/blob/master/drivers/firmware/iscsi_ibft_find.c>).
+        // Reserve [0xC0000,0x100000) (the option ROM area and the SMBIOS range)
+        // as Stage0 initializes this memory to handle legacy scans of it.
+        // Besides the SMBIOS entry point search, Linux scans [0x80000,0x100000)
+        // minus the VGA window for an iBFT on every non-EFI boot
+        // (`reserve_ibft_region()`, <https://github.com/torvalds/linux/blob/master/drivers/firmware/iscsi_ibft_find.c>).
         // Left unvalidated under SEV-SNP, that read of 0xC0000 kills the kernel
         // with "Unsupported exit-code 0x404 in early #VC exception".
         self.insert_e820_entry(BootE820Entry::new(0xC_0000, 0x4_0000, E820EntryType::RESERVED));
@@ -396,15 +397,15 @@ impl ZeroPage {
         let cmdline =
             CString::new(cmdline.as_ref().as_bytes()).expect("invalid kernel command-line");
         let source = cmdline.as_bytes_with_nul();
-        // Create and leak a buffer in the boot allocator so that it can outlive Stage
-        // 0.
+        // Create and leak a buffer in the boot allocator so that it can outlive
+        // Stage 0.
         let mut buf = Vec::with_capacity_in(source.len(), &BOOT_ALLOC);
         buf.resize(buf.capacity(), 0u8);
         buf.copy_from_slice(source);
         let buf = buf.leak();
         self.inner.hdr.cmd_line_ptr = buf.as_ptr() as u32;
-        // As per the Linux boot protocol `cmdline_size` does not include the trailing
-        // \0.
+        // As per the Linux boot protocol `cmdline_size` does not include the
+        // trailing \0.
         self.inner.hdr.cmdline_size = cmdline.as_bytes().len() as u32;
     }
 
@@ -422,12 +423,12 @@ impl ZeroPage {
 
     /// Sets the address and size of the initial RAM disk.
     pub fn set_initial_ram_disk(&mut self, ram_disk: &'static [u8]) {
-        // The address of the RAM disk will always be in the lower 32-bit range of
-        // virtual memory since we only identity-map the first 1GiB of RAM and
-        // QEMU only provides 32-bit addresses via the fw_cfg device.
+        // The address of the RAM disk will always be in the lower 32-bit range
+        // of virtual memory since we only identity-map the first 1GiB of RAM
+        // and QEMU only provides 32-bit addresses via the fw_cfg device.
         self.inner.hdr.ramdisk_image = ram_disk.as_ptr() as u64 as u32;
-        // The size of the RAM disk will always fit into 32 bits since we only map a
-        // maximum of 1GiB of RAM.
+        // The size of the RAM disk will always fit into 32 bits since we only
+        // map a maximum of 1GiB of RAM.
         self.inner.hdr.ramdisk_size = ram_disk.len() as u32;
     }
 
@@ -468,11 +469,11 @@ fn build_e820_from_nvram<P: crate::Platform>(
     }
 
     // Time to put all that we know together.
-    // First, we'll leave the top 256K just below the 4G mark reserved for the BIOS
-    // itself. Second, leave the last 4 pages of low memory as reserved just
-    // below the BIOS area as reserved; according to SeaBIOS, KVM stores some
-    // data structures there. Thus, the maximum memory we can have under 4G is
-    // 0x1_0000_0000 - (44 * 0x1000) = 0xFFFB_C000.
+    // First, we'll leave the top 256K just below the 4G mark reserved for the
+    // BIOS itself. Second, leave the last 4 pages of low memory as reserved
+    // just below the BIOS area as reserved; according to SeaBIOS, KVM stores
+    // some data structures there. Thus, the maximum memory we can have under 4G
+    // is 0x1_0000_0000 - (44 * 0x1000) = 0xFFFB_C000.
     if rs > 0xFFFB_C000 {
         rs = 0xFFFB_C000;
     };
@@ -748,7 +749,8 @@ mod tests {
             (limit as usize) - 0x1_0000_1000,
             E820EntryType::RAM,
         ));
-        // RESERVED may reach `limit` (e.g. AMD HT hole at 1 TiB on 40-bit guests).
+        // RESERVED may reach `limit` (e.g. AMD HT hole at 1 TiB on 40-bit
+        // guests).
         zero_page.inner.append_e820_entry(BootE820Entry::new(
             (limit as usize) - 0x1000,
             0x1000,

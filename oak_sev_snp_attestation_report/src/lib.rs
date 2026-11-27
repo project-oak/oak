@@ -204,9 +204,9 @@ pub enum AmdProduct {
 impl AttestationReportData {
     /// Gets the platform info field as a `PlatformInfo` representation.
     pub fn get_platform_info(&self) -> PlatformInfo {
-        // The latest documentation defines only the lowest 5 bits, with the others
-        // reserved. We, however, have encountered the reserved bits being set in the
-        // wild; therefore, mask them out here.
+        // The latest documentation defines only the lowest 5 bits, with the
+        // others reserved. We, however, have encountered the reserved bits
+        // being set in the wild; therefore, mask them out here.
         PlatformInfo::from_bits_truncate(self.platform_info)
     }
 

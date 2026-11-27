@@ -96,8 +96,8 @@ extern "sysv64" fn syscall_handler(
     arg5: usize,
     arg6: usize,
 ) -> isize {
-    // SysV ABI: arguments are in RDI, RSI, RDX, RCX, R8, R9, top of stack; return
-    // value in RAX (which matches SYSRET!)
+    // SysV ABI: arguments are in RDI, RSI, RDX, RCX, R8, R9, top of stack;
+    // return value in RAX (which matches SYSRET!)
     match Syscall::from_repr(syscall) {
         Some(Syscall::Read) => syscall_read(arg1 as i32, (arg2 as *mut c_void).into(), arg3),
         Some(Syscall::Write) => syscall_write(arg1 as i32, (arg2 as *const c_void).into(), arg3),
@@ -150,8 +150,8 @@ impl GsData {
         // Store the gsdata structure in the kernel heap.
         // We need the GsData to stick around statically, so we'll leak it here.
         //
-        // Safety: This is called during initialization, so we know no other threads are
-        // accessing GS_DATA
+        // Safety: This is called during initialization, so we know no other
+        // threads are accessing GS_DATA
         unsafe {
             GS_DATA.kernel_sp = kernel_sp;
             KernelGsBase::write(VirtAddr::from_ptr(addr_of_mut!(GS_DATA)));
@@ -208,7 +208,8 @@ impl GsData {
                 })
                 .transpose()?;
         }
-        // Safety: the new page table maintains the same mappings for kernel space.
+        // Safety: the new page table maintains the same mappings for kernel
+        // space.
         unsafe {
             crate::PAGE_TABLES.lock().replace(GS_DATA.user_pml4s[pid]);
             GS_DATA.current_pid = pid;
@@ -238,8 +239,8 @@ static USERSPACE_VIRT_END: u64 = mm::USERSPACE_VIRT_END;
 extern "C" fn syscall_entrypoint() {
     // When user code uses `SYSCALL`, the following happens (abridged):
     //  - RIP of the instruction following the SYSCALL will be in RCX
-    //  - RFLAGS will be saved in R11, and the bits set in SFMASK will be cleared
-    //    (see `enable_syscalls()`)
+    //  - RFLAGS will be saved in R11, and the bits set in SFMASK will be
+    //    cleared (see `enable_syscalls()`)
     //  - new RIP will be loaded from LSTAR (see `enable_syscalls()`)
     //  - CS and SS selectors will be loaded from STAR (see `init_gdt()` in
     //    `descriptors.rs`)
@@ -252,11 +253,11 @@ extern "C" fn syscall_entrypoint() {
     //    `descriptors.rs`)
     //  - CPL will be forced to 3
     //
-    // Note that (a) this does not preserve RCX and R11, which the user code will
-    // take into account, and (b) SYSRET will always go back to ring 3.
+    // Note that (a) this does not preserve RCX and R11, which the user code
+    // will take into account, and (b) SYSRET will always go back to ring 3.
     //
-    // See SYSCALL and SYSRET in AMD64 Architecture Programmer's Manual, Volume 3
-    // for more details.
+    // See SYSCALL and SYSRET in AMD64 Architecture Programmer's Manual, Volume
+    // 3 for more details.
     naked_asm! {
         // Check that RSP is in the lower half of memory (user space) and is large enough to
         // hold the saved register frame without underflowing.

@@ -18,7 +18,6 @@
 //! shared memory.
 
 #![no_std]
-#![feature(allocator_api)]
 extern crate alloc;
 
 use alloc::{collections::VecDeque, vec::Vec};
@@ -118,16 +117,17 @@ impl<'a, A: Allocator> SimpleIo<'a, A> {
         // Safety: we read the value as a u32 and validate it before using it.
         let length = unsafe { self.input_length_port.try_read().ok()? } as usize;
 
-        // Use a memory fence to ensure the read from the device happens before the read
-        // from the buffer.
+        // Use a memory fence to ensure the read from the device happens before
+        // the read from the buffer.
         core::sync::atomic::fence(core::sync::atomic::Ordering::Acquire);
 
         if length == 0 {
             return None;
         }
 
-        // A length larger than the buffer size indicates a corrupt or malicious VMM
-        // device implementation. This is probably not recoverable, so panic.
+        // A length larger than the buffer size indicates a corrupt or malicious
+        // VMM device implementation. This is probably not recoverable, so
+        // panic.
         assert!(length <= INPUT_BUFFER_LENGTH, "invalid simple IO input message length.");
         let mut result = VecDeque::with_capacity(length);
         result.extend(&self.input_buffer[..length]);
@@ -146,17 +146,17 @@ impl<'a, A: Allocator> SimpleIo<'a, A> {
         let length = core::cmp::min(OUTPUT_BUFFER_LENGTH, data.len());
         self.output_buffer[..length].copy_from_slice(&data[..length]);
 
-        // Use a memory fence to ensure that the data is written to the buffer before we
-        // notify the VMM.
+        // Use a memory fence to ensure that the data is written to the buffer
+        // before we notify the VMM.
         core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
 
-        // Safety: this usage is safe, as we as only write an uninterpreted u32 value to
-        // the port.
+        // Safety: this usage is safe, as we as only write an uninterpreted u32
+        // value to the port.
         unsafe {
             self.output_length_port.try_write(length as u32)?;
 
-            // Read back how much the host was able to consume from the buffer. If the count
-            // is less than 0, there was an error.
+            // Read back how much the host was able to consume from the buffer.
+            // If the count is less than 0, there was an error.
             self.output_length_port.try_read()
         }
         .and_then(|ret| {
@@ -179,8 +179,8 @@ fn write_address(
     let address = buffer_pointer.as_u64();
     let address_msb = (address >> 32) as u32;
     let address_lsb = address as u32;
-    // Safety: this usage is safe, as we as only write uninterpreted u32 values to
-    // the ports.
+    // Safety: this usage is safe, as we as only write uninterpreted u32 values
+    // to the ports.
     unsafe {
         let mut msb_writer: Port<u32> = io_port_factory.new_writer(msb_port);
         let mut lsb_writer: Port<u32> = io_port_factory.new_writer(lsb_port);

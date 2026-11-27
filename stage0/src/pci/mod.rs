@@ -89,7 +89,8 @@ impl PciAddress {
 
     // Returns the header type for the address.
     fn header_type(&self, access: &mut dyn ConfigAccess) -> Result<u8, &'static str> {
-        // Register 0x03: BIST, header type, latency timer, cache line size (8b each)
+        // Register 0x03: BIST, header type, latency timer, cache line size (8b
+        // each)
         let value = access.read(self.0, 0x03)?;
         Ok((value >> 16) as u8)
     }
@@ -163,8 +164,8 @@ impl Iterator for BusDeviceIterator {
         // Shortcircuit if we've exhausted the bus.
         let current_address = self.address?;
 
-        // Shortcut: if we know we're on a single-function device, step over to the next
-        // device.
+        // Shortcut: if we know we're on a single-function device, step over to
+        // the next device.
         self.address =
             if current_address.is_multi_function_device(self.access.lock().as_mut()).unwrap() {
                 current_address.next()
@@ -180,10 +181,10 @@ impl Iterator for BusDeviceIterator {
                 break;
             }
             // No; skip to the next function.
-            // For future: can we skip all the functions and skip to the next device if
-            // function() == 0? Inside a multi-function device there can be
-            // gaps, but we'll need to read from the spec if function 0 is
-            // always assumed to exist in multi-function devices.
+            // For future: can we skip all the functions and skip to the next
+            // device if function() == 0? Inside a multi-function device there
+            // can be gaps, but we'll need to read from the spec if function 0
+            // is always assumed to exist in multi-function devices.
             self.address = address.next();
         }
 
@@ -297,7 +298,8 @@ impl PciBus {
 #[derive(Debug)]
 pub struct PciWindows {
     pub pci_window_16: Range<u16>,
-    // These are still memory addresses, but we use u32 here as they must be in 32-bit memory.
+    // These are still memory addresses, but we use u32 here as they must be in
+    // 32-bit memory.
     pub pci_window_32: Range<u32>,
     pub pci_window_64: Range<u64>,
 }
@@ -308,8 +310,8 @@ fn init_machine<P: Platform, M: Machine>(
     zero_page: &mut ZeroPage,
     config_access: Rc<Spinlock<Box<dyn ConfigAccess>>>,
 ) -> Result<Option<PciWindows>, &'static str> {
-    // Determine the PCI holes. How this is done is unfortunately extremely clunky
-    // and machine-specific.
+    // Determine the PCI holes. How this is done is unfortunately extremely
+    // clunky and machine-specific.
     let pci_windows = PciWindows {
         pci_window_16: M::io_port_range(firmware, zero_page)?,
         pci_window_32: M::mmio32_hole(firmware, zero_page)?,
@@ -340,8 +342,8 @@ pub fn init<P: Platform>(
 
     // This type is convoluted because...
     // (a) we need an Rc because of reference counting;
-    // (b) we need Spinlock to enforce mutual exclusion (technically not an issue
-    // because we don't have concurrency in stage0 but Rust enforces that)
+    // (b) we need Spinlock to enforce mutual exclusion (technically not an
+    // issue because we don't have concurrency in stage0 but Rust enforces that)
     // (c) a Box because we want `dyn ConfigAccess`, not a concrete type.
     let config_access: Rc<Spinlock<Box<dyn ConfigAccess>>> =
         Rc::new(Spinlock::new(Box::new(CAM::new::<P>())));

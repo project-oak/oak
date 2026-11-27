@@ -95,8 +95,8 @@ fn chunk_up_lookup_data(
 ) -> Vec<LookupDataChunk> {
     let mut chunks = Vec::new();
 
-    // We will add the estimated size of ever LookupDataEntry, and to account for
-    // the LookupData overhead, we generously estimate 50 bytes.
+    // We will add the estimated size of ever LookupDataEntry, and to account
+    // for the LookupData overhead, we generously estimate 50 bytes.
     let mut estimated_chunk_size = ByteUnit::Byte(50);
     // Overestimate delimiter size based on https://github.com/tokio-rs/prost/blob/0c350dc6ad3cd61dc9a1398dffab5ac312f3b245/src/lib.rs#L55
     let overestimated_delimiter_size = ByteUnit::Byte(10);
@@ -108,11 +108,11 @@ fn chunk_up_lookup_data(
             + ByteUnit::Byte(key.len() as u64)
             + ByteUnit::Byte(value.len() as u64);
 
-        // If the next element would exceed the maximum chunk size, create a new chunk.
+        // If the next element would exceed the maximum chunk size, create a new
+        // chunk.
         if estimated_chunk_size > max_chunk_size {
-            chunks.push(LookupDataChunk { items: entries });
+            chunks.push(LookupDataChunk { items: std::mem::take(&mut entries) });
             estimated_chunk_size = ByteUnit::Byte(50);
-            entries = Vec::new();
         };
 
         entries.push(LookupDataEntry { key: key.into(), value: value.into() })

@@ -86,7 +86,8 @@ unsafe impl<const N: usize> Allocator for BumpAllocator<N> {
         let offset = inner.index.load(Ordering::Acquire);
         let storage_ptr = inner.storage.as_mut_ptr() as *mut u8;
 
-        // We may need to allocate extra bytes to ensure proper alignment in memory.
+        // We may need to allocate extra bytes to ensure proper alignment in
+        // memory.
         let align = if !(storage_ptr as usize + offset).is_multiple_of(layout.align()) {
             layout.align() - ((storage_ptr as usize + offset) % layout.align())
         } else {
@@ -100,8 +101,8 @@ unsafe impl<const N: usize> Allocator for BumpAllocator<N> {
 
         inner.index.fetch_add(align + layout.size(), Ordering::SeqCst);
 
-        // Safety: we've reserved memory from [offset, offset + align + size) so this
-        // will not exceed the bounds of `self.storage` and is not aliased.
+        // Safety: we've reserved memory from [offset, offset + align + size) so
+        // this will not exceed the bounds of `self.storage` and is not aliased.
         Ok(NonNull::slice_from_raw_parts(
             unsafe { NonNull::new_unchecked(storage_ptr.add(offset + align)) },
             layout.size(),
@@ -137,8 +138,8 @@ unsafe impl<A: Allocator, P: Platform> Allocator for SharedAllocator<A, P> {
             layout.align_to(Size4KiB::SIZE as usize).map_err(|_| AllocError)?.pad_to_align();
         let allocation = self.inner.allocate(layout)?;
         for offset in (0..allocation.len()).step_by(Size4KiB::SIZE as usize) {
-            // Safety: the allocation has succeeded and the offset won't exceed the size of
-            // the allocation.
+            // Safety: the allocation has succeeded and the offset won't exceed
+            // the size of the allocation.
             share_page::<P>(Page::containing_address(VirtAddr::from_ptr(unsafe {
                 allocation.as_non_null_ptr().as_ptr().add(offset)
             })))
@@ -153,8 +154,8 @@ unsafe impl<A: Allocator, P: Platform> Allocator for SharedAllocator<A, P> {
             .unwrap()
             .pad_to_align();
         for offset in (0..layout.size()).step_by(Size4KiB::SIZE as usize) {
-            // Safety: the allocation has succeeded and the offset won't exceed the size of
-            // the allocation.
+            // Safety: the allocation has succeeded and the offset won't exceed
+            // the size of the allocation.
             unshare_page::<P>(Page::containing_address(VirtAddr::from_ptr(unsafe {
                 ptr.as_ptr().add(offset)
             })))
@@ -235,8 +236,8 @@ pub fn init_global_allocator(e820_table: &[BootE820Entry]) {
         panic!("heap is not backed by physical memory");
     }
 
-    // Safety: The memory between 1MiB and 2MiB is not used for anything else, and
-    // we have checked that this range is backed by physical memory.
+    // Safety: The memory between 1MiB and 2MiB is not used for anything else,
+    // and we have checked that this range is backed by physical memory.
     unsafe {
         crate::SHORT_TERM_ALLOC
             .lock()
@@ -278,15 +279,15 @@ mod tests {
             _y: u64,
         }
         // Allow for max 7-byte alignment + 2*8 (size of Foo)
-        // The padding we need to use is ~random; it depends where exactly in memory our
-        // buffer lands, as that is not required to be perfectly aligned with
-        // any particular boundary.
+        // The padding we need to use is ~random; it depends where exactly in
+        // memory our buffer lands, as that is not required to be perfectly
+        // aligned with any particular boundary.
         let alloc = BumpAllocator::<23>::uninit();
         let val = Box::new_in(Foo { x: 16, _y: 16 }, &alloc);
         assert_eq!(0, val.as_ref() as *const Foo as usize % core::mem::align_of::<Foo>());
         assert_eq!(16, val.x);
-        // Even if the initial alignment was perfect by chance, we've used up 16 bytes,
-        // so this won't fit
+        // Even if the initial alignment was perfect by chance, we've used up 16
+        // bytes, so this won't fit
         let val = Box::try_new_in(Foo { x: 1, _y: 1 }, &alloc);
         assert!(val.is_err());
     }

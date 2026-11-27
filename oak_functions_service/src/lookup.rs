@@ -101,10 +101,11 @@ mod mutexes {
 /// like RCU.
 pub struct LookupDataManager<const S: usize> {
     data: mutexes::RwLock<(u64, Arc<[Data; S]>)>,
-    // The outer RwLock guards the DataBuilder-s themselves; while inserting data you need a read
-    // lock on the outer RwLock, but when finalizing lookup data you need to grab a write lock.
-    // The inner lock guards the contents of the DataBuilder, ensuring that we add data from only
-    // one thread at a time.
+    // The outer RwLock guards the DataBuilder-s themselves; while inserting
+    // data you need a read lock on the outer RwLock, but when finalizing lookup
+    // data you need to grab a write lock. The inner lock guards the contents of
+    // the DataBuilder, ensuring that we add data from only one thread at a
+    // time.
     data_builder: mutexes::RwLock<(u64, [mutexes::Mutex<DataBuilder>; S])>,
     logger: Arc<dyn OakLogger>,
 }
@@ -120,8 +121,8 @@ impl<const S: usize> LookupDataManager<S> {
                 OsRng.next_u64(),
                 Arc::new(array::from_fn(|_| Data::default())),
             )),
-            // Incrementally builds the backing data that will be used by new `LookupData`
-            // instances when finished.
+            // Incrementally builds the backing data that will be used by new
+            // `LookupData` instances when finished.
             data_builder: mutexes::RwLock::new((
                 OsRng.next_u64(),
                 array::from_fn(|_| mutexes::Mutex::new(DataBuilder::default())),
@@ -165,8 +166,8 @@ impl<const S: usize> LookupDataManager<S> {
         info!("Finish extending next lookup data");
     }
 
-    // Finish building the next lookup data and replace the current lookup data in
-    // place.
+    // Finish building the next lookup data and replace the current lookup data
+    // in place.
     pub fn finish_next_lookup_data(&self) {
         let data_len: usize;
         let next_data_len: usize;
@@ -281,8 +282,8 @@ mod tests {
 
     #[test]
     fn test_lookup_data_instance_consistency() {
-        // Ensure that the data for a specific lookup data instance remains consistent
-        // even if the data in the manager has been updated.
+        // Ensure that the data for a specific lookup data instance remains
+        // consistent even if the data in the manager has been updated.
         let manager = LookupDataManager::<1>::new_empty(Arc::new(TestLogger));
         let lookup_data_0 = manager.create_lookup_data();
         assert_eq!(lookup_data_0.len(), 0);

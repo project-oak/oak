@@ -54,8 +54,8 @@ fn kernel_fits_in_memory(size: usize, e820_table: &[BootE820Entry]) -> bool {
     let Some(end) = start.checked_add(size as u64) else {
         return false;
     };
-    // The kernel is written through the identity map, which only covers the first
-    // `TOP_OF_VIRTUAL_MEMORY` bytes.
+    // The kernel is written through the identity map, which only covers the
+    // first `TOP_OF_VIRTUAL_MEMORY` bytes.
     if end > crate::TOP_OF_VIRTUAL_MEMORY {
         return false;
     }
@@ -96,9 +96,9 @@ impl Kernel {
         let file = fw_cfg.get_kernel_file().expect("did not find kernel file");
         let size = file.size();
 
-        // The size is supplied by the untrusted VMM. Reject a kernel that would not
-        // fit at the fixed load address before forming the destination slice, so we
-        // never write past the mapped RAM that backs it.
+        // The size is supplied by the untrusted VMM. Reject a kernel that would
+        // not fit at the fixed load address before forming the destination
+        // slice, so we never write past the mapped RAM that backs it.
         assert!(
             kernel_fits_in_memory(size, e820_table),
             "kernel image of {size} bytes does not fit in mapped guest memory"
@@ -108,8 +108,8 @@ impl Kernel {
         let start_address = crate::phys_to_virt(dma_address);
         log::debug!("Kernel image size {}", size);
         log::debug!("Kernel image start address {:#018x}", start_address.as_u64());
-        // Safety: we checked above that `size` bytes at `DEFAULT_BZIMAGE_START` lie
-        // within mapped RAM.
+        // Safety: we checked above that `size` bytes at `DEFAULT_BZIMAGE_START`
+        // lie within mapped RAM.
         let buf = unsafe { slice::from_raw_parts_mut::<u8>(start_address.as_mut_ptr(), size) };
         let actual_size = fw_cfg.read_file(&file, buf).expect("could not read kernel file");
         assert_eq!(actual_size, size, "kernel size did not match expected size");
@@ -124,8 +124,8 @@ impl Kernel {
     }
 
     pub fn entry(&self) -> VirtAddr {
-        // Safety: For a bzImage the 64-bit entry point is at offset 0x200 from the
-        // start of the 64-bit kernel. See <https://www.kernel.org/doc/html/v6.3/x86/boot.html>.
+        // Safety: For a bzImage the 64-bit entry point is at offset 0x200 from
+        // the start of the 64-bit kernel. See <https://www.kernel.org/doc/html/v6.3/x86/boot.html>.
         VirtAddr::from_ptr(unsafe { self.0.as_ptr().add(0x200) })
     }
 
@@ -251,7 +251,8 @@ mod tests {
     fn accepts_kernel_that_fits_in_ram() {
         // 512 MiB of RAM starting just above the first 1 MiB.
         let e820 = [ram(0x10_0000, 0x2000_0000)];
-        // A 64 MiB kernel at 32 MiB ends at 96 MiB, inside RAM and the identity map.
+        // A 64 MiB kernel at 32 MiB ends at 96 MiB, inside RAM and the identity
+        // map.
         expect_that!(kernel_fits_in_memory(0x0400_0000, &e820), eq(true));
     }
 

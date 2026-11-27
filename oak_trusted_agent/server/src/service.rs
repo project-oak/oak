@@ -59,16 +59,17 @@ impl TrustedAgentService for TrustedAgentServiceImpl {
         let mut request_stream = request.into_inner();
         let (tx, rx) = tokio::sync::mpsc::channel(RESPONSE_BUFFER_SIZE);
 
-        // Spin up a new Wasm sandbox instance for this stream. It stays alive for
-        // the lifetime of the stream and is never shared with other streams.
+        // Spin up a new Wasm sandbox instance for this stream. It stays alive
+        // for the lifetime of the stream and is never shared with other
+        // streams.
         let state = HostState::new(self.host_config.clone());
         let mut session = self.sandbox.create_session(state).map_err(|e| {
             Status::internal(format!("failed to instantiate agent sandbox session: {e}"))
         })?;
 
-        // Spawn a background task to handle stream interaction. When the stream ends,
-        // the client disconnects or the agent fails, `session` drops, tearing down
-        // the Wasm instance.
+        // Spawn a background task to handle stream interaction. When the stream
+        // ends, the client disconnects or the agent fails, `session` drops,
+        // tearing down the Wasm instance.
         tokio::spawn(async move {
             while let Some(request_result) = request_stream.next().await {
                 let agent_request = match request_result {
@@ -83,12 +84,14 @@ impl TrustedAgentService for TrustedAgentServiceImpl {
                     }
                 };
 
-                // Errors are not recoverable within the session, so they end the stream.
+                // Errors are not recoverable within the session, so they end
+                // the stream.
                 let result = match agent_request.request {
                     Some(ProtoRequest::UserMessage(user_msg)) => {
-                        // The model and tool backends perform blocking I/O, so the
-                        // Wasm step runs on the blocking thread pool. The session is
-                        // moved into the task and handed back with the result.
+                        // The model and tool backends perform blocking I/O, so
+                        // the Wasm step runs on the blocking thread pool. The
+                        // session is moved into the task and handed back with
+                        // the result.
                         let step = tokio::task::spawn_blocking(move || {
                             let result = session.step(&user_msg.text);
                             (session, result)
@@ -97,8 +100,8 @@ impl TrustedAgentService for TrustedAgentServiceImpl {
                         let (returned_session, result) = match step {
                             Ok(step) => step,
                             Err(e) => {
-                                // The session was lost with the panicked task, so the
-                                // stream cannot continue.
+                                // The session was lost with the panicked task,
+                                // so the stream cannot continue.
                                 let _ = tx
                                     .send(Err(Status::internal(format!(
                                         "agent step panicked: {e}"
@@ -125,7 +128,8 @@ impl TrustedAgentService for TrustedAgentServiceImpl {
                 };
 
                 if tx.send(Ok(response)).await.is_err() {
-                    // Receiver dropped (client closed connection or dropped response stream)
+                    // Receiver dropped (client closed connection or dropped
+                    // response stream)
                     break;
                 }
             }

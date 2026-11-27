@@ -186,8 +186,8 @@ pub fn splice_attestation_header(buf: &[u8], feedback_json_base64: &str) -> Opti
     }
     let pos = buf.windows(4).position(|w| w == b"\r\n\r\n")?;
 
-    // Strip any pre-existing X-Oak-Attestation header lines from the HTTP headers
-    // slice before splicing.
+    // Strip any pre-existing X-Oak-Attestation header lines from the HTTP
+    // headers slice before splicing.
     let mut cleaned_headers = Vec::with_capacity(pos);
     let mut i = 0;
     while i < pos {

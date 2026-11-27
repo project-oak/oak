@@ -82,8 +82,8 @@ impl<'a, FW: Firmware> LoaderContext<'a, FW> {
         pci_windows: Option<PciWindows>,
         acpi_digest: &'a mut Sha256,
     ) -> Result<Self, &'static str> {
-        // If we have `pci_windows`, mix them into the digest as well as they may
-        // come from the hypervisor under some circumstances.
+        // If we have `pci_windows`, mix them into the digest as well as they
+        // may come from the hypervisor under some circumstances.
         if let Some(ref pci_windows) = pci_windows {
             acpi_digest.update(pci_windows.pci_window_16.start.as_bytes());
             acpi_digest.update(pci_windows.pci_window_16.end.as_bytes());
@@ -94,7 +94,8 @@ impl<'a, FW: Firmware> LoaderContext<'a, FW> {
         }
 
         // The CRS allowlist comes from the hypervisor. Nothing is mixed in when
-        // the file is absent, so that stays distinct from an all-zero allowlist.
+        // the file is absent, so that stays distinct from an all-zero
+        // allowlist.
         let crs_allowlist = read_pci_crs_allowlist(fwcfg)?;
         log::debug!("PCI CRS allowlist: {:?}", crs_allowlist);
         for entry in crs_allowlist.iter().flatten() {
@@ -166,8 +167,8 @@ impl From<AddChecksum> for RomfileCommand {
 
 impl core::fmt::Debug for RomfileCommand {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        // Safety: we check the tags; if a tag is not recognized, you get the padding
-        // which accepts all values.
+        // Safety: we check the tags; if a tag is not recognized, you get the
+        // padding which accepts all values.
         f.debug_struct("RomfileCommand")
             .field("tag", &self.tag)
             .field(
@@ -200,16 +201,16 @@ impl<FW: Firmware, F: Files> Invoke<FW, F> for RomfileCommand {
             return Ok(());
         }
         if self.tag == 0 {
-            // Safety: interpreting the union as a byte array is safe, as it makes no
-            // assumptions about the meaning of any of the bytes.
+            // Safety: interpreting the union as a byte array is safe, as it
+            // makes no assumptions about the meaning of any of the bytes.
             log::debug!("ignoring empty ACPI linker command with body {:?}", unsafe {
                 &self.body.padding
             });
             return Ok(());
         }
 
-        // Safety: we extract the value out of the union based on the tag value, which
-        // is safe to do.
+        // Safety: we extract the value out of the union based on the tag value,
+        // which is safe to do.
         let command: &dyn Invoke<FW, F> = match self.tag() {
             Some(CommandTag::Allocate) => unsafe { &self.body.allocate },
             Some(CommandTag::AddPointer) => unsafe { &self.body.pointer },

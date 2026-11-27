@@ -113,8 +113,9 @@ fn test_verify_signed_attrs_valid_and_errors() {
         attrs
     };
 
-    // 2. Valid when EssCertIdV2.issuer_serial is omitted (`None`) or accompanied by
-    //    a single-valued legacy `id-aa-signingCertificate` attribute.
+    // 2. Valid when EssCertIdV2.issuer_serial is omitted (`None`) or
+    //    accompanied by a single-valued legacy `id-aa-signingCertificate`
+    //    attribute.
     let valid_sc_v2_no_is = SigningCertificateV2 {
         certs: vec![EssCertIdV2 {
             hash_algorithm: default_ess_hash_algorithm(),
@@ -168,8 +169,8 @@ fn test_verify_signed_attrs_valid_and_errors() {
         Ok(())
     );
 
-    // 3. EssCertIdV2.issuer_serial validation (wrong serial, wrong issuer DN, or
-    //    empty GeneralNames).
+    // 3. EssCertIdV2.issuer_serial validation (wrong serial, wrong issuer DN,
+    //    or empty GeneralNames).
     for bad_issuer_serial in [
         IssuerSerial {
             issuer: vec![GeneralName::DirectoryName(signer_cert.tbs_certificate.issuer.clone())],
@@ -299,8 +300,8 @@ fn test_verify_signed_attrs_valid_and_errors() {
         Err(TimeStampTokenError::MessageDigestMismatch)
     );
 
-    // 6. Missing, malformed, multi-valued, empty EssCertIdV2 sequence, or duplicate
-    //    SigningCertificateV2 / SigningCertificate attribute.
+    // 6. Missing, malformed, multi-valued, empty EssCertIdV2 sequence, or
+    //    duplicate SigningCertificateV2 / SigningCertificate attribute.
     let mut no_sc_attrs = Attributes::new();
     no_sc_attrs
         .insert(make_attr(ID_CONTENT_TYPE, vec![Any::encode_from(&ID_CT_TST_INFO).unwrap()]))
@@ -400,8 +401,9 @@ fn test_verify_signed_attrs_valid_and_errors() {
         Err(TimeStampTokenError::InvalidSigningCertificateAttr)
     );
 
-    // 7. CMSAlgorithmProtection validation (mismatched digestAlgorithm, mismatched
-    //    or missing signatureAlgorithm, present macAlgorithm, or non-CAP value).
+    // 7. CMSAlgorithmProtection validation (mismatched digestAlgorithm,
+    //    mismatched or missing signatureAlgorithm, present macAlgorithm, or
+    //    non-CAP value).
     for bad_cap in [
         CmsAlgorithmProtection {
             digest_algorithm: AlgorithmIdentifierOwned { oid: ID_SHA_256, parameters: None },
@@ -462,10 +464,11 @@ fn test_verify_signed_attrs_valid_and_errors() {
         Err(TimeStampTokenError::InvalidCmsAlgorithmProtection)
     );
 
-    // 8. Duplicate unrecognized attribute OID or empty Attribute.values set must be
-    //    rejected per RFC 5652 Section 5.3. (`Attributes` is `SetOfVec<Attribute>`,
-    //    which deduplicates by full DER encoding rather than by OID, so distinct
-    //    attribute values produce two entries with the same OID.)
+    // 8. Duplicate unrecognized attribute OID or empty Attribute.values set
+    //    must be rejected per RFC 5652 Section 5.3. (`Attributes` is
+    //    `SetOfVec<Attribute>`, which deduplicates by full DER encoding rather
+    //    than by OID, so distinct attribute values produce two entries with the
+    //    same OID.)
     let custom_oid = ObjectIdentifier::new_unwrap("1.2.3.4.5.6.7");
     let mut dup_custom_attrs = attrs_ok.clone();
     dup_custom_attrs.insert(make_attr(custom_oid, vec![Any::null()])).unwrap();
@@ -585,8 +588,8 @@ fn test_verify_time_stamp_token_structural_and_candidate_precedence_errors() {
         Err(TimeStampTokenError::MissingTstInfoContent)
     );
 
-    // Unsupported TSTInfo version, invalid accuracy (millis = 0 or micros = 1000),
-    // empty/duplicate TSTInfo extensions, and unhandled critical TSTInfo
+    // Unsupported TSTInfo version, invalid accuracy (millis = 0 or micros =
+    // 1000), empty/duplicate TSTInfo extensions, and unhandled critical TSTInfo
     // extension.
     let encode_tst = |tst: &TstInfo<'_>| -> Vec<u8> {
         let der = tst.to_der().unwrap();
@@ -776,16 +779,16 @@ fn test_verify_time_stamp_token_structural_and_candidate_precedence_errors() {
 
     // Candidate signer certificate resolution via `SigningCertificateV2`
     // (`verify_ess_cert_id`) runs before extension and chain checks:
-    // - If the only candidate matching `sid` is `fake_candidate` (a CA certificate
-    //   `certs[1]` lacking `id-kp-timeStamping` EKU whose issuer and serial are
-    //   overwritten to match `certs[0]`), validation fails with
+    // - If the only candidate matching `sid` is `fake_candidate` (a CA
+    //   certificate `certs[1]` lacking `id-kp-timeStamping` EKU whose issuer
+    //   and serial are overwritten to match `certs[0]`), validation fails with
     //   `SigningCertificateMismatch` rather than
     //   `MissingTimeStampingExtendedKeyUsage`.
     // - When `fake_candidate` precedes the real signer certificate `certs[0]`,
     //   `verify_ess_cert_id` skips `fake_candidate` and resolves `certs[0]`
     //   (reaching `MessageImprintMismatch` when the intermediate chain
-    //   `certs[1..3]` is present, or `UntrustedCertificateChain` when intermediates
-    //   are omitted).
+    //   `certs[1..3]` is present, or `UntrustedCertificateChain` when
+    //   intermediates are omitted).
     let mut fake_candidate = certs[1].clone();
     fake_candidate.tbs_certificate.issuer = certs[0].tbs_certificate.issuer.clone();
     fake_candidate.tbs_certificate.serial_number = certs[0].tbs_certificate.serial_number.clone();

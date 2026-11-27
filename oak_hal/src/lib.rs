@@ -121,10 +121,10 @@ pub const MAX_PHYS_ADDR: u64 = 1u64 << MAX_PHYS_ADDR_BITS;
 ///
 /// See AMD64 Architecture Programmer's Manual Vol. 3, `CPUID Fn8000_0008_EAX`.
 pub fn cpuid_guest_phys_addr_size(cpuid: CpuidResult) -> u8 {
-    // EDK2 treads carefully here as sometimes QEMU can report more physical bits
-    // than the CPU actually supports. We'll just assume these are correct and the
-    // CPUs *have* at least 40 physical address bits. We don't need to support
-    // particularly old machines, after all.
+    // EDK2 treads carefully here as sometimes QEMU can report more physical
+    // bits than the CPU actually supports. We'll just assume these are correct
+    // and the CPUs *have* at least 40 physical address bits. We don't need to
+    // support particularly old machines, after all.
 
     // First, see if GuestPhysAddrSize is set (bits 23:16).
     let guest_bits = ((cpuid.eax >> 16) & 0xFF) as u8;
@@ -371,7 +371,8 @@ mod tests {
     fn cpuid_guest_phys_addr_size_prefers_guest_bits_and_caps_at_52() {
         // GuestPhysAddrSize = 0 falls back to PhysAddrSize (bits 7:0).
         expect_that!(cpuid_guest_phys_addr_size(cpuid_eax(46)), eq(46));
-        // Non-zero GuestPhysAddrSize (bits 23:16) takes precedence over PhysAddrSize.
+        // Non-zero GuestPhysAddrSize (bits 23:16) takes precedence over
+        // PhysAddrSize.
         expect_that!(cpuid_guest_phys_addr_size(cpuid_eax((48 << 16) | 52)), eq(48));
         // Values above the x86_64 52-bit architectural maximum are clamped.
         expect_that!(cpuid_guest_phys_addr_size(cpuid_eax(60)), eq(52));

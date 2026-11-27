@@ -90,7 +90,8 @@ pub fn get_expected_values(
                 .context("getting CB expected values")?;
             Ok(ExpectedValues { r#type: Some(expected_values::Type::Cb(expected)) })
         }
-        // Evidence, endorsements and reference values must exist and reflect the same chain type.
+        // Evidence, endorsements and reference values must exist and reflect
+        // the same chain type.
         (None, _) => anyhow::bail!("Endorsements are empty"),
         (_, None) => anyhow::bail!("Reference values are empty"),
         (Some(_), Some(_)) => {
@@ -1242,7 +1243,8 @@ pub(crate) fn get_text_expected_values(
             )
             .context("verifying text endorsement")?;
             statement.validate_subject(&endorsement.subject)?;
-            // Compare the actual command line against the one inlined in the endorsement.
+            // Compare the actual command line against the one inlined in the
+            // endorsement.
             let regex = String::from_utf8(endorsement.subject.clone())
                 .context("endorsement subject is not utf8")?;
             Ok(TextExpectedValue {
@@ -1287,7 +1289,8 @@ pub(crate) fn acquire_text_expected_values(
                     .context("verifying text endorsement")?;
             let endorsement = signed.endorsement.as_ref().context("missing endorsement")?;
             statement.validate_subject(&endorsement.subject)?;
-            // Compare the actual command line against the one inlined in the endorsement.
+            // Compare the actual command line against the one inlined in the
+            // endorsement.
             let regex = String::from_utf8(endorsement.subject.clone())
                 .context("endorsement subject is not utf8")?;
             Ok((
@@ -1324,7 +1327,8 @@ pub(crate) fn acquire_text_expected_values(
             )
             .context("verifying text endorsement")?;
             statement.validate_subject(&endorsement.subject)?;
-            // Compare the actual command line against the one inlined in the endorsement.
+            // Compare the actual command line against the one inlined in the
+            // endorsement.
             let regex = String::from_utf8(endorsement.subject.clone())
                 .context("endorsement subject is not utf8")?;
             Ok((

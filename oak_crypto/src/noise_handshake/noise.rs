@@ -249,8 +249,8 @@ mod tests {
         for (handshake_type, ciphertext, expected_hash) in handshake_types {
             let mut noise = Noise::new(handshake_type);
             noise.mix_key("encryptAndHash".as_bytes());
-            // This test uses the values from MixKeyThenEncryptAndHash, but in the
-            // other direction.
+            // This test uses the values from MixKeyThenEncryptAndHash, but in
+            // the other direction.
             let plaintext = noise.decrypt_and_hash(&hex::decode(ciphertext).unwrap()).unwrap();
             // Verify plaintext is hex encoding of "plaintext".
             assert_eq!(hex::encode(plaintext), "706c61696e74657874");
