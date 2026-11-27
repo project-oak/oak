@@ -445,9 +445,13 @@ bazel_dep(name = "rules_java", version = "8.14.0")
 ##### Rust Toolchain Setup #####
 
 bazel_dep(name = "rules_shell", version = "0.6.1")
-bazel_dep(name = "rules_rust", version = "0.70.0")
-bazel_dep(name = "rules_rust_bindgen", version = "0.70.0")
-bazel_dep(name = "rules_rust_wasm_bindgen", version = "0.70.0")
+
+# Blocked from upgrading to >=0.71.1 because rules_rust 0.71.1+ requires
+# non-root modules (oak is a non-root dep of codelab and oak_private_memory)
+# to check in crate_universe lockfiles (`lockfile = ...`) for `crate.from_specs`.
+bazel_dep(name = "rules_rust", version = "0.71.0")
+bazel_dep(name = "rules_rust_bindgen", version = "0.71.0")
+bazel_dep(name = "rules_rust_wasm_bindgen", version = "0.71.0")
 
 # All Rust toolchains are configured in //bazel/rust:extensions.bzl
 # which reads the version and SHA256s from //bazel/rust:defs.bzl
@@ -2080,7 +2084,7 @@ crate.spec(
     features = [],
     package = "wasm-bindgen",
     repositories = ONLY_NO_STD,
-    version = "=0.2.105",
+    version = "=0.2.121",
 )
 crate.spec(
     default_features = True,

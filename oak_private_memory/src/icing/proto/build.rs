@@ -13,19 +13,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let r = runfiles::Runfiles::create().unwrap();
-    let external_path = r.rlocation("+_repo_rules2+icing/proto").unwrap();
+use std::path::PathBuf;
 
-    let all_protos = walkdir::WalkDir::new(&external_path)
-        .into_iter()
-        .filter_map(|e| e.ok())
-        .filter(|e| e.path().extension().unwrap_or_default().to_string_lossy() == "proto")
-        .map(|e| e.into_path())
-        .collect::<Vec<_>>();
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let proto_srcs = std::env::var("ICING_PROTO_SRCS").expect("missing ICING_PROTO_SRCS");
+    let all_protos: Vec<PathBuf> = proto_srcs.split_whitespace().map(PathBuf::from).collect();
+    let proto_root = all_protos
+        .iter()
+        .find_map(|p| p.to_str()?.strip_suffix("icing/proto/document.proto").map(PathBuf::from))
+        .expect("missing icing/proto/document.proto in ICING_PROTO_SRCS");
 
     prost_build::Config::new()
-        .compile_protos(&all_protos, &[external_path])
+        .compile_protos(&all_protos, &[proto_root])
         .expect("proto compilation failed");
 
     Ok(())

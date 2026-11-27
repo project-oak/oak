@@ -70,7 +70,6 @@ struct MlDsa44KeyGenResult {
     private_key: CxxString,
 }
 
-#[link(name = "ml_dsa_44-ffi")]
 unsafe extern "C" {
     fn MlDsa44Verify(
         message: BytesView,

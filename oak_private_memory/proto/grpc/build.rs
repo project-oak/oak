@@ -13,7 +13,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use std::env;
+use std::{env, path::PathBuf};
 
 use oak_grpc_utils::{CodegenOptions, ExternPath, generate_grpc_code};
 
@@ -24,16 +24,23 @@ macro_rules! pathbufs {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let r = runfiles::Runfiles::create().expect("Couldn't initialize runfiles");
-    let oak_runfiles_path =
-        runfiles::rlocation!(r, "oak").expect("Couldn't get runfile path for oak");
-    let googleapis_runfile_path =
-        runfiles::rlocation!(r, "googleapis").expect("Couldn't get runfile path for googleapis");
+    let oak_proto_root = PathBuf::from(
+        env::var("OAK_SESSION_PROTO_PATH")
+            .expect("missing OAK_SESSION_PROTO_PATH")
+            .strip_suffix("proto/session/session.proto")
+            .expect("unexpected OAK_SESSION_PROTO_PATH"),
+    );
+    let googleapis_proto_root = PathBuf::from(
+        env::var("GOOGLEAPIS_STATUS_PROTO_PATH")
+            .expect("missing GOOGLEAPIS_STATUS_PROTO_PATH")
+            .strip_suffix("google/rpc/status.proto")
+            .expect("unexpected GOOGLEAPIS_STATUS_PROTO_PATH"),
+    );
 
     let mut included_protos = oak_proto_build_utils::get_common_proto_path("../..");
 
-    included_protos.push(oak_runfiles_path);
-    included_protos.push(googleapis_runfile_path);
+    included_protos.push(oak_proto_root);
+    included_protos.push(googleapis_proto_root);
 
     let proto_paths = pathbufs!("../../proto/sealed_memory.proto", "../../proto/database.proto");
     generate_grpc_code(

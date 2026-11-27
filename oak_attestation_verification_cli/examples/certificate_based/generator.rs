@@ -225,7 +225,6 @@ struct SignatureStatusWrapper {
 }
 
 // See the implementation in cc/crypto/tink/signature/testing/signature-ffi.h
-#[link(name = "signature-ffi")]
 unsafe extern "C" {
     fn SignWithTink(message: BytesView) -> SignatureStatusWrapper;
 }

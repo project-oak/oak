@@ -68,7 +68,6 @@ impl Drop for AbslStatusPtr {
     }
 }
 // See the implementations in cc/ffi/status.h
-#[link(name = "status")]
 unsafe extern "C" {
     fn absl_status_code(absl_status: *const AbslStatus) -> u32;
     fn absl_status_message(absl_status: *const AbslStatus) -> BytesView;

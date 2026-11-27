@@ -16,7 +16,7 @@
 
 """Module extensions for Rust toolchains."""
 
-load("@rules_rust//rust:repositories.bzl", "rust_repository_set")
+load("@rules_rust//rust/private:repositories.bzl", "rust_repository_set")
 load("//bazel/rust:defs.bzl", "ENCLAVE_TARGET_CPU", "ENCLAVE_TARGET_FEATURES", "RUST_EDITION", "RUST_NIGHTLY_DATE", "RUST_SHA256S", "RUST_VERSIONS", "STDLIBS_SHA256", "SUPPORTED_HOST_TRIPLES", "SUPPORTED_RUST_COMPONENTS", "SUPPORTED_TARGET_TRIPLES")
 load("//bazel/rust:stdlibs.bzl", "stdlibs")
 
@@ -77,7 +77,6 @@ def _rust_toolchains_impl(_ctx):
         },
         versions = RUST_VERSIONS,
         sha256s = RUST_SHA256S,
-        register_toolchain = False,
     )
 
     # Standard macOS ARM64 toolchain (replaces rust.toolchain() from rules_rust)
@@ -106,7 +105,6 @@ def _rust_toolchains_impl(_ctx):
         },
         versions = RUST_VERSIONS,
         sha256s = RUST_SHA256S,
-        register_toolchain = False,
     )
 
     # Custom Linux toolchain with AVX flags for bare-metal targets
@@ -133,7 +131,6 @@ def _rust_toolchains_impl(_ctx):
         },
         versions = RUST_VERSIONS,
         sha256s = RUST_SHA256S,
-        register_toolchain = False,
     )
 
     # macOS ARM64 toolchain with AVX flags
@@ -162,7 +159,6 @@ def _rust_toolchains_impl(_ctx):
         },
         versions = RUST_VERSIONS,
         sha256s = RUST_SHA256S,
-        register_toolchain = False,
     )
 
     # No-AVX Linux toolchain for stage0
@@ -187,7 +183,6 @@ def _rust_toolchains_impl(_ctx):
         },
         versions = RUST_VERSIONS,
         sha256s = RUST_SHA256S,
-        register_toolchain = False,
     )
 
     # macOS ARM64 no-AVX toolchain
@@ -211,7 +206,6 @@ def _rust_toolchains_impl(_ctx):
         },
         versions = RUST_VERSIONS,
         sha256s = RUST_SHA256S,
-        register_toolchain = False,
     )
 
     # Download rust std library sources

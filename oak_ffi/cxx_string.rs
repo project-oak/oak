@@ -29,7 +29,6 @@ pub struct CxxString {
 }
 
 // See the implementations in cc/ffi/cxx_string.h
-#[link(name = "cxx_string")]
 unsafe extern "C" {
     pub fn cxx_string_data(cxx_string: *const CxxString) -> *const u8;
     pub fn cxx_string_len(cxx_string: *const CxxString) -> usize;

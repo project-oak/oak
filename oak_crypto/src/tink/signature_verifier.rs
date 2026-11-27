@@ -26,7 +26,6 @@ pub struct StatusWrapper {
 }
 
 // See the implementations in cc/crypto/tink/signature/verification-ffi.h
-#[link(name = "verification-ffi")]
 unsafe extern "C" {
     fn VerifySignatureWithTink(
         message: BytesView,
