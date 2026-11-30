@@ -728,8 +728,15 @@ async fn pull_and_rebase(
         }
     };
     let new_icing_db = decrypted.icing_db.context("missing icing_db in refreshed blob")?;
-    let failed_operations =
-        user_context.database.rebase(new_icing_db.encode_to_vec().as_slice())?;
+    let failed_operations = user_context
+        .database
+        .rebase(
+            new_icing_db.encode_to_vec().as_slice(),
+            // Use the default Rebase policy until the follow-up change threads
+            // `SyncDatabaseRequest.conflict_handling` through here.
+            oak_private_memory_database::icing::ConflictPolicy::Rebase,
+        )?
+        .expect("ConflictPolicy::Rebase cannot return WriteConflict");
     if failed_operations > 0 {
         // TODO: b/571198870 - not covered by a metric test: replaying a
         // pending operation onto the refreshed database only fails when icing

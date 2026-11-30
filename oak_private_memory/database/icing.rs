@@ -158,6 +158,50 @@ const MAX_FILTER_DEPTH: usize = 32;
 /// the gRPC message ceiling.
 const MAX_QUERY_LEN: usize = 64 * 1024;
 
+/// Policy governing how uncommitted session mutations are reconciled when
+/// durable storage has advanced past the session's base version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ConflictPolicy {
+    /// Default policy. Replays pending mutations onto the newer base,
+    /// overwriting colliding memories by ID or name.
+    #[default]
+    Rebase,
+    /// Aborts the sync and discards pending mutations if any pending mutation
+    /// collides with concurrent changes in the newer base.
+    FailOnWriteConflict,
+}
+
+/// Returned when rebasing with [`ConflictPolicy::FailOnWriteConflict`] detects
+/// a concurrent change that conflicts with this session's pending changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WriteConflict(String);
+
+impl WriteConflict {
+    pub fn new(reason: impl Into<String>) -> Self {
+        Self(reason.into())
+    }
+}
+
+impl core::fmt::Display for WriteConflict {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "write conflict: {}", self.0)
+    }
+}
+
+impl core::error::Error for WriteConflict {}
+
+/// Why a memory was removed, which determines how the removal is checked and
+/// replayed when a session's changes are rebased onto a newer database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RemovalKind {
+    /// Removed by a delete request.
+    ExplicitDelete,
+    /// The previous version of a memory, removed by an update of that memory.
+    UpsertCleanup,
+    /// Removed by the cleanup of expired memories, which no client asked for.
+    ExpiredCleanup,
+}
+
 /// A representation of a mutation operation.
 /// These are used to track changes that have been applied to the local
 /// in-memory metadata database, but not yet committed to durable storage.
@@ -173,6 +217,9 @@ enum MutationOperation {
         metadata: PendingMetadata,
         views: Vec<PendingLlmViewMetadata>,
         text_views: Vec<PendingTextViewMetadata>,
+        // The blob ID the memory had in the database before this operation, or
+        // `None` if the memory did not exist there.
+        old_blob_id: Option<BlobId>,
     },
 
     // The item with the given ID was removed. The associated blob ID is
@@ -184,6 +231,7 @@ enum MutationOperation {
     Remove {
         memory_id: MemoryId,
         blob_id: BlobId,
+        kind: RemovalKind,
     },
 
     // The entire metadata database was reset.
@@ -268,7 +316,7 @@ impl PendingMetadata {
             .find(|prop| prop.name.as_deref() == Some(property_name))?
             .string_values
             .first()
-            .map(|s| s.as_str())
+            .map(String::as_str)
     }
 
     fn update_blob_id(&mut self, new_blob_id: &BlobId) -> anyhow::Result<()> {
@@ -988,11 +1036,15 @@ impl IcingMetaDatabase {
     // Adds a new memory to the cache.
     // The generated metadata is returned so that it can be re-applied if needed.
     pub fn add_memory(&mut self, memory: &Memory, blob_id: BlobId) -> anyhow::Result<()> {
+        let old_blob_id = self.get_blob_id_by_memory_id_point_lookup(&memory.id)?;
         // Check if the memory already exists.
-        if self.get_blob_id_by_memory_id(memory.id.clone())?.is_some() {
+        if old_blob_id.is_some() {
             // The memory already exists with a different blob id, so we need to delete it
             // to clear the views before adding it again.
-            self.delete_memories([memory.id.clone()].as_ref())?;
+            self.delete_memories_with_kind(
+                [memory.id.clone()].as_ref(),
+                RemovalKind::UpsertCleanup,
+            )?;
         }
         let pending_metadata = PendingMetadata::new(memory, &blob_id)?;
         let mut pending_views: Vec<PendingLlmViewMetadata> = Vec::new();
@@ -1019,7 +1071,7 @@ impl IcingMetaDatabase {
                 }
             }
         }
-        self.put_memory_with_views(pending_metadata, pending_views, pending_text_views)
+        self.put_memory_with_views(pending_metadata, pending_views, pending_text_views, old_blob_id)
     }
 
     /// Puts the memory metadata and its associated views into the Icing index
@@ -1029,6 +1081,7 @@ impl IcingMetaDatabase {
         metadata: PendingMetadata,
         views: Vec<PendingLlmViewMetadata>,
         text_views: Vec<PendingTextViewMetadata>,
+        old_blob_id: Option<BlobId>,
     ) -> anyhow::Result<()> {
         let result = self.icing_search_engine.put(metadata.document())?;
         ensure!(
@@ -1059,7 +1112,12 @@ impl IcingMetaDatabase {
                     == Some(icing::status_proto::Code::Ok.into())
             );
         }
-        self.applied_operations.push(MutationOperation::AddMemory { metadata, views, text_views });
+        self.applied_operations.push(MutationOperation::AddMemory {
+            metadata,
+            views,
+            text_views,
+            old_blob_id,
+        });
         Ok(())
     }
 
@@ -1490,7 +1548,7 @@ impl IcingMetaDatabase {
         }
 
         for op in &mut self.applied_operations {
-            if let MutationOperation::AddMemory { metadata, views, text_views } = op
+            if let MutationOperation::AddMemory { metadata, views, text_views, old_blob_id: _ } = op
                 && metadata.memory_id() == Some(memory_id.as_str())
                 && Self::extract_blob_id_from_document(metadata.document()).as_ref()
                     == Some(old_blob_id)
@@ -2238,6 +2296,25 @@ impl IcingMetaDatabase {
     /// Deletes the given memories from the database. Returns the IDs of any
     /// memories that were not found (these are silently skipped).
     pub fn delete_memories(&mut self, memory_ids: &[MemoryId]) -> anyhow::Result<Vec<MemoryId>> {
+        self.delete_memories_with_kind(memory_ids, RemovalKind::ExplicitDelete)
+    }
+
+    /// Deletes memories found by the cleanup of expired memories. Unlike
+    /// [`Self::delete_memories`], rebasing this removal onto a newer database
+    /// keeps a memory that was updated there in the meantime, and does not
+    /// conflict with that update.
+    pub fn delete_expired_memories(
+        &mut self,
+        memory_ids: &[MemoryId],
+    ) -> anyhow::Result<Vec<MemoryId>> {
+        self.delete_memories_with_kind(memory_ids, RemovalKind::ExpiredCleanup)
+    }
+
+    fn delete_memories_with_kind(
+        &mut self,
+        memory_ids: &[MemoryId],
+        kind: RemovalKind,
+    ) -> anyhow::Result<Vec<MemoryId>> {
         let mut not_found_ids = Vec::new();
         for memory_id in memory_ids {
             // Resolve the blob ID before deleting the document, since the
@@ -2245,8 +2322,11 @@ impl IcingMetaDatabase {
             match self.get_blob_id_by_memory_id_point_lookup(memory_id)? {
                 Some(blob_id) => {
                     self.delete_memory_documents(memory_id)?;
-                    self.applied_operations
-                        .push(MutationOperation::Remove { memory_id: memory_id.clone(), blob_id });
+                    self.applied_operations.push(MutationOperation::Remove {
+                        memory_id: memory_id.clone(),
+                        blob_id,
+                        kind,
+                    });
                 }
                 None => {
                     not_found_ids.push(memory_id.clone());
@@ -2316,40 +2396,59 @@ impl IcingMetaDatabase {
         self.applied_operations.clear();
     }
 
-    // Return a new [`IcingMetadataBase`] instance that contains all changes applied
-    // to this one, but on top of a new base blob.
-    //
-    // The current instance is consumed, and a new one is returned.
-    //
-    // The expectation is that all operations can be applied without error.
-    //
-    // new_base_dir should be different that the base_dir for this instance,
-    // otherwise unexpected errors may occur.
-    //
-    // If there is a failure when applying the new operation, no error will be
-    // returning, but the error message will be logged.
+    /// Imports `new_base_blob` and replays pending mutations from
+    /// `apply_changes_from` according to `conflict_policy`.
+    ///
+    /// * [`ConflictPolicy::Rebase`] (default): replays all mutations onto
+    ///   `new_base_blob`, overwriting colliding entries.
+    /// * [`ConflictPolicy::FailOnWriteConflict`]: checks each mutation against
+    ///   `new_db` as operations are replayed. On conflict, `new_db` is
+    ///   re-imported cleanly from `new_base_blob` with an empty mutation log
+    ///   and returned alongside [`WriteConflict`].
+    ///
+    /// Returns the resulting database together with either the count of
+    /// operations that failed to replay (`Ok(failed_count)`) or the detected
+    /// [`WriteConflict`] (`Err(conflict)`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if importing `new_base_blob` or querying the Icing
+    /// index fails.
     pub fn import_with_changes(
         new_base_dir: IcingTempDir,
         new_base_blob: &[u8],
         apply_changes_from: &IcingMetaDatabase,
-    ) -> anyhow::Result<(Self, usize)> {
-        let config = IcingDatabaseConfig {
-            base_dir: new_base_dir,
-            enable_int8_embedding: apply_changes_from.config.enable_int8_embedding,
-        };
+        conflict_policy: ConflictPolicy,
+    ) -> anyhow::Result<(Self, Result<usize, WriteConflict>)> {
+        let enable_int8_embedding = apply_changes_from.config.enable_int8_embedding;
+        let config = IcingDatabaseConfig { base_dir: new_base_dir, enable_int8_embedding };
         let mut new_db = Self::import(new_base_blob, config)?;
         let mut failed_operations: usize = 0;
+        let mut touched_memory_ids: HashSet<MemoryId> = HashSet::new();
 
-        // Apply each operation to the new database.
-        // This will also recreate the applied operations on the new database as a side
-        // effect, in case it also needs to be rebased.
+        // Apply each operation to `new_db`, checking for write conflicts first
+        // when `FailOnWriteConflict` is enabled. This recreates
+        // `applied_operations` on `new_db` as a side effect in case it is
+        // rebased again.
         for operation in apply_changes_from.applied_operations.iter() {
+            if conflict_policy == ConflictPolicy::FailOnWriteConflict
+                && let Some(conflict) =
+                    new_db.check_operation_conflict(operation, &mut touched_memory_ids)?
+            {
+                drop(new_db);
+                let clean_db = Self::import(
+                    new_base_blob,
+                    IcingDatabaseConfig {
+                        base_dir: IcingTempDir::new("pm-rebase"),
+                        enable_int8_embedding,
+                    },
+                )?;
+                return Ok((clean_db, Err(conflict)));
+            }
+
             let result = match operation {
-                MutationOperation::Create => {
-                    // No action, now the database is created.
-                    Ok(())
-                }
-                MutationOperation::AddMemory { metadata, views, text_views } => {
+                MutationOperation::Create => Ok(()),
+                MutationOperation::AddMemory { metadata, views, text_views, old_blob_id } => {
                     // Enforce name uniqueness: delete every memory in the new
                     // base already carrying this name. This mirrors the
                     // handler-level semantics where a name identifies a unique
@@ -2386,16 +2485,34 @@ impl IcingMetaDatabase {
                         metadata.clone(),
                         views.clone(),
                         text_views.clone(),
+                        old_blob_id.clone(),
                     )
                 }
-                MutationOperation::Remove { memory_id, .. } => {
-                    // Replay the user's delete. If the memory still exists in
-                    // the new base, delete_memories records a fresh Remove
-                    // with the correct blob_id. If it's already gone, it is
-                    // silently skipped.
-                    new_db.delete_memories(&[memory_id.to_string()]).map(|_| ())
+                MutationOperation::Remove { memory_id, blob_id, kind } => {
+                    // Opportunistic TTL cleanup must not delete a memory whose
+                    // blob changed in `new_db` (e.g., concurrent TTL extension).
+                    if *kind == RemovalKind::ExpiredCleanup {
+                        match new_db.get_blob_id_by_memory_id_point_lookup(memory_id) {
+                            Ok(Some(head_blob_id)) if head_blob_id == *blob_id => new_db
+                                .delete_memories_with_kind(
+                                    &[memory_id.to_string()],
+                                    RemovalKind::ExpiredCleanup,
+                                )
+                                .map(|_| ()),
+                            Ok(_) => Ok(()),
+                            Err(e) => Err(e),
+                        }
+                    } else {
+                        // Replay the removal, keeping its kind. If the memory
+                        // still exists in the new base, a fresh Remove with the
+                        // correct blob_id is recorded. If it's already gone, it
+                        // is silently skipped.
+                        new_db
+                            .delete_memories_with_kind(&[memory_id.to_string()], *kind)
+                            .map(|_| ())
+                    }
                 }
-                MutationOperation::Reset => Ok(new_db.reset()?),
+                MutationOperation::Reset => new_db.reset(),
             };
 
             if result.is_err() {
@@ -2404,7 +2521,98 @@ impl IcingMetaDatabase {
             }
         }
 
-        Ok((new_db, failed_operations))
+        Ok((new_db, Ok(failed_operations)))
+    }
+
+    /// Returns the conflict, if any, between `operation` and `self` (the
+    /// incrementally replayed head database), updating `touched_memory_ids`
+    /// when no conflict is found.
+    fn check_operation_conflict(
+        &self,
+        operation: &MutationOperation,
+        touched_memory_ids: &mut HashSet<MemoryId>,
+    ) -> anyhow::Result<Option<WriteConflict>> {
+        match operation {
+            MutationOperation::Create => Ok(None),
+            MutationOperation::Reset => {
+                // Check if any documents exist in the remote index prior to the
+                // Reset. If count > 0, it means a concurrent session
+                // created/held memories on the remote head (`Database::reset_memory`
+                // clears local additions before calling `IcingMetaDatabase::reset`).
+                if self.count_documents_by_schema(SCHEMA_NAME)? > 0 {
+                    return Ok(Some(WriteConflict::new(
+                        "memories were concurrently created before reset",
+                    )));
+                }
+                touched_memory_ids.clear();
+                Ok(None)
+            }
+            MutationOperation::AddMemory { metadata, old_blob_id, .. } => {
+                let Some(memory_id) = metadata.memory_id() else {
+                    return Ok(None);
+                };
+                // Only the first explicit operation touching `memory_id` in
+                // this session reflects the blob version observed in the
+                // session's base snapshot; subsequent same-session upserts
+                // record uncommitted session-local `blob_id`s.
+                if touched_memory_ids.insert(memory_id.to_string()) {
+                    let head_blob_id =
+                        self.get_blob_id_by_memory_id_point_lookup(&memory_id.to_string())?;
+                    match old_blob_id {
+                        Some(old_blob_id) if head_blob_id.as_deref() != Some(old_blob_id) => {
+                            return Ok(Some(WriteConflict::new(format!(
+                                "memory {memory_id} was concurrently changed or deleted"
+                            ))));
+                        }
+                        None if head_blob_id.is_some() => {
+                            return Ok(Some(WriteConflict::new(format!(
+                                "memory {memory_id} was concurrently created"
+                            ))));
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(name) = metadata.name()
+                    && self.find_memories_by_name(name)?.into_iter().any(|(id, _)| id != memory_id)
+                {
+                    return Ok(Some(WriteConflict::new(format!(
+                        "a memory named {name} was concurrently created"
+                    ))));
+                }
+                Ok(None)
+            }
+            MutationOperation::Remove { memory_id, blob_id, kind } => match kind {
+                RemovalKind::ExpiredCleanup => Ok(None),
+                RemovalKind::UpsertCleanup => {
+                    if touched_memory_ids.insert(memory_id.clone())
+                        && self.get_blob_id_by_memory_id_point_lookup(memory_id)?.as_deref()
+                            != Some(blob_id.as_str())
+                    {
+                        return Ok(Some(WriteConflict::new(format!(
+                            "memory {memory_id} was concurrently changed or deleted"
+                        ))));
+                    }
+                    Ok(None)
+                }
+                RemovalKind::ExplicitDelete => {
+                    if touched_memory_ids.contains(memory_id) {
+                        return Ok(None);
+                    }
+                    match self.get_blob_id_by_memory_id_point_lookup(memory_id)? {
+                        Some(head_blob_id) if head_blob_id != *blob_id => {
+                            Ok(Some(WriteConflict::new(format!(
+                                "memory {memory_id} was concurrently changed"
+                            ))))
+                        }
+                        Some(_) => {
+                            touched_memory_ids.insert(memory_id.clone());
+                            Ok(None)
+                        }
+                        None => Ok(None),
+                    }
+                }
+            },
+        }
     }
 
     /// Returns (memory_count, llm_view_count) across all documents in the
@@ -3058,8 +3266,13 @@ mod tests {
 
         // When db3 writeback detects that it needs a fresher copy, it will import with
         // its own changes.
-        let (db3_prime, _) =
-            IcingMetaDatabase::import_with_changes(tempdir(), db2_exported.as_slice(), &db3)?;
+        let (db3_prime, outcome) = IcingMetaDatabase::import_with_changes(
+            tempdir(),
+            db2_exported.as_slice(),
+            &db3,
+            ConflictPolicy::Rebase,
+        )?;
+        assert_eq!(outcome, Ok(0));
 
         // Should contain all items.
         assert_that!(
@@ -3164,8 +3377,13 @@ mod tests {
         let mut changes = IcingMetaDatabase::import(base_exported.as_slice(), test_config())?;
         add_named_memory(&mut changes, "fresh", "shared.name");
 
-        let (rebased, _) =
-            IcingMetaDatabase::import_with_changes(tempdir(), base_exported.as_slice(), &changes)?;
+        let (rebased, outcome) = IcingMetaDatabase::import_with_changes(
+            tempdir(),
+            base_exported.as_slice(),
+            &changes,
+            ConflictPolicy::Rebase,
+        )?;
+        assert_eq!(outcome, Ok(0));
 
         // Only the replayed memory survives; the stale duplicates are gone and
         // the name resolves again.
@@ -3209,8 +3427,13 @@ mod tests {
 
         // When db3 writeback detects that it needs a fresher copy, it will import with
         // its own changes.
-        let (db3_prime, _) =
-            IcingMetaDatabase::import_with_changes(tempdir(), db2_exported.as_slice(), &db3)?;
+        let (db3_prime, outcome) = IcingMetaDatabase::import_with_changes(
+            tempdir(),
+            db2_exported.as_slice(),
+            &db3,
+            ConflictPolicy::Rebase,
+        )?;
+        assert_eq!(outcome, Ok(0));
 
         assert_that!(
             db3_prime.get_memories_by_tag("tag", 10, PageToken::Start),
@@ -3249,8 +3472,13 @@ mod tests {
         db3.add_memory(&mem_with_view("C", &["tag"], "view_c", &[1.0, 0.0, 0.0]), bid_c.clone())?;
 
         // Rebase db3 on top of db2
-        let (db3_prime, _) =
-            IcingMetaDatabase::import_with_changes(tempdir(), db2_exported.as_slice(), &db3)?;
+        let (db3_prime, outcome) = IcingMetaDatabase::import_with_changes(
+            tempdir(),
+            db2_exported.as_slice(),
+            &db3,
+            ConflictPolicy::Rebase,
+        )?;
+        assert_eq!(outcome, Ok(0));
 
         // Should contain all items.
         assert_that!(
@@ -3297,8 +3525,13 @@ mod tests {
         db3.add_memory(&mem_b, bid_b.clone())?;
 
         // Rebase db3 on top of db2
-        let (db3_prime, _) =
-            IcingMetaDatabase::import_with_changes(tempdir(), db2_exported.as_slice(), &db3)?;
+        let (db3_prime, outcome) = IcingMetaDatabase::import_with_changes(
+            tempdir(),
+            db2_exported.as_slice(),
+            &db3,
+            ConflictPolicy::Rebase,
+        )?;
+        assert_eq!(outcome, Ok(0));
 
         // The memory from db3 (bid_b) should have overwritten the one from db2 (bid_a)
         // So only bid_b should be present for the tag.
@@ -3335,8 +3568,13 @@ mod tests {
 
         // When db3 writeback detects that it needs a fresher copy, it will import with
         // its own changes.
-        let (db3_prime, _) =
-            IcingMetaDatabase::import_with_changes(tempdir(), db2_exported.as_slice(), &db3)?;
+        let (db3_prime, outcome) = IcingMetaDatabase::import_with_changes(
+            tempdir(),
+            db2_exported.as_slice(),
+            &db3,
+            ConflictPolicy::Rebase,
+        )?;
+        assert_eq!(outcome, Ok(0));
 
         assert_that!(
             db3_prime.get_memories_by_tag("tag", 10, PageToken::Start),
@@ -4478,9 +4716,13 @@ mod tests {
         // Rebase onto the same blob (simulates pull_and_rebase fetching what
         // we just uploaded). With an empty mutation log, the rebase should
         // produce a clean import with no replayed operations.
-        let (rebased, failed) =
-            IcingMetaDatabase::import_with_changes(tempdir(), exported.as_slice(), &db)?;
-        assert_eq!(failed, 0);
+        let (rebased, failed) = IcingMetaDatabase::import_with_changes(
+            tempdir(),
+            exported.as_slice(),
+            &db,
+            ConflictPolicy::Rebase,
+        )?;
+        assert_eq!(failed, Ok(0));
 
         // The rebased db should have the memory (from the base blob)
         // and no pending mutations.
@@ -4520,9 +4762,13 @@ mod tests {
 
         // Rebase onto the blob we just persisted (simulates pull_and_rebase
         // fetching what we just uploaded).
-        let (rebased, failed) =
-            IcingMetaDatabase::import_with_changes(tempdir(), exported.as_slice(), &db)?;
-        assert_eq!(failed, 0);
+        let (rebased, failed) = IcingMetaDatabase::import_with_changes(
+            tempdir(),
+            exported.as_slice(),
+            &db,
+            ConflictPolicy::Rebase,
+        )?;
+        assert_eq!(failed, Ok(0));
 
         // After persist + rebase, no pending mutations should remain.
         assert_that!(rebased.needs_writeback(), eq(false));
@@ -4587,9 +4833,13 @@ mod tests {
         assert_that!(db2.pending_blob_deletes(), len(eq(1)));
 
         // Rebase db2 onto db1 (memory still exists in db1's base).
-        let (rebased, failed) =
-            IcingMetaDatabase::import_with_changes(tempdir(), db1_exported.as_slice(), &db2)?;
-        assert_eq!(failed, 0);
+        let (rebased, failed) = IcingMetaDatabase::import_with_changes(
+            tempdir(),
+            db1_exported.as_slice(),
+            &db2,
+            ConflictPolicy::Rebase,
+        )?;
+        assert_eq!(failed, Ok(0));
 
         // The rebased db should still have a pending blob delete.
         assert_that!(rebased.pending_blob_deletes(), len(eq(1)));
@@ -4621,9 +4871,13 @@ mod tests {
         )?;
 
         // Rebase db2 onto the original base (memory exists → upsert cleanup).
-        let (rebased, failed) =
-            IcingMetaDatabase::import_with_changes(tempdir(), db1_exported.as_slice(), &db2)?;
-        assert_eq!(failed, 0);
+        let (rebased, failed) = IcingMetaDatabase::import_with_changes(
+            tempdir(),
+            db1_exported.as_slice(),
+            &db2,
+            ConflictPolicy::Rebase,
+        )?;
+        assert_eq!(failed, Ok(0));
 
         // The old blob should be pending deletion (from the Remove in the
         // upsert's mutation log).
@@ -4743,6 +4997,129 @@ mod tests {
     }
 
     #[gtest]
+    fn import_with_changes_fails_on_concurrently_created_name() -> anyhow::Result<()> {
+        let mut base = IcingMetaDatabase::new(test_config())?;
+        let (mem_1, _blob_1) = add_test_memory(&mut base, "1");
+        let base_bytes = base.export()?.encode_to_vec();
+
+        // Session A creates a memory named `"taken.name"`.
+        let mut session_a = IcingMetaDatabase::import(base_bytes.as_slice(), test_config())?;
+        session_a.add_memory(
+            &Memory { id: "mem_named_a".into(), name: "taken.name".into(), ..Default::default() },
+            "blob_named_a".into(),
+        )?;
+        let v1_bytes = session_a.export()?.encode_to_vec();
+
+        // Session B adds a non-conflicting memory first, then a memory with
+        // `"taken.name"`.
+        let mut session_b = IcingMetaDatabase::import(base_bytes.as_slice(), test_config())?;
+        let (disjoint_id, _) = add_test_memory(&mut session_b, "disjoint_b");
+        session_b.add_memory(
+            &Memory { id: "mem_named_b".into(), name: "taken.name".into(), ..Default::default() },
+            "blob_named_b".into(),
+        )?;
+
+        // Under Rebase, Session B wins and keeps its earlier disjoint change.
+        let (rebased, outcome) = IcingMetaDatabase::import_with_changes(
+            tempdir(),
+            v1_bytes.as_slice(),
+            &session_b,
+            ConflictPolicy::Rebase,
+        )?;
+        assert_eq!(outcome, Ok(0));
+        assert_that!(rebased.get_blob_id_by_memory_id(disjoint_id.clone())?, some(anything()));
+        assert_that!(rebased.get_memory_by_name("taken.name")?, some(eq("blob_named_b")));
+
+        // Under FailOnWriteConflict, all pending mutations in Session B
+        // (including the earlier disjoint one) are discarded and the DB is
+        // reset cleanly to v1.
+        let (reset_db, outcome) = IcingMetaDatabase::import_with_changes(
+            tempdir(),
+            v1_bytes.as_slice(),
+            &session_b,
+            ConflictPolicy::FailOnWriteConflict,
+        )?;
+        assert_eq!(
+            outcome,
+            Err(WriteConflict::new("a memory named taken.name was concurrently created"))
+        );
+        assert_that!(reset_db.needs_writeback(), eq(false));
+        assert_that!(reset_db.pending_blob_deletes(), is_empty());
+        assert_that!(reset_db.get_blob_id_by_memory_id(mem_1)?, some(anything()));
+        assert_that!(reset_db.get_blob_id_by_memory_id(disjoint_id)?, none());
+        assert_that!(reset_db.get_memory_by_name("taken.name")?, some(eq("blob_named_a")));
+        Ok(())
+    }
+
+    #[gtest]
+    fn import_with_changes_fails_on_concurrent_change_by_id() -> anyhow::Result<()> {
+        let mut base = IcingMetaDatabase::new(test_config())?;
+        let (mem_1, _blob_1) = add_test_memory(&mut base, "1");
+        let (mem_2, _blob_2) = add_test_memory(&mut base, "2");
+        let base_bytes = base.export()?.encode_to_vec();
+
+        // Session A updates `mem_1`, deletes `mem_2`, and creates `"new_id"`.
+        let mut session_a = IcingMetaDatabase::import(base_bytes.as_slice(), test_config())?;
+        session_a.add_memory(
+            &Memory { id: mem_1.clone(), tags: vec!["updated".into()], ..Default::default() },
+            "blob_1_v1".into(),
+        )?;
+        session_a.delete_memories(std::slice::from_ref(&mem_2))?;
+        session_a.add_memory(
+            &Memory { id: "new_id".into(), ..Default::default() },
+            "blob_new_a".into(),
+        )?;
+        let v1_bytes = session_a.export()?.encode_to_vec();
+        let conflict_with_v1 = |session: &IcingMetaDatabase| {
+            IcingMetaDatabase::import_with_changes(
+                tempdir(),
+                v1_bytes.as_slice(),
+                session,
+                ConflictPolicy::FailOnWriteConflict,
+            )
+            .map(|(_, outcome)| outcome)
+        };
+
+        // Deleting the concurrently updated `mem_1` conflicts.
+        let mut delete_updated = IcingMetaDatabase::import(base_bytes.as_slice(), test_config())?;
+        delete_updated.delete_memories(std::slice::from_ref(&mem_1))?;
+        assert_eq!(
+            conflict_with_v1(&delete_updated)?,
+            Err(WriteConflict::new(format!("memory {mem_1} was concurrently changed")))
+        );
+
+        // Updating the concurrently updated `mem_1` conflicts.
+        let mut update_updated = IcingMetaDatabase::import(base_bytes.as_slice(), test_config())?;
+        update_updated
+            .add_memory(&Memory { id: mem_1.clone(), ..Default::default() }, "blob_1_b".into())?;
+        assert_eq!(
+            conflict_with_v1(&update_updated)?,
+            Err(WriteConflict::new(format!("memory {mem_1} was concurrently changed or deleted")))
+        );
+
+        // Updating the concurrently deleted `mem_2` conflicts.
+        let mut update_deleted = IcingMetaDatabase::import(base_bytes.as_slice(), test_config())?;
+        update_deleted
+            .add_memory(&Memory { id: mem_2.clone(), ..Default::default() }, "blob_2_b".into())?;
+        assert_eq!(
+            conflict_with_v1(&update_deleted)?,
+            Err(WriteConflict::new(format!("memory {mem_2} was concurrently changed or deleted")))
+        );
+
+        // Creating a memory with the concurrently created ID conflicts.
+        let mut create_dup_id = IcingMetaDatabase::import(base_bytes.as_slice(), test_config())?;
+        create_dup_id.add_memory(
+            &Memory { id: "new_id".into(), ..Default::default() },
+            "blob_new_b".into(),
+        )?;
+        assert_eq!(
+            conflict_with_v1(&create_dup_id)?,
+            Err(WriteConflict::new("memory new_id was concurrently created"))
+        );
+        Ok(())
+    }
+
+    #[gtest]
     fn repoint_blob_then_reverse_restores_index_and_log() -> anyhow::Result<()> {
         let mut db = session_db()?;
         db.add_memory(&mem_with_view("a", &["t"], "a_view", &[1.0, 0.0, 0.0]), "blob_a".into())?;
@@ -4800,9 +5177,13 @@ mod tests {
         db.repoint_blob(&memory.id, &"blob_old".to_string(), &"blob_new".to_string())?;
 
         assert_eq!(view_blob_ids(&db, "mem")?, vec!["blob_new".to_string(); 2]);
-        let (rebased, failed) =
-            IcingMetaDatabase::import_with_changes(tempdir(), base_exported.as_slice(), &db)?;
-        assert_eq!(failed, 0);
+        let (rebased, failed) = IcingMetaDatabase::import_with_changes(
+            tempdir(),
+            base_exported.as_slice(),
+            &db,
+            ConflictPolicy::Rebase,
+        )?;
+        assert_eq!(failed, Ok(0));
         assert_eq!(view_blob_ids(&rebased, "mem")?, vec!["blob_new".to_string(); 2]);
         Ok(())
     }
@@ -4820,9 +5201,13 @@ mod tests {
         db.add_memory(&memory, blob_b.clone())?;
         db.repoint_blob(&memory.id, &blob_b, &blob_c)?;
 
-        let (rebased, failed) =
-            IcingMetaDatabase::import_with_changes(tempdir(), base_exported.as_slice(), &db)?;
-        assert_eq!(failed, 0);
+        let (rebased, failed) = IcingMetaDatabase::import_with_changes(
+            tempdir(),
+            base_exported.as_slice(),
+            &db,
+            ConflictPolicy::Rebase,
+        )?;
+        assert_eq!(failed, Ok(0));
         assert_that!(rebased.get_blob_id_by_memory_id(memory.id.clone())?, some(eq(&blob_c)));
         assert_that!(rebased.pending_blob_deletes(), elements_are![eq(&blob_a)]);
         Ok(())
@@ -4835,6 +5220,281 @@ mod tests {
             db.repoint_blob(&"missing".to_string(), &"old".to_string(), &"new".to_string())
                 .is_err()
         );
+        Ok(())
+    }
+
+    #[gtest]
+    fn import_with_changes_fails_on_reset_after_concurrent_create() -> anyhow::Result<()> {
+        let mut base = IcingMetaDatabase::new(test_config())?;
+        let (mem_1, _blob_1) = add_test_memory(&mut base, "1");
+        let base_bytes = base.export()?.encode_to_vec();
+
+        // Session A adds a new memory while Session B resets.
+        let mut session_a = IcingMetaDatabase::import(base_bytes.as_slice(), test_config())?;
+        let (mem_a, blob_a) = add_test_memory(&mut session_a, "A");
+        let v1_bytes = session_a.export()?.encode_to_vec();
+
+        let mut session_b = IcingMetaDatabase::import(base_bytes.as_slice(), test_config())?;
+        session_b.delete_memories(std::slice::from_ref(&mem_1))?;
+        session_b.reset()?;
+
+        let (reset_db, outcome) = IcingMetaDatabase::import_with_changes(
+            tempdir(),
+            v1_bytes.as_slice(),
+            &session_b,
+            ConflictPolicy::FailOnWriteConflict,
+        )?;
+        assert_eq!(
+            outcome,
+            Err(WriteConflict::new("memories were concurrently created before reset"))
+        );
+        assert_that!(reset_db.needs_writeback(), eq(false));
+        assert_that!(reset_db.pending_blob_deletes(), is_empty());
+        assert_that!(reset_db.get_blob_id_by_memory_id(mem_1)?, some(anything()));
+        assert_that!(reset_db.get_blob_id_by_memory_id(mem_a)?, some(eq(&blob_a)));
+        Ok(())
+    }
+
+    #[gtest]
+    fn import_with_changes_rebases_disjoint_and_same_session_changes() -> anyhow::Result<()> {
+        let mut base = IcingMetaDatabase::new(test_config())?;
+        let (shared_deleted, _) = add_test_memory(&mut base, "shared_del");
+        let (kept_updated, old_kept_blob) = add_test_memory(&mut base, "kept");
+        let base_bytes = base.export()?.encode_to_vec();
+
+        // Session A adds a disjoint memory and deletes `shared_deleted`.
+        let mut session_a = IcingMetaDatabase::import(base_bytes.as_slice(), test_config())?;
+        let (mem_a, blob_a) = add_test_memory(&mut session_a, "A");
+        session_a.delete_memories(std::slice::from_ref(&shared_deleted))?;
+        let v1_bytes = session_a.export()?.encode_to_vec();
+
+        // Session B also deletes `shared_deleted`, updates `kept_updated` twice
+        // in the same session, and adds a disjoint named memory.
+        let mut session_b = IcingMetaDatabase::import(base_bytes.as_slice(), test_config())?;
+        session_b.delete_memories(std::slice::from_ref(&shared_deleted))?;
+        session_b.add_memory(
+            &Memory { id: kept_updated.clone(), ..Default::default() },
+            "kept_v1".into(),
+        )?;
+        session_b.add_memory(
+            &Memory { id: kept_updated.clone(), ..Default::default() },
+            "kept_v2".into(),
+        )?;
+        session_b.add_memory(
+            &Memory { id: "mem_b".into(), name: "unique.b".into(), ..Default::default() },
+            "blob_b".into(),
+        )?;
+
+        let (rebased, outcome) = IcingMetaDatabase::import_with_changes(
+            tempdir(),
+            v1_bytes.as_slice(),
+            &session_b,
+            ConflictPolicy::FailOnWriteConflict,
+        )?;
+        assert_eq!(outcome, Ok(0));
+        assert_that!(rebased.get_blob_id_by_memory_id(mem_a)?, some(eq(&blob_a)));
+        assert_that!(rebased.get_blob_id_by_memory_id(shared_deleted)?, none());
+        assert_that!(
+            rebased.get_blob_id_by_memory_id(kept_updated)?,
+            some(eq(&"kept_v2".to_string()))
+        );
+        assert_that!(rebased.get_memory_by_name("unique.b")?, some(eq(&"blob_b".to_string())));
+        // `old_kept_blob` (and session-local `kept_v1`) from UpsertCleanup,
+        // without double-deleting `shared_deleted` (already gone in v1).
+        assert!(rebased.pending_blob_deletes().contains(&old_kept_blob));
+        Ok(())
+    }
+
+    #[gtest]
+    fn rebase_keeps_concurrently_updated_memory_removed_by_expired_cleanup() -> anyhow::Result<()> {
+        let mut base = IcingMetaDatabase::new(test_config())?;
+        let (mem_1, blob_1) = add_test_memory(&mut base, "1");
+        let base_bytes = base.export()?.encode_to_vec();
+
+        // Session A updates `mem_1`.
+        let mut session_a = IcingMetaDatabase::import(base_bytes.as_slice(), test_config())?;
+        session_a.add_memory(
+            &Memory { id: mem_1.clone(), tags: vec!["updated".into()], ..Default::default() },
+            "blob_1_v1".into(),
+        )?;
+        let v1_bytes = session_a.export()?.encode_to_vec();
+
+        // The cleanup of expired memories in another session removes `mem_1`.
+        let mut sweep_session = IcingMetaDatabase::import(base_bytes.as_slice(), test_config())?;
+        sweep_session.delete_expired_memories(std::slice::from_ref(&mem_1))?;
+        let (added_after_sweep, added_blob) = add_test_memory(&mut sweep_session, "after_sweep");
+
+        // Rebased onto Session A's update, the cleanup neither conflicts with
+        // the update nor removes the updated `mem_1`.
+        for conflict_policy in [ConflictPolicy::Rebase, ConflictPolicy::FailOnWriteConflict] {
+            let (rebased, outcome) = IcingMetaDatabase::import_with_changes(
+                tempdir(),
+                v1_bytes.as_slice(),
+                &sweep_session,
+                conflict_policy,
+            )?;
+            assert_eq!(outcome, Ok(0));
+            assert_that!(
+                rebased.get_blob_id_by_memory_id_point_lookup(&mem_1)?,
+                some(eq(&"blob_1_v1".to_string()))
+            );
+            assert_that!(
+                rebased.get_blob_id_by_memory_id_point_lookup(&added_after_sweep)?,
+                some(eq(&added_blob))
+            );
+            assert_that!(rebased.pending_blob_deletes(), is_empty());
+        }
+
+        // Rebased onto a database in which `mem_1` is unchanged, the cleanup
+        // still removes it.
+        let (rebased, outcome) = IcingMetaDatabase::import_with_changes(
+            tempdir(),
+            base_bytes.as_slice(),
+            &sweep_session,
+            ConflictPolicy::Rebase,
+        )?;
+        assert_eq!(outcome, Ok(0));
+        assert_that!(rebased.get_blob_id_by_memory_id_point_lookup(&mem_1)?, none());
+        assert_that!(rebased.pending_blob_deletes(), elements_are![eq(&blob_1)]);
+        Ok(())
+    }
+
+    #[gtest]
+    fn import_with_changes_allows_add_then_reset_on_empty_head() -> anyhow::Result<()> {
+        let base = IcingMetaDatabase::new(test_config())?;
+        let empty_bytes = base.export()?.encode_to_vec();
+
+        let mut session = IcingMetaDatabase::import(empty_bytes.as_slice(), test_config())?;
+        let (cat_id, _) = add_test_memory(&mut session, "cat");
+        // Database::reset_memory deletes local additions before resetting.
+        session.delete_memories(&[cat_id])?;
+        session.reset()?;
+
+        let (rebased, outcome) = IcingMetaDatabase::import_with_changes(
+            tempdir(),
+            empty_bytes.as_slice(),
+            &session,
+            ConflictPolicy::FailOnWriteConflict,
+        )?;
+        assert_eq!(outcome, Ok(0));
+        assert_that!(rebased.get_all_memory_ids()?, is_empty());
+        Ok(())
+    }
+
+    #[gtest]
+    fn import_with_changes_allows_explicit_delete_then_same_name_create() -> anyhow::Result<()> {
+        let mut base = IcingMetaDatabase::new(test_config())?;
+        base.add_memory(
+            &Memory { id: "mem_1".into(), name: "shared.name".into(), ..Default::default() },
+            "blob_1".into(),
+        )?;
+        let base_bytes = base.export()?.encode_to_vec();
+
+        let mut session = IcingMetaDatabase::import(base_bytes.as_slice(), test_config())?;
+        session.delete_memories(&["mem_1".to_string()])?;
+        session.add_memory(
+            &Memory { id: "mem_2".into(), name: "shared.name".into(), ..Default::default() },
+            "blob_2".into(),
+        )?;
+
+        let (rebased, outcome) = IcingMetaDatabase::import_with_changes(
+            tempdir(),
+            base_bytes.as_slice(),
+            &session,
+            ConflictPolicy::FailOnWriteConflict,
+        )?;
+        assert_eq!(outcome, Ok(0));
+        assert_that!(rebased.get_blob_id_by_memory_id("mem_1".into())?, none());
+        assert_that!(rebased.get_memory_by_name("shared.name")?, some(eq(&"blob_2".to_string())));
+        Ok(())
+    }
+
+    #[gtest]
+    fn import_with_changes_allows_rename_then_same_name_create() -> anyhow::Result<()> {
+        let mut base = IcingMetaDatabase::new(test_config())?;
+        base.add_memory(
+            &Memory { id: "mem_1".into(), name: "shared.name".into(), ..Default::default() },
+            "blob_1".into(),
+        )?;
+        let base_bytes = base.export()?.encode_to_vec();
+
+        let mut session = IcingMetaDatabase::import(base_bytes.as_slice(), test_config())?;
+        session.add_memory(
+            &Memory { id: "mem_1".into(), name: "renamed.name".into(), ..Default::default() },
+            "blob_1_new".into(),
+        )?;
+        session.add_memory(
+            &Memory { id: "mem_2".into(), name: "shared.name".into(), ..Default::default() },
+            "blob_2".into(),
+        )?;
+
+        let (rebased, outcome) = IcingMetaDatabase::import_with_changes(
+            tempdir(),
+            base_bytes.as_slice(),
+            &session,
+            ConflictPolicy::FailOnWriteConflict,
+        )?;
+        assert_eq!(outcome, Ok(0));
+        assert_that!(
+            rebased.get_memory_by_name("renamed.name")?,
+            some(eq(&"blob_1_new".to_string()))
+        );
+        assert_that!(rebased.get_memory_by_name("shared.name")?, some(eq(&"blob_2".to_string())));
+        Ok(())
+    }
+
+    #[gtest]
+    fn import_with_changes_allows_delete_reset_then_reuse_id() -> anyhow::Result<()> {
+        let mut base = IcingMetaDatabase::new(test_config())?;
+        base.add_memory(&Memory { id: "mem_1".into(), ..Default::default() }, "blob_1".into())?;
+        let base_bytes = base.export()?.encode_to_vec();
+
+        let mut session = IcingMetaDatabase::import(base_bytes.as_slice(), test_config())?;
+        session.delete_memories(&["mem_1".to_string()])?;
+        session.reset()?;
+        session.add_memory(
+            &Memory { id: "mem_1".into(), ..Default::default() },
+            "blob_recreated".into(),
+        )?;
+
+        let (rebased, outcome) = IcingMetaDatabase::import_with_changes(
+            tempdir(),
+            base_bytes.as_slice(),
+            &session,
+            ConflictPolicy::FailOnWriteConflict,
+        )?;
+        assert_eq!(outcome, Ok(0));
+        assert_that!(
+            rebased.get_blob_id_by_memory_id("mem_1".into())?,
+            some(eq(&"blob_recreated".to_string()))
+        );
+        Ok(())
+    }
+
+    #[gtest]
+    fn import_with_changes_fails_on_reset_after_partial_head_delete() -> anyhow::Result<()> {
+        let mut base = IcingMetaDatabase::new(test_config())?;
+        let (mem_1, _) = add_test_memory(&mut base, "1");
+        let (mem_2, _) = add_test_memory(&mut base, "2");
+        let base_bytes = base.export()?.encode_to_vec();
+
+        // Session deletes `mem_1` then resets while `mem_2` still exists in Head.
+        let mut session = IcingMetaDatabase::import(base_bytes.as_slice(), test_config())?;
+        session.delete_memories(&[mem_1])?;
+        session.reset()?;
+
+        let (reset_db, outcome) = IcingMetaDatabase::import_with_changes(
+            tempdir(),
+            base_bytes.as_slice(),
+            &session,
+            ConflictPolicy::FailOnWriteConflict,
+        )?;
+        assert_eq!(
+            outcome,
+            Err(WriteConflict::new("memories were concurrently created before reset"))
+        );
+        assert_that!(reset_db.needs_writeback(), eq(false));
+        assert_that!(reset_db.get_blob_id_by_memory_id(mem_2)?, some(anything()));
         Ok(())
     }
 }

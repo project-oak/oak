@@ -164,19 +164,40 @@ impl Database {
         self.database.mark_persisted();
     }
 
-    /// Rebases the database onto a new base blob, replaying any pending
-    /// mutations. Returns the number of operations that failed to replay.
-    pub fn rebase(&mut self, new_blob: &[u8]) -> anyhow::Result<usize> {
+    /// Rebases the database onto `new_blob` under `conflict_policy`.
+    ///
+    /// * [`crate::icing::ConflictPolicy::Rebase`] (default): replays all
+    ///   pending mutations onto `new_blob`, overwriting colliding entries.
+    /// * [`crate::icing::ConflictPolicy::FailOnWriteConflict`]: if any pending
+    ///   mutation conflicts with `new_blob`, all pending mutations are
+    ///   discarded, `self.database` is reset to `new_blob`, and
+    ///   [`crate::icing::WriteConflict`] (`Err(conflict)`) is returned so
+    ///   callers can keep the session open at the latest snapshot and retry.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if importing `new_blob`, querying the Icing index, or
+    /// exporting the updated database fails.
+    pub fn rebase(
+        &mut self,
+        new_blob: &[u8],
+        conflict_policy: crate::icing::ConflictPolicy,
+    ) -> anyhow::Result<Result<usize, crate::icing::WriteConflict>> {
         let tempdir = IcingTempDir::new("pm-rebase");
-        let (new_db, failed_operations) =
-            IcingMetaDatabase::import_with_changes(tempdir, new_blob, &self.database)?;
+        let (new_db, outcome) = IcingMetaDatabase::import_with_changes(
+            tempdir,
+            new_blob,
+            &self.database,
+            conflict_policy,
+        )?;
+        // Export before swapping `self.database` so size calculation cannot
+        // leave `self.database` and `self.current_size` out of sync on error.
+        let icing_db = new_db.export()?;
         self.database = new_db;
-        // Recalculate size after rebase
-        let icing_db = self.database.export()?;
         self.current_size = icing_db.encoded_len();
         // This doesn't account for cached memories not in the new blob, but they should
         // be few.
-        Ok(failed_operations)
+        Ok(outcome)
     }
 
     fn add_memory_id(&mut self, memory: &mut Memory) {
@@ -419,7 +440,7 @@ impl Database {
             let (memory_ids, next_token) =
                 self.meta_db().get_expired_memories_ids(100, current_token)?;
             info!("Deleting {} expired memories.", memory_ids.len());
-            self.delete_memories(memory_ids.clone()).await?;
+            self.meta_db().delete_expired_memories(&memory_ids)?;
             num_cleaned_memories += memory_ids.len() as u64;
 
             if next_token == PageToken::Start {
@@ -525,7 +546,7 @@ impl Database {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::{collections::HashMap, time::SystemTime};
 
     use sealed_memory_rust_proto::{
         oak::private_memory::{LlmView, LlmViews, TextView, TextViews},
@@ -533,6 +554,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::icing::{ConflictPolicy, IcingDatabaseConfig, WriteConflict};
 
     #[allow(deprecated)]
     fn create_memory_for_mask_test() -> Memory {
@@ -714,5 +736,139 @@ mod tests {
         assert!(err.contains("missing_1"), "{err}");
         assert!(err.contains("missing_2"), "{err}");
         assert_eq!(db.get_all_memory_and_blob_ids().unwrap(), vec![("valid".into(), "b2".into())]);
+    }
+
+    fn test_db_from_meta(meta: IcingMetaDatabase) -> anyhow::Result<Database> {
+        let initial_size = meta.export()?.encoded_len();
+        let channel = tonic::transport::Endpoint::from_static("http://[::1]:0").connect_lazy();
+        let client = ExternalDbClient::new(channel);
+        Ok(Database::new(
+            meta,
+            Zeroizing::new(vec![0u8; 32]),
+            client,
+            KeyDerivationInfo::default(),
+            initial_size,
+            0,
+        ))
+    }
+
+    fn test_icing_config() -> IcingDatabaseConfig {
+        IcingDatabaseConfig {
+            base_dir: IcingTempDir::new("db-test-"),
+            enable_int8_embedding: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn database_rebase_discards_mutations_and_resets_to_head() -> anyhow::Result<()> {
+        let mut base_meta = IcingMetaDatabase::new(test_icing_config())?;
+        base_meta.add_memory(
+            &Memory { id: "base_1".into(), name: "base.name".into(), ..Default::default() },
+            "blob_base_1".into(),
+        )?;
+        let base_bytes = base_meta.export()?.encode_to_vec();
+
+        // Session A commits `shared.name` and a disjoint memory in head.
+        let mut head_meta = IcingMetaDatabase::import(base_bytes.as_slice(), test_icing_config())?;
+        head_meta.add_memory(
+            &Memory { id: "head_named".into(), name: "shared.name".into(), ..Default::default() },
+            "blob_head_named".into(),
+        )?;
+        let head_bytes = head_meta.export()?.encode_to_vec();
+        let head_expected_size = head_meta.export()?.encoded_len();
+
+        // Session B stages an unrelated memory, a delete, and a conflicting
+        // named memory.
+        let session_meta = IcingMetaDatabase::import(base_bytes.as_slice(), test_icing_config())?;
+        let mut session_db = test_db_from_meta(session_meta)?;
+        session_db.meta_db().add_memory(
+            &Memory { id: "local_only".into(), ..Default::default() },
+            "blob_local_only".into(),
+        )?;
+        session_db.meta_db().delete_memories(&["base_1".to_string()])?;
+        session_db.meta_db().add_memory(
+            &Memory { id: "local_named".into(), name: "shared.name".into(), ..Default::default() },
+            "blob_local_named".into(),
+        )?;
+        assert!(session_db.changed());
+
+        let outcome = session_db.rebase(&head_bytes, ConflictPolicy::FailOnWriteConflict)?;
+        assert_eq!(
+            outcome,
+            Err(WriteConflict::new("a memory named shared.name was concurrently created"))
+        );
+        assert!(!session_db.changed());
+        assert!(session_db.meta_db().pending_blob_deletes().is_empty());
+        assert_eq!(
+            session_db.get_database_metrics()?.storage_info.unwrap().total_storage_bytes,
+            head_expected_size as i64
+        );
+        assert_eq!(
+            session_db.meta_db().get_blob_id_by_memory_id("base_1".into())?,
+            Some("blob_base_1".into())
+        );
+        assert_eq!(
+            session_db.meta_db().get_memory_by_name("shared.name")?,
+            Some("blob_head_named".into())
+        );
+        assert_eq!(session_db.meta_db().get_blob_id_by_memory_id("local_only".into())?, None);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn database_clean_expired_memories_preserves_concurrent_update_on_rebase()
+    -> anyhow::Result<()> {
+        let past = SystemTime::now() - std::time::Duration::from_secs(3600);
+        let future = SystemTime::now() + std::time::Duration::from_secs(3600);
+
+        let mut base_meta = IcingMetaDatabase::new(test_icing_config())?;
+        base_meta.add_memory(
+            &Memory {
+                id: "expiring_updated".into(),
+                expiration_timestamp: Some(system_time_to_timestamp(past)),
+                ..Default::default()
+            },
+            "blob_old_updated".into(),
+        )?;
+        base_meta.add_memory(
+            &Memory {
+                id: "expiring_stale".into(),
+                expiration_timestamp: Some(system_time_to_timestamp(past)),
+                ..Default::default()
+            },
+            "blob_old_stale".into(),
+        )?;
+        let base_bytes = base_meta.export()?.encode_to_vec();
+
+        // Head extends TTL of `expiring_updated`.
+        let mut head_meta = IcingMetaDatabase::import(base_bytes.as_slice(), test_icing_config())?;
+        head_meta.add_memory(
+            &Memory {
+                id: "expiring_updated".into(),
+                expiration_timestamp: Some(system_time_to_timestamp(future)),
+                ..Default::default()
+            },
+            "blob_extended".into(),
+        )?;
+        let head_bytes = head_meta.export()?.encode_to_vec();
+
+        // Session runs expired cleanup and adds a new memory.
+        let session_meta = IcingMetaDatabase::import(base_bytes.as_slice(), test_icing_config())?;
+        let mut session_db = test_db_from_meta(session_meta)?;
+        assert_eq!(session_db.clean_expired_memories().await?, 2);
+        session_db.meta_db().add_memory(
+            &Memory { id: "new_mem".into(), ..Default::default() },
+            "blob_new".into(),
+        )?;
+
+        let outcome = session_db.rebase(&head_bytes, ConflictPolicy::FailOnWriteConflict)?;
+        assert_eq!(outcome, Ok(0));
+        assert_eq!(
+            session_db.meta_db().get_blob_id_by_memory_id("expiring_updated".into())?,
+            Some("blob_extended".into())
+        );
+        assert_eq!(session_db.meta_db().get_blob_id_by_memory_id("expiring_stale".into())?, None);
+        assert_eq!(session_db.meta_db().pending_blob_deletes(), vec!["blob_old_stale".to_string()]);
+        Ok(())
     }
 }
