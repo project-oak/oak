@@ -25,7 +25,10 @@ use anyhow::Context;
 use external_db_client::{DataBlobHandler, MetadataBlobRead, MetadataPersistResult};
 use log::{error, info, warn};
 use metrics::Metrics;
-use oak_private_memory_database::encryption::{decrypt_database, encrypt_database};
+use oak_private_memory_database::{
+    encryption::{decrypt_database, encrypt_database},
+    icing::ConflictPolicy,
+};
 use prost::Message;
 use rand::Rng;
 use sealed_memory_rust_proto::{
@@ -640,11 +643,18 @@ const MAX_ROTATED_BLOB_REFETCHES: usize = 3;
 /// [`switch_to_stored_dek`]) first, fetching the blob again if it predates the
 /// stored DEK.
 ///
+/// Under [`ConflictPolicy::Rebase`] (default), pending changes overwrite
+/// colliding entries; under [`ConflictPolicy::FailOnWriteConflict`], if the
+/// session's pending changes conflict with the fetched blob, the pending
+/// changes are discarded, the session is reset to the fetched blob, and a
+/// `WriteConflict` is returned.
+///
 /// Retries the fetch, and the database calls of a DEK switch, while the host
 /// rejects them with `RESOURCE_EXHAUSTED`, as far as `policy` allows.
 async fn pull_and_rebase(
     user_context: &mut UserSessionContext,
     require_blob: bool,
+    conflict_policy: ConflictPolicy,
     metrics: &Metrics,
     policy: ResourceExhaustedRetryPolicy,
 ) -> anyhow::Result<()> {
@@ -728,15 +738,17 @@ async fn pull_and_rebase(
         }
     };
     let new_icing_db = decrypted.icing_db.context("missing icing_db in refreshed blob")?;
-    let failed_operations = user_context
+    let failed_operations = match user_context
         .database
-        .rebase(
-            new_icing_db.encode_to_vec().as_slice(),
-            // Use the default Rebase policy until the follow-up change threads
-            // `SyncDatabaseRequest.conflict_handling` through here.
-            oak_private_memory_database::icing::ConflictPolicy::Rebase,
-        )?
-        .expect("ConflictPolicy::Rebase cannot return WriteConflict");
+        .rebase(new_icing_db.encode_to_vec().as_slice(), conflict_policy)?
+    {
+        Ok(failed_operations) => failed_operations,
+        Err(conflict) => {
+            user_context.database_version = version;
+            warn!("discarding uncommitted session changes on write conflict");
+            return Err(conflict.into());
+        }
+    };
     if failed_operations > 0 {
         // TODO: b/571198870 - not covered by a metric test: replaying a
         // pending operation onto the refreshed database only fails when icing
@@ -770,18 +782,25 @@ fn maybe_optimize(
 /// remote state (which may include writes from other sessions), rebases the
 /// local database, optimizes if needed, then pushes any local changes.
 ///
+/// Under [`ConflictPolicy::Rebase`] (default), local changes are rebased over
+/// concurrent changes; under [`ConflictPolicy::FailOnWriteConflict`], a
+/// `WriteConflict` is returned instead of rebasing conflicting local changes,
+/// and uncommitted session changes are discarded.
+///
 /// Database calls that the host rejects with `RESOURCE_EXHAUSTED` are retried
 /// according to [`SYNC_DATABASE_RETRY_POLICY`]. Fails with [`RowLocked`] if the
 /// user's row stays locked past [`LockWaitPolicy::for_sync`].
 pub async fn sync_persist_database(
     user_context: &mut UserSessionContext,
     metrics: &Metrics,
+    conflict_policy: ConflictPolicy,
 ) -> anyhow::Result<SyncDatabaseResponse> {
     sync_persist_database_with_policy(
         user_context,
         metrics,
         SYNC_DATABASE_RETRY_POLICY,
         LockWaitPolicy::for_sync(),
+        conflict_policy,
     )
     .await
 }
@@ -791,10 +810,12 @@ async fn sync_persist_database_with_policy(
     metrics: &Metrics,
     policy: ResourceExhaustedRetryPolicy,
     lock_wait: LockWaitPolicy,
+    conflict_policy: ConflictPolicy,
 ) -> anyhow::Result<SyncDatabaseResponse> {
     // Pull: fetch the latest remote blob and rebase so that remote changes
     // become visible in this session's local database.
-    pull_and_rebase(user_context, /* require_blob= */ false, metrics, policy).await?;
+    pull_and_rebase(user_context, /* require_blob= */ false, conflict_policy, metrics, policy)
+        .await?;
 
     // Optimize is expensive (~1s for a 30MB database) and always rebuilds
     // the entire index. Use GetOptimizeInfo (~0.16ms) to check whether
@@ -803,7 +824,8 @@ async fn sync_persist_database_with_policy(
 
     // Push: persist any local changes (now rebased on top of the latest remote
     // state).
-    persist_database_with_policy(user_context, metrics, policy, lock_wait, None).await?;
+    persist_database_with_policy(user_context, metrics, policy, lock_wait, None, conflict_policy)
+        .await?;
 
     Ok(SyncDatabaseResponse {})
 }
@@ -826,6 +848,11 @@ async fn persist_one_session(
         PERSISTENCE_WORKER_RETRY_POLICY,
         LockWaitPolicy::for_background_persist(),
         Some(&mut slot),
+        // Background persist-on-close always uses Rebase because it runs after
+        // the stream closes with no caller left to handle `ABORTED`. Callers
+        // wanting strict `FailOnWriteConflict` guarantees should disable
+        // persist-on-close via `SessionConfig.disable_persistence_on_close`.
+        ConflictPolicy::Rebase,
     )
     .await
     {
@@ -865,6 +892,9 @@ pub(crate) async fn rebase_onto_storage(
     pull_and_rebase(
         user_context,
         /* require_blob= */ false,
+        // DEK rotation uses the default Rebase policy under a held row lock rather than aborting
+        // on write conflict.
+        ConflictPolicy::Rebase,
         metrics,
         LOCKED_PERSIST_RETRY_POLICY,
     )
@@ -915,10 +945,19 @@ async fn persist_database_with_policy(
     policy: ResourceExhaustedRetryPolicy,
     lock_wait: LockWaitPolicy,
     slot: Option<&mut PersistSlot>,
+    conflict_policy: ConflictPolicy,
 ) -> anyhow::Result<()> {
     let mut lock_waits = LockWaits::default();
-    let result =
-        persist_with_retries(user_context, metrics, policy, lock_wait, &mut lock_waits, slot).await;
+    let result = persist_with_retries(
+        user_context,
+        metrics,
+        policy,
+        lock_wait,
+        &mut lock_waits,
+        slot,
+        conflict_policy,
+    )
+    .await;
     if lock_waits.conflicts > 0 {
         metrics.record_db_persist_lock_wait_latency(lock_waits.waited.as_millis() as u64);
     }
@@ -932,6 +971,7 @@ async fn persist_with_retries(
     lock_wait: LockWaitPolicy,
     lock_waits: &mut LockWaits,
     mut slot: Option<&mut PersistSlot>,
+    conflict_policy: ConflictPolicy,
 ) -> anyhow::Result<()> {
     // `try_persist_database` skips writing a database without changes, so
     // that isn't a persist for the metrics below.
@@ -960,7 +1000,14 @@ async fn persist_with_retries(
             MetadataPersistResult::RetryNeeded => {
                 attempt += 1;
                 info!("Retrying db save (attempt {attempt})");
-                pull_and_rebase(user_context, /* require_blob= */ true, metrics, policy).await?;
+                pull_and_rebase(
+                    user_context,
+                    /* require_blob= */ true,
+                    conflict_policy,
+                    metrics,
+                    policy,
+                )
+                .await?;
             }
             MetadataPersistResult::LockConflict => {
                 metrics.inc_db_persist_lock_conflicts();
@@ -1133,6 +1180,7 @@ mod tests {
             policy,
             LockWaitPolicy::for_background_persist(),
             None,
+            ConflictPolicy::Rebase,
         )
         .await
     }
@@ -1245,6 +1293,7 @@ mod tests {
                 FAST_RETRY_POLICY,
                 fast_policy(Duration::from_secs(60)),
                 None,
+                ConflictPolicy::Rebase,
             )
             .await
             .expect("persist should outlast the lock, not burn the rebase budget");
@@ -1405,6 +1454,7 @@ mod tests {
                 FAST_RETRY_POLICY,
                 fast_policy(max_wait),
                 None,
+                ConflictPolicy::Rebase,
             )
             .await
             .expect_err("a permanently locked row must not persist")
@@ -1464,6 +1514,7 @@ mod tests {
                 FAST_RETRY_POLICY,
                 policy,
                 None,
+                ConflictPolicy::Rebase,
             )
             .await
         };
@@ -1506,6 +1557,7 @@ mod tests {
                 FAST_RETRY_POLICY,
                 fast_policy(Duration::from_secs(60)),
                 None,
+                ConflictPolicy::Rebase,
             )
             .await
             .unwrap();
@@ -1541,6 +1593,7 @@ mod tests {
                 &harness.metrics,
                 FAST_RETRY_POLICY,
                 fast_policy(Duration::from_millis(50)),
+                ConflictPolicy::Rebase,
             )
             .await
             .expect_err("a locked row must not persist")
@@ -2008,6 +2061,7 @@ mod tests {
             &harness.metrics,
             FAST_RETRY_POLICY,
             LockWaitPolicy::for_sync(),
+            ConflictPolicy::Rebase,
         )
         .await
         .unwrap();
@@ -2049,6 +2103,7 @@ mod tests {
             &harness.metrics,
             one_retry_per_call,
             LockWaitPolicy::for_sync(),
+            ConflictPolicy::Rebase,
         )
         .await
         .unwrap();

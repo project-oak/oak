@@ -26,7 +26,10 @@ use oak_private_memory_database::{
     clock::Clock,
     database::Database,
     encryption::decrypt_database,
-    icing::{DuplicateMemoryName, IcingDatabaseConfig, IcingMetaDatabase, PageToken},
+    icing::{
+        ConflictPolicy, DuplicateMemoryName, IcingDatabaseConfig, IcingMetaDatabase, PageToken,
+        WriteConflict,
+    },
 };
 use prost::Message;
 use sealed_memory_grpc_proto::oak::private_memory::sealed_memory_database_service_client::SealedMemoryDatabaseServiceClient;
@@ -920,31 +923,36 @@ impl SealedMemorySessionHandler {
         database.get_database_metrics().into_internal_error("failed to get database metrics")
     }
 
+    /// Handles a `SyncDatabaseRequest`.
+    ///
+    /// `FailOnWriteConflict` applies only to this RPC (background
+    /// persist-on-close always uses `ConflictPolicy::Rebase`, so callers that
+    /// cannot tolerate rebase-on-close across disconnects or sync failures
+    /// should set `SessionConfig.disable_persistence_on_close = true`).
     pub async fn sync_database_handler(
         &self,
         request: SyncDatabaseRequest,
     ) -> tonic::Result<SyncDatabaseResponse> {
         let mut mutex_guard = self.session_context().await;
         let context = mutex_guard.as_mut().into_failed_precondition("call key sync first")?;
-        match sync_database_request::ConflictHandling::try_from(request.conflict_handling) {
-            Ok(
-                sync_database_request::ConflictHandling::Unspecified
-                | sync_database_request::ConflictHandling::Rebase,
-            ) => {}
-            Ok(sync_database_request::ConflictHandling::FailOnWriteConflict) => {
-                return Err(tonic::Status::unimplemented(
-                    "fail_on_write_conflict is not yet implemented",
-                ));
-            }
-            Err(_) => {
-                return Err(tonic::Status::invalid_argument(format!(
-                    "unknown conflict_handling: {}",
-                    request.conflict_handling
-                )));
-            }
-        }
+        let conflict_policy =
+            match sync_database_request::ConflictHandling::try_from(request.conflict_handling) {
+                Ok(sync_database_request::ConflictHandling::FailOnWriteConflict) => {
+                    ConflictPolicy::FailOnWriteConflict
+                }
+                Ok(
+                    sync_database_request::ConflictHandling::Unspecified
+                    | sync_database_request::ConflictHandling::Rebase,
+                ) => ConflictPolicy::Rebase,
+                Err(_) => {
+                    return Err(tonic::Status::invalid_argument(format!(
+                        "unknown conflict_handling: {}",
+                        request.conflict_handling
+                    )));
+                }
+            };
 
-        persistence_worker::sync_persist_database(context, &self.metrics)
+        persistence_worker::sync_persist_database(context, &self.metrics, conflict_policy)
             .await
             .map_err(sync_error_to_status)
     }
@@ -975,6 +983,9 @@ fn discard_session_on_data_loss<T>(
 }
 
 fn sync_error_to_status(error: anyhow::Error) -> tonic::Status {
+    if let Some(conflict) = error.downcast_ref::<WriteConflict>() {
+        return tonic::Status::aborted(conflict.to_string());
+    }
     if error.is::<persistence_worker::RowLocked>() {
         return tonic::Status::aborted(format!("syncing database: {error}"));
     }
@@ -1252,6 +1263,10 @@ mod tests {
     fn sync_error_to_status_maps_row_locked_to_aborted() {
         let locked = persistence_worker::RowLocked::for_test();
         assert_eq!(sync_error_to_status(locked.into()).code(), tonic::Code::Aborted);
+        let conflict = WriteConflict::new("a memory named foo was concurrently created");
+        let conflict_status = sync_error_to_status(conflict.into());
+        assert_eq!(conflict_status.code(), tonic::Code::Aborted);
+        assert!(conflict_status.message().starts_with("write conflict:"));
         assert_eq!(sync_error_to_status(anyhow::anyhow!("boom")).code(), tonic::Code::Internal);
     }
 
@@ -1449,18 +1464,217 @@ mod tests {
         }
     }
 
-    #[tokio::test(flavor = "multi_thread")]
-    async fn sync_database_fail_on_write_conflict_returns_unimplemented() {
-        let (handler, _persistence_rx) = setup_handler().await;
-        let pm_uid = "fail_on_conflict_unimplemented_user";
-        handler.user_registration_handler(registration_request(pm_uid)).await.unwrap();
-        handler.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
-
-        let request = SyncDatabaseRequest {
+    fn fail_on_conflict_request() -> SyncDatabaseRequest {
+        SyncDatabaseRequest {
             conflict_handling: sync_database_request::ConflictHandling::FailOnWriteConflict.into(),
+        }
+    }
+
+    async fn update_memory(handler: &SealedMemorySessionHandler, id: &str, name: &str) {
+        let mut memory = memory_expiring_in_an_hour();
+        memory.id = id.to_string();
+        memory.name = name.to_string();
+        handler.add_memory_handler(AddMemoryRequest { memory: Some(memory) }).await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn sync_database_fail_on_write_conflict_aborts_and_resets_session_to_head() {
+        let db_addr = start_test_db().await;
+        let pm_uid = "fail_on_write_conflict_named_user";
+
+        let (session_a, _rx_a) = connect_handler(db_addr);
+        session_a.user_registration_handler(registration_request(pm_uid)).await.unwrap();
+        session_a.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+
+        let (session_b, mut rx_b) = connect_handler(db_addr);
+        session_b.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+
+        let convo_a = add_memory(&session_a).await;
+        let meta_a = add_named_memory(&session_a, "shared.metadata").await;
+        session_a.sync_database_handler(fail_on_conflict_request()).await.unwrap();
+
+        let convo_b = add_memory(&session_b).await;
+        let _meta_b = add_named_memory(&session_b, "shared.metadata").await;
+        let sync_envelope = SealedMemoryRequest {
+            request: Some(sealed_memory_request::Request::SyncDatabaseRequest(
+                fail_on_conflict_request(),
+            )),
+            request_id: 42,
         };
-        let err = handler.sync_database_handler(request).await.unwrap_err();
-        assert_eq!(err.code(), tonic::Code::Unimplemented);
+        let encoded_resp = session_b.handle(&sync_envelope.encode_to_vec()).await.unwrap();
+        let decoded_resp = SealedMemoryResponse::decode(encoded_resp.as_slice()).unwrap();
+        assert_eq!(decoded_resp.request_id, 42);
+        match decoded_resp.response {
+            Some(sealed_memory_response::Response::Error(status)) => {
+                assert_eq!(tonic::Code::from(status.code), tonic::Code::Aborted);
+                assert!(status.message.starts_with("write conflict:"), "got: {}", status.message);
+            }
+            other => panic!("expected ABORTED error response, got {other:?}"),
+        }
+
+        // Session B remains open and reads see head (v1).
+        assert!(memory_is_readable(&session_b, &convo_a).await);
+        assert!(memory_is_readable(&session_b, &meta_a).await);
+        assert!(!memory_is_readable(&session_b, &convo_b).await);
+
+        // Closing after an aborted sync leaves no uncommitted changes to persist.
+        drop(session_b);
+        assert!(!rx_b.try_recv().unwrap().database.changed());
+
+        // Subsequent non-conflicting writes on an open session after abort
+        // succeed (using a second overlapping session to keep `session_b`'s
+        // immediate-drop check above).
+        let (session_c, _rx_c) = connect_handler(db_addr);
+        session_c.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        let (session_d, _rx_d) = connect_handler(db_addr);
+        session_d.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        let meta_c = add_named_memory(&session_c, "shared.metadata.2").await;
+        session_c.sync_database_handler(fail_on_conflict_request()).await.unwrap();
+        let _meta_d = add_named_memory(&session_d, "shared.metadata.2").await;
+        let err = session_d.sync_database_handler(fail_on_conflict_request()).await.unwrap_err();
+        assert_eq!(err.code(), tonic::Code::Aborted);
+
+        let retry_convo = add_memory(&session_d).await;
+        session_d.sync_database_handler(fail_on_conflict_request()).await.unwrap();
+
+        let (verify, _rx_v) = connect_handler(db_addr);
+        verify.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        assert!(memory_is_readable(&verify, &convo_a).await);
+        assert!(memory_is_readable(&verify, &meta_a).await);
+        assert!(memory_is_readable(&verify, &meta_c).await);
+        assert!(memory_is_readable(&verify, &retry_convo).await);
+        assert!(!memory_is_readable(&verify, &convo_b).await);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn sync_database_fail_on_write_conflict_aborts_on_cas_retry_conflict() {
+        let service = Arc::new(SealedMemoryDatabaseServiceTestImpl::default());
+        let db_addr = start_test_db_with_service(service.clone()).await;
+        let pm_uid = "cas_retry_conflict_user";
+
+        let (session_a, _rx_a) = connect_handler(db_addr);
+        session_a.user_registration_handler(registration_request(pm_uid)).await.unwrap();
+        session_a.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        let (session_b, mut rx_b) = connect_handler(db_addr);
+        session_b.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+
+        // Nothing is stored yet, so Session B's sync has nothing to pull, and
+        // its push is held.
+        let _meta_b = add_named_memory(&session_b, "shared.metadata").await;
+        let (arrived, release) = service.hold_next_metadata_write().await;
+        let sync_b = tokio::spawn(async move {
+            let result = session_b.sync_database_handler(fail_on_conflict_request()).await;
+            (session_b, result)
+        });
+        arrived.await.unwrap();
+
+        // Session A commits v1 while Session B's push is held, so the push is
+        // rejected, and Session B finds the conflict when it rebases to retry.
+        let meta_a = add_named_memory(&session_a, "shared.metadata").await;
+        session_a.sync_database_handler(fail_on_conflict_request()).await.unwrap();
+
+        release.send(()).unwrap();
+        let (session_b, sync_result) = sync_b.await.unwrap();
+        let err = sync_result.unwrap_err();
+        assert_eq!(err.code(), tonic::Code::Aborted);
+        assert!(err.message().starts_with("write conflict:"), "got: {}", err.message());
+        assert_eq!(service.metadata_write_conflicts.load(Ordering::SeqCst), 1);
+        assert!(memory_is_readable(&session_b, &meta_a).await);
+        drop(session_b);
+        assert!(!rx_b.try_recv().unwrap().database.changed());
+
+        let (verify, _rx_v) = connect_handler(db_addr);
+        verify.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        assert!(memory_is_readable(&verify, &meta_a).await);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn sync_database_fail_on_write_conflict_aborts_on_id_conflict_after_clean_rebase() {
+        let service = Arc::new(SealedMemoryDatabaseServiceTestImpl::default());
+        let db_addr = start_test_db_with_service(service.clone()).await;
+        let pm_uid = "cas_retry_id_conflict_user";
+
+        let (seed, _rx_seed) = connect_handler(db_addr);
+        seed.user_registration_handler(registration_request(pm_uid)).await.unwrap();
+        seed.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        let shared_id = add_memory(&seed).await;
+        seed.sync_database_handler(SyncDatabaseRequest::default()).await.unwrap();
+
+        let (session_a, _rx_a) = connect_handler(db_addr);
+        session_a.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        let (session_b, _rx_b) = connect_handler(db_addr);
+        session_b.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        let (session_c, _rx_c) = connect_handler(db_addr);
+        session_c.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+
+        // Both Session B and Session C stage updates to `shared_id` from v0.
+        update_memory(&session_b, &shared_id, "").await;
+        update_memory(&session_c, &shared_id, "").await;
+
+        // Session A commits a disjoint memory in v1 so Session B's initial pull
+        // rebases cleanly, preserving `old_blob_id` across the rebase.
+        let disjoint_a = add_memory(&session_a).await;
+        session_a.sync_database_handler(fail_on_conflict_request()).await.unwrap();
+
+        let (arrived, release) = service.hold_next_metadata_write().await;
+        let sync_b = tokio::spawn(async move {
+            session_b.sync_database_handler(fail_on_conflict_request()).await
+        });
+        arrived.await.unwrap();
+
+        // Session C commits its update to `shared_id` (v2) while Session B's
+        // push is paused, forcing a conflict on CAS retry.
+        session_c.sync_database_handler(fail_on_conflict_request()).await.unwrap();
+
+        release.send(()).unwrap();
+        let err = sync_b.await.unwrap().unwrap_err();
+        assert_eq!(err.code(), tonic::Code::Aborted);
+        assert!(err.message().starts_with("write conflict:"), "got: {}", err.message());
+        assert_eq!(service.metadata_write_conflicts.load(Ordering::SeqCst), 1);
+
+        let (verify, _rx_v) = connect_handler(db_addr);
+        verify.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        assert!(memory_is_readable(&verify, &disjoint_a).await);
+        assert!(memory_is_readable(&verify, &shared_id).await);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn sync_database_fail_on_write_conflict_aborts_reset_after_concurrent_create() {
+        let db_addr = start_test_db().await;
+        let pm_uid = "reset_conflict_user";
+
+        let (seed, _rx_seed) = connect_handler(db_addr);
+        seed.user_registration_handler(registration_request(pm_uid)).await.unwrap();
+        seed.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        let pre_existing = add_memory(&seed).await;
+        seed.sync_database_handler(SyncDatabaseRequest::default()).await.unwrap();
+
+        let (reset_session, _rx_reset) = connect_handler(db_addr);
+        reset_session.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        reset_session.reset_memory_handler(ResetMemoryRequest::default()).await.unwrap();
+
+        let (writer, _rx_writer) = connect_handler(db_addr);
+        writer.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        let concurrent_new = add_memory(&writer).await;
+        writer.sync_database_handler(fail_on_conflict_request()).await.unwrap();
+
+        let reset_err =
+            reset_session.sync_database_handler(fail_on_conflict_request()).await.unwrap_err();
+        assert_eq!(reset_err.code(), tonic::Code::Aborted);
+        assert!(reset_err.message().starts_with("write conflict:"), "got: {}", reset_err.message());
+        assert!(memory_is_readable(&reset_session, &concurrent_new).await);
+        assert!(memory_is_readable(&reset_session, &pre_existing).await);
+
+        // Commit a follow-up write on `reset_session` so `flush_pending_blob_deletes`
+        // runs and proves the rolled-back `ResetMemory` left no stale blob deletes.
+        let follow_up = add_memory(&reset_session).await;
+        reset_session.sync_database_handler(fail_on_conflict_request()).await.unwrap();
+
+        let (verify, _rx_v) = connect_handler(db_addr);
+        verify.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        assert!(memory_is_readable(&verify, &pre_existing).await);
+        assert!(memory_is_readable(&verify, &concurrent_new).await);
+        assert!(memory_is_readable(&verify, &follow_up).await);
     }
 
     type TestMetrics = metrics_testing::TestMetrics<metrics::Metrics>;

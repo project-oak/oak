@@ -760,7 +760,9 @@ async fn run_rotation(
 mod tests {
     use std::{collections::HashMap, net::SocketAddr, time::SystemTime};
 
-    use oak_private_memory_database::{MemoryId, clock::system_time_to_timestamp};
+    use oak_private_memory_database::{
+        MemoryId, clock::system_time_to_timestamp, icing::ConflictPolicy,
+    };
     use private_memory_test_database_server_lib::service::{
         CLOCK_SKEW_MARGIN, SealedMemoryDatabaseServiceTestImpl,
     };
@@ -1037,15 +1039,19 @@ mod tests {
                 ))
                 .await
                 .unwrap();
-            sync_persist_database(ctx, &harness.metrics).await.unwrap();
+            sync_persist_database(ctx, &harness.metrics, ConflictPolicy::Rebase).await.unwrap();
             expired
         };
         let (writer, _writer_rx) = connect_handler(db_addr);
         writer.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
         let remote = add_tagged(&writer, "remote").await;
-        sync_persist_database(writer.session_context().await.as_mut().unwrap(), &harness.metrics)
-            .await
-            .unwrap();
+        sync_persist_database(
+            writer.session_context().await.as_mut().unwrap(),
+            &harness.metrics,
+            ConflictPolicy::Rebase,
+        )
+        .await
+        .unwrap();
         let pending = add_tagged(&handler, "pending").await;
 
         {
@@ -1121,7 +1127,7 @@ mod tests {
         assert_eq!(*stored_dek(&service, pm_uid, &ctx.kek).await, *dek_old);
         assert_eq!(service.lock_state.held_token(pm_uid).await, None);
 
-        sync_persist_database(ctx, &harness.metrics).await.unwrap();
+        sync_persist_database(ctx, &harness.metrics, ConflictPolicy::Rebase).await.unwrap();
         rotate_dek(Some(&mut *ctx), &harness.metrics).await.expect("rotation after sync failed");
         assert_ne!(*ctx.dek, *dek_old);
     }
@@ -1132,9 +1138,13 @@ mod tests {
         let Setup { service, db_addr, handler, harness, _persistence_rx: _rx } =
             setup(pm_uid).await;
         let memories = vec![(add_tagged(&handler, "kept").await, "kept")];
-        sync_persist_database(handler.session_context().await.as_mut().unwrap(), &harness.metrics)
-            .await
-            .unwrap();
+        sync_persist_database(
+            handler.session_context().await.as_mut().unwrap(),
+            &harness.metrics,
+            ConflictPolicy::Rebase,
+        )
+        .await
+        .unwrap();
         let stored_blobs_before = sorted_stored_blob_ids(&service).await;
         let (_arrived, release) = service.hold_next_metadata_write().await;
         let timing = LockTiming {
@@ -1184,9 +1194,13 @@ mod tests {
         let Setup { service, db_addr, handler, harness, _persistence_rx: _rx } =
             setup(pm_uid).await;
         let memories = vec![(add_tagged(&handler, "kept").await, "kept")];
-        sync_persist_database(handler.session_context().await.as_mut().unwrap(), &harness.metrics)
-            .await
-            .unwrap();
+        sync_persist_database(
+            handler.session_context().await.as_mut().unwrap(),
+            &harness.metrics,
+            ConflictPolicy::Rebase,
+        )
+        .await
+        .unwrap();
         let stored_blobs_before = sorted_stored_blob_ids(&service).await;
         let (arrived, release) = service.hold_next_metadata_write().await;
         let timing = LockTiming {
@@ -1245,9 +1259,13 @@ mod tests {
         let pm_uid = "rollback_failure_user";
         let Setup { service, handler, harness, _persistence_rx: _rx, .. } = setup(pm_uid).await;
         add_tagged(&handler, "kept").await;
-        sync_persist_database(handler.session_context().await.as_mut().unwrap(), &harness.metrics)
-            .await
-            .unwrap();
+        sync_persist_database(
+            handler.session_context().await.as_mut().unwrap(),
+            &harness.metrics,
+            ConflictPolicy::Rebase,
+        )
+        .await
+        .unwrap();
         let (arrived, release) = service.hold_next_metadata_write().await;
         let timing = LockTiming::default();
 
@@ -1286,9 +1304,13 @@ mod tests {
             setup(pm_uid).await;
         service.soft_delete_blobs.store(true, Ordering::SeqCst);
         let memory = add_tagged(&handler, "persisted").await;
-        sync_persist_database(handler.session_context().await.as_mut().unwrap(), &harness.metrics)
-            .await
-            .unwrap();
+        sync_persist_database(
+            handler.session_context().await.as_mut().unwrap(),
+            &harness.metrics,
+            ConflictPolicy::Rebase,
+        )
+        .await
+        .unwrap();
         let (reader, _reader_rx) = connect_handler(db_addr);
         reader.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
 
@@ -1308,9 +1330,13 @@ mod tests {
         for tag in ["one", "two", "three"] {
             memories.push((add_tagged(&handler, tag).await, tag));
         }
-        sync_persist_database(handler.session_context().await.as_mut().unwrap(), &harness.metrics)
-            .await
-            .unwrap();
+        sync_persist_database(
+            handler.session_context().await.as_mut().unwrap(),
+            &harness.metrics,
+            ConflictPolicy::Rebase,
+        )
+        .await
+        .unwrap();
         memories.push((add_tagged(&handler, "pending").await, "pending"));
 
         {
@@ -1423,9 +1449,13 @@ mod tests {
         }
 
         memories.push((add_tagged(&handler, "after").await, "after"));
-        sync_persist_database(handler.session_context().await.as_mut().unwrap(), &metrics)
-            .await
-            .unwrap();
+        sync_persist_database(
+            handler.session_context().await.as_mut().unwrap(),
+            &metrics,
+            ConflictPolicy::Rebase,
+        )
+        .await
+        .unwrap();
         for (id, tag) in &memories {
             assert_eq!(tags_of(&handler, id).await, Some(vec![tag.to_string()]));
         }
@@ -1440,9 +1470,13 @@ mod tests {
         let Setup { service, db_addr, handler, harness, _persistence_rx: _rx } =
             setup(pm_uid).await;
         let memories = vec![(add_tagged(&handler, "before").await, "before")];
-        sync_persist_database(handler.session_context().await.as_mut().unwrap(), &harness.metrics)
-            .await
-            .unwrap();
+        sync_persist_database(
+            handler.session_context().await.as_mut().unwrap(),
+            &harness.metrics,
+            ConflictPolicy::Rebase,
+        )
+        .await
+        .unwrap();
         service.fail_next_stream_write_after_commit.store(true, Ordering::SeqCst);
 
         {
@@ -1477,9 +1511,13 @@ mod tests {
         let Setup { service, db_addr, handler, harness, _persistence_rx: _rx } =
             setup(pm_uid).await;
         let memories = vec![(add_tagged(&handler, "before").await, "before")];
-        sync_persist_database(handler.session_context().await.as_mut().unwrap(), &harness.metrics)
-            .await
-            .unwrap();
+        sync_persist_database(
+            handler.session_context().await.as_mut().unwrap(),
+            &harness.metrics,
+            ConflictPolicy::Rebase,
+        )
+        .await
+        .unwrap();
         let stored_blobs_before = sorted_stored_blob_ids(&service).await;
         service.fail_next_metadata_writes(Code::Unavailable, 1).await;
 
@@ -1517,9 +1555,13 @@ mod tests {
         let Setup { service, db_addr, handler, harness, _persistence_rx: _rx } =
             setup(pm_uid).await;
         let mut memories = vec![(add_tagged(&handler, "before").await, "before")];
-        sync_persist_database(handler.session_context().await.as_mut().unwrap(), &harness.metrics)
-            .await
-            .unwrap();
+        sync_persist_database(
+            handler.session_context().await.as_mut().unwrap(),
+            &harness.metrics,
+            ConflictPolicy::Rebase,
+        )
+        .await
+        .unwrap();
 
         let (writer, _writer_rx) = connect_handler_with_metrics(db_addr, harness.metrics.clone());
         writer.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
@@ -1542,6 +1584,7 @@ mod tests {
                 sync_persist_database(
                     writer.session_context().await.as_mut().unwrap(),
                     &harness.metrics,
+                    ConflictPolicy::Rebase,
                 )
                 .await
                 .unwrap();
@@ -1565,7 +1608,7 @@ mod tests {
         {
             let mut guard = handler.session_context().await;
             let ctx = guard.as_mut().unwrap();
-            sync_persist_database(ctx, &harness.metrics).await.unwrap();
+            sync_persist_database(ctx, &harness.metrics, ConflictPolicy::Rebase).await.unwrap();
             assert_ne!(*ctx.dek, *dek_old);
             assert_eq!(*stored_dek(&service, pm_uid, &ctx.kek).await, *ctx.dek);
         }
@@ -1581,9 +1624,13 @@ mod tests {
         let Setup { service, db_addr, handler, harness, _persistence_rx: _rx } =
             setup(pm_uid).await;
         let mut memories = vec![(add_tagged(&handler, "before").await, "before")];
-        sync_persist_database(handler.session_context().await.as_mut().unwrap(), &harness.metrics)
-            .await
-            .unwrap();
+        sync_persist_database(
+            handler.session_context().await.as_mut().unwrap(),
+            &harness.metrics,
+            ConflictPolicy::Rebase,
+        )
+        .await
+        .unwrap();
         let (arrived, release) = service.hold_next_metadata_write().await;
 
         let dek_old = {
@@ -1624,7 +1671,7 @@ mod tests {
         {
             let mut guard = handler.session_context().await;
             let ctx = guard.as_mut().unwrap();
-            sync_persist_database(ctx, &harness.metrics).await.unwrap();
+            sync_persist_database(ctx, &harness.metrics, ConflictPolicy::Rebase).await.unwrap();
             assert_ne!(*ctx.dek, *dek_old);
             assert_eq!(*stored_dek(&service, pm_uid, &ctx.kek).await, *ctx.dek);
         }
@@ -1649,7 +1696,7 @@ mod tests {
                 ))
                 .await
                 .unwrap();
-            sync_persist_database(ctx, &harness.metrics).await.unwrap();
+            sync_persist_database(ctx, &harness.metrics, ConflictPolicy::Rebase).await.unwrap();
             expired
         };
 
@@ -1715,9 +1762,13 @@ mod tests {
         drop(guard);
 
         memories.push((add_tagged(&handler, "after").await, "after"));
-        sync_persist_database(handler.session_context().await.as_mut().unwrap(), &harness.metrics)
-            .await
-            .unwrap();
+        sync_persist_database(
+            handler.session_context().await.as_mut().unwrap(),
+            &harness.metrics,
+            ConflictPolicy::Rebase,
+        )
+        .await
+        .unwrap();
         assert_eq!(harness.collect().counter("dek_rotation_count", &[("response_type", "ok")]), 2);
         assert_fresh_session_reads(db_addr, pm_uid, &memories).await;
     }
@@ -1728,9 +1779,13 @@ mod tests {
         let Setup { service, db_addr, handler, harness, _persistence_rx: _rx } =
             setup(pm_uid).await;
         let mut memories = vec![(add_tagged(&handler, "persisted").await, "persisted")];
-        sync_persist_database(handler.session_context().await.as_mut().unwrap(), &harness.metrics)
-            .await
-            .unwrap();
+        sync_persist_database(
+            handler.session_context().await.as_mut().unwrap(),
+            &harness.metrics,
+            ConflictPolicy::Rebase,
+        )
+        .await
+        .unwrap();
 
         let (stale, _stale_rx) = connect_handler_with_metrics(db_addr, harness.metrics.clone());
         stale.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
