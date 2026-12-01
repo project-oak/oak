@@ -30,14 +30,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut included_protos = oak_proto_build_utils::get_common_proto_path("..");
     included_protos.push(oak_proto_root);
-    included_protos.push(googleapis_proto_root);
+    included_protos.push(googleapis_proto_root.clone());
 
-    let proto_paths =
-        ["../proto/sealed_memory.proto", "../proto/database.proto", "../proto/internal.proto"];
+    let proto_paths = [
+        PathBuf::from("../proto/sealed_memory.proto"),
+        PathBuf::from("../proto/database.proto"),
+        PathBuf::from("../proto/internal.proto"),
+        googleapis_proto_root.join("google/rpc/error_details.proto"),
+    ];
 
     let mut config = prost_build::Config::new();
 
     config.enable_type_names();
+    config.type_name_domain(&["."], "type.googleapis.com");
     config.compile_protos(&proto_paths, &included_protos).expect("proto compilation failed");
 
     Ok(())

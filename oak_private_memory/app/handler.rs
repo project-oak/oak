@@ -984,12 +984,47 @@ fn discard_session_on_data_loss<T>(
     }
 }
 
+const ERROR_DOMAIN: &str = "oak.private_memory";
+const WRITE_CONFLICT_REASON: &str = "WRITE_CONFLICT";
+const ROW_LOCKED_REASON: &str = "ROW_LOCKED";
+
+/// Builds an `ABORTED` `tonic::Status` carrying a `google.rpc.ErrorInfo`
+/// detail.
+///
+/// `tonic::Status` only exposes opaque `details: Bytes`, whereas
+/// `make_error_response` populates `SealedMemoryResponse.error`
+/// (`google.rpc.Status`). Packing `ErrorInfo` into a serialized
+/// `google.rpc.Status` lets `sync_error_to_status` preserve structured reasons
+/// across that boundary so clients can distinguish `WRITE_CONFLICT` (session
+/// reset to head; safe to re-read on the same stream) from `ROW_LOCKED`
+/// (uncommitted writes remain in session memory; must not be treated as head).
+fn aborted_with_error_info(message: String, reason: &str) -> tonic::Status {
+    let error_info = sealed_memory_rust_proto::google::rpc::ErrorInfo {
+        reason: reason.to_string(),
+        domain: ERROR_DOMAIN.to_string(),
+        metadata: Default::default(),
+    };
+    let details = match prost_types::Any::from_msg(&error_info) {
+        Ok(any) => vec![any],
+        Err(e) => {
+            warn!("failed to pack ErrorInfo into Any: {e}");
+            vec![]
+        }
+    };
+    let rpc_status = sealed_memory_rust_proto::google::rpc::Status {
+        code: tonic::Code::Aborted as i32,
+        message: message.clone(),
+        details,
+    };
+    tonic::Status::with_details(tonic::Code::Aborted, message, rpc_status.encode_to_vec().into())
+}
+
 fn sync_error_to_status(error: anyhow::Error) -> tonic::Status {
     if let Some(conflict) = error.downcast_ref::<WriteConflict>() {
-        return tonic::Status::aborted(conflict.to_string());
+        return aborted_with_error_info(conflict.to_string(), WRITE_CONFLICT_REASON);
     }
     if error.is::<persistence_worker::RowLocked>() {
-        return tonic::Status::aborted(format!("syncing database: {error}"));
+        return aborted_with_error_info(format!("syncing database: {error}"), ROW_LOCKED_REASON);
     }
     tonic::Status::internal(format!(
         "failed to sync all memories with the persistent database: {error:?}"
@@ -1139,12 +1174,23 @@ impl SealedMemorySessionHandler {
     /// request-specific response arm is *not* populated, so a client has to
     /// check for `error` rather than inspecting a per-response success flag.
     fn make_error_response(status: tonic::Status, request_id: i32) -> SealedMemoryResponse {
+        let details = if status.details().is_empty() {
+            vec![]
+        } else {
+            match sealed_memory_rust_proto::google::rpc::Status::decode(status.details()) {
+                Ok(rpc_status) => rpc_status.details,
+                Err(e) => {
+                    warn!("failed to decode tonic::Status details as google.rpc.Status: {e}");
+                    vec![]
+                }
+            }
+        };
         SealedMemoryResponse {
             response: Some(sealed_memory_response::Response::Error(
                 sealed_memory_rust_proto::google::rpc::Status {
                     code: status.code() as i32,
                     message: status.message().to_string(),
-                    details: vec![],
+                    details,
                 },
             )),
             request_id,
@@ -1262,15 +1308,42 @@ mod tests {
     use super::*;
     use crate::{dek::FAIL_UNDO_REPOINT, test_util::*};
 
+    fn extract_error_info(
+        details: &[prost_types::Any],
+    ) -> Option<sealed_memory_rust_proto::google::rpc::ErrorInfo> {
+        details.iter().find_map(|any| {
+            if any.type_url != "type.googleapis.com/google.rpc.ErrorInfo" {
+                return None;
+            }
+            any.to_msg::<sealed_memory_rust_proto::google::rpc::ErrorInfo>().ok()
+        })
+    }
+
     #[test]
     fn sync_error_to_status_maps_row_locked_to_aborted() {
         let locked = persistence_worker::RowLocked::for_test();
-        assert_eq!(sync_error_to_status(locked.into()).code(), tonic::Code::Aborted);
+        let locked_status = sync_error_to_status(locked.into());
+        assert_eq!(locked_status.code(), tonic::Code::Aborted);
+        let locked_rpc =
+            sealed_memory_rust_proto::google::rpc::Status::decode(locked_status.details()).unwrap();
+        let locked_info = extract_error_info(&locked_rpc.details).unwrap();
+        assert_eq!(locked_info.domain, ERROR_DOMAIN);
+        assert_eq!(locked_info.reason, ROW_LOCKED_REASON);
+
         let conflict = WriteConflict::new("a memory named foo was concurrently created");
         let conflict_status = sync_error_to_status(conflict.into());
         assert_eq!(conflict_status.code(), tonic::Code::Aborted);
         assert!(conflict_status.message().starts_with("write conflict:"));
-        assert_eq!(sync_error_to_status(anyhow::anyhow!("boom")).code(), tonic::Code::Internal);
+        let conflict_rpc =
+            sealed_memory_rust_proto::google::rpc::Status::decode(conflict_status.details())
+                .unwrap();
+        let conflict_info = extract_error_info(&conflict_rpc.details).unwrap();
+        assert_eq!(conflict_info.domain, ERROR_DOMAIN);
+        assert_eq!(conflict_info.reason, WRITE_CONFLICT_REASON);
+
+        let internal_status = sync_error_to_status(anyhow::anyhow!("boom"));
+        assert_eq!(internal_status.code(), tonic::Code::Internal);
+        assert!(internal_status.details().is_empty());
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1511,6 +1584,9 @@ mod tests {
             Some(sealed_memory_response::Response::Error(status)) => {
                 assert_eq!(tonic::Code::from(status.code), tonic::Code::Aborted);
                 assert!(status.message.starts_with("write conflict:"), "got: {}", status.message);
+                let error_info = extract_error_info(&status.details).unwrap();
+                assert_eq!(error_info.domain, ERROR_DOMAIN);
+                assert_eq!(error_info.reason, WRITE_CONFLICT_REASON);
             }
             other => panic!("expected ABORTED error response, got {other:?}"),
         }
