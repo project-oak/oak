@@ -19,6 +19,7 @@
 //! hypervisor.
 
 use bitflags::bitflags;
+use thiserror::Error;
 use x86_64::{
     PhysAddr, VirtAddr,
     structures::paging::{PageSize, PhysFrame, Size2MiB, Size4KiB, page::NotGiantPageSize},
@@ -575,10 +576,10 @@ where
         &mut self,
         frame: PhysFrame<S>,
         assignment: PageAssignment,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), PageStateChangeError> {
+        // Leaves `header.cur_entry = 0` and `header.end_entry = 0`
+        // (single-entry request).
         let mut page_state_change = PageStateChange::new_zeroed();
-        page_state_change.header.cur_entry = 0;
-        page_state_change.header.end_entry = 0;
         page_state_change.entry[0] =
             PageStateChangeEntry { page_operation: assignment, gfn: frame, current_page: 0 }.into();
 
@@ -586,24 +587,21 @@ where
         self.call(|ghcb| {
             ghcb.sw_exit_code = SW_EXIT_CODE_PAGE_STATE_CHANGE;
             ghcb.sw_scratch = gpa_base + (core::mem::offset_of!(Ghcb, shared_buffer) as u64);
-            page_state_change
-                .write_to(&mut ghcb.shared_buffer)
-                .expect("Unexpected length mismatch between PSC request and GHCB shared buffer");
+            ghcb.shared_buffer = zerocopy::transmute!(page_state_change);
             ghcb.valid_bitmap |= ValidBitmap::SW_SCRATCH;
+        })
+        .map_err(|reason| {
+            let ghcb = self.ghcb.as_ref();
+            PageStateChangeError::VmgExit {
+                reason,
+                sw_exit_info_1: ghcb.sw_exit_info_1,
+                sw_exit_info_2: ghcb.sw_exit_info_2,
+            }
         })?;
 
         let ghcb = self.ghcb.as_ref();
-        let page_state_change = PageStateChange::read_from_bytes(&ghcb.shared_buffer)
-            .map_err(|_| "Unexpected length mismatch between PSC request and GHCB shared buffer")?;
-        // If cur_entry did not move past end_entry, SW_EXITINFO2 will contain
-        // additional information. For now, we just return a generic error.
-        if page_state_change.header.cur_entry <= page_state_change.header.end_entry {
-            return Err("cur_entry did not move!");
-        };
-        // According to documentation the `current_page` field in each
-        // `PageStateChangeEntry` struct should change to show that a page has
-        // been successfully processed, but I always get zeroes there.
-        Ok(())
+        let response: PageStateChange = zerocopy::transmute!(ghcb.shared_buffer);
+        response.parse_response(ghcb.sw_exit_info_2)
     }
 
     /// Simple wrapper for operations that rely on the GHCB.
@@ -663,6 +661,48 @@ struct PageStateChange {
 }
 static_assertions::assert_eq_size!(PageStateChange, [u8; SHARED_BUFFER_SIZE]);
 
+/// Bitmask for `cur_page` (bits `[11:0]`) in a Page State Change entry.
+///
+/// See Table 9 in <https://www.amd.com/system/files/TechDocs/56421-guest-hypervisor-communication-block-standardization.pdf>.
+const CUR_PAGE_MASK: u64 = 0x0FFF;
+
+/// Errors returned by [`GhcbProtocol::page_state_change`].
+///
+/// Return codes in `SW_EXITINFO2` are defined in section 4.1.6 of
+/// <https://www.amd.com/system/files/TechDocs/56421-guest-hypervisor-communication-block-standardization.pdf>.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum PageStateChangeError {
+    /// The underlying `VMGEXIT` call returned an error (for example, non-zero
+    /// `SW_EXITINFO1[31:0]` or misaligned GHCB address).
+    #[error(
+        "{reason}: sw_exit_info_1={sw_exit_info_1:#018x}, sw_exit_info_2={sw_exit_info_2:#018x}"
+    )]
+    VmgExit { reason: &'static str, sw_exit_info_1: u64, sw_exit_info_2: u64 },
+    /// The request was interrupted before finishing the entry; the guest should
+    /// retry starting at `cur_page`.
+    #[error("interrupted at cur_page={cur_page}")]
+    Interrupted { cur_page: u16 },
+    /// The hypervisor returned a non-zero `SW_EXITINFO2` status code.
+    #[error("hypervisor returned error (sw_exit_info_2={sw_exit_info_2:#018x})")]
+    Hypervisor { sw_exit_info_2: u64 },
+}
+
+impl PageStateChange {
+    /// Parses a single-entry response returned by the hypervisor.
+    fn parse_response(&self, sw_exit_info_2: u64) -> Result<(), PageStateChangeError> {
+        // `cur_page` is not meaningful once `cur_entry` advances past
+        // `end_entry` (KVM sets it to `max_pages`; other hypervisors may leave
+        // it at 0).
+        if self.header.cur_entry > self.header.end_entry {
+            return Ok(());
+        }
+        if sw_exit_info_2 != 0 {
+            return Err(PageStateChangeError::Hypervisor { sw_exit_info_2 });
+        }
+        Err(PageStateChangeError::Interrupted { cur_page: (self.entry[0] & CUR_PAGE_MASK) as u16 })
+    }
+}
+
 /// Page State Change Entry.
 ///
 /// See Table 9 in <https://www.amd.com/system/files/TechDocs/56421-guest-hypervisor-communication-block-standardization.pdf>.
@@ -694,7 +734,7 @@ impl<S: NotGiantPageSize> From<PageStateChangeEntry<S>> for u64 {
         // PhysFrame guarantees that the address is properly aligned.
         entry |= value.gfn.start_address().as_u64();
         // [11:0]: Current page.
-        entry |= (value.current_page as u64) & 0xFFF;
+        entry |= (value.current_page as u64) & CUR_PAGE_MASK;
         entry
     }
 }
@@ -708,8 +748,51 @@ impl<S: NotGiantPageSize> TryFrom<u64> for PageStateChangeEntry<S> {
         let address = PhysAddr::new(value & 0x000F_FFFF_FFFF_F000);
         let gfn =
             PhysFrame::from_start_address(address).map_err(|_| "Frame address not aligned")?;
-        let current_page = (value & 0x0FFF) as u16;
+        let current_page = (value & CUR_PAGE_MASK) as u16;
 
         Ok(PageStateChangeEntry { page_operation, gfn, current_page })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn response(cur_entry: u16, end_entry: u16, entry0: u64) -> PageStateChange {
+        let mut psc = PageStateChange::new_zeroed();
+        psc.header = PageStateChangeHeader { cur_entry, end_entry, _reserved: 0 };
+        psc.entry[0] = entry0;
+        psc
+    }
+
+    #[test]
+    fn test_parse_response_success() {
+        assert_eq!(response(1, 0, 0).parse_response(0), Ok(()));
+        assert_eq!(response(1, 0, 512).parse_response(0), Ok(()));
+    }
+
+    #[test]
+    fn test_parse_response_interrupted() {
+        assert_eq!(
+            response(0, 0, 0).parse_response(0),
+            Err(PageStateChangeError::Interrupted { cur_page: 0 })
+        );
+        // Upper bits of entry[0] (GFN/operation/page size) must be masked off.
+        assert_eq!(
+            response(0, 0, (1u64 << 56) | (1u64 << 52) | 0x20_0000 | 128).parse_response(0),
+            Err(PageStateChangeError::Interrupted { cur_page: 128 })
+        );
+    }
+
+    #[test]
+    fn test_parse_response_hypervisor_error() {
+        assert_eq!(
+            response(0, 0, 0).parse_response((1u64 << 32) | 2),
+            Err(PageStateChangeError::Hypervisor { sw_exit_info_2: (1u64 << 32) | 2 })
+        );
+        assert_eq!(
+            response(0, 0, 0).parse_response(0x100u64 << 32),
+            Err(PageStateChangeError::Hypervisor { sw_exit_info_2: 0x100u64 << 32 })
+        );
     }
 }

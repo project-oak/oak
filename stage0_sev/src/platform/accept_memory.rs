@@ -22,6 +22,7 @@ use core::{
 use oak_hal::PageAssignment;
 use oak_linux_boot_params::{BootE820Entry, E820EntryType};
 use oak_sev_guest::{
+    ghcb::PageStateChangeError,
     instructions::{InstructionError, PageSize as SevPageSize, Validation, pvalidate},
     msr::{
         PageAssignment as MsrPageAssignment, SevStatus, SnpPageStateChangeRequest,
@@ -279,11 +280,11 @@ impl Validatable2MiB for PhysFrameRange<Size2MiB> {
 }
 
 trait PageStateChange {
-    fn page_state_change(&self, assignment: MsrPageAssignment) -> Result<(), &'static str>;
+    fn page_state_change(&self, assignment: MsrPageAssignment) -> Result<(), PageStateChangeError>;
 }
 
 impl<S: NotGiantPageSize> PageStateChange for PhysFrameRange<S> {
-    fn page_state_change(&self, assignment: MsrPageAssignment) -> Result<(), &'static str> {
+    fn page_state_change(&self, assignment: MsrPageAssignment) -> Result<(), PageStateChangeError> {
         // Future optimization: do this operation in batches of 253 frames
         // (that's how many can fit in one PageStateChange request) instead of
         // one at a time.
