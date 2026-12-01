@@ -190,6 +190,9 @@ mod counters {
 
     /// Number of successful PVALIDATE invocations on 4 KiB pages.
     pub static VALIDATED_4K: AtomicUsize = AtomicUsize::new(0);
+
+    /// Number of Page State Change retries after hypervisor interruption.
+    pub static PSC_RETRIES: AtomicUsize = AtomicUsize::new(0);
 }
 
 trait Validatable4KiB {
@@ -279,23 +282,76 @@ impl Validatable2MiB for PhysFrameRange<Size2MiB> {
     }
 }
 
+/// Number of `Interrupted` retries between periodic progress log messages.
+///
+/// Logs roughly every few seconds to minutes when spinning, depending on
+/// `VMGEXIT` round-trip latency.
+const PSC_RETRY_LOG_INTERVAL: usize = 1_000_000;
+
+/// Performs a Page State Change on `frame`, retrying indefinitely while
+/// interrupted by the hypervisor.
+///
+/// # Panics
+///
+/// Panics if the GHCB is not initialized or the hypervisor returns a
+/// non-retryable error.
+fn page_state_change_frame<S: NotGiantPageSize>(
+    frame: PhysFrame<S>,
+    assignment: MsrPageAssignment,
+) {
+    let gpa = frame.start_address().as_u64();
+    let mut current_page = None;
+
+    for attempts in 1usize.. {
+        // Keep the GHCB spinlock guard scoped to this block so it is dropped
+        // before logging or panicking (both write to serial over the GHCB).
+        let result = {
+            let mut ghcb = GHCB_WRAPPER.get().expect("GHCB not initialized");
+            ghcb.page_state_change(frame, assignment, current_page)
+        };
+        match result {
+            Ok(()) => return,
+            Err(PageStateChangeError::Interrupted { cur_page }) => {
+                let total_retries = counters::PSC_RETRIES.fetch_add(1, Ordering::SeqCst) + 1;
+                if total_retries.is_multiple_of(PSC_RETRY_LOG_INTERVAL) {
+                    log::warn!(
+                        "page state change for GPA {gpa:#x} (size={:#x}, cur_page={cur_page}) \
+                         still retrying after {attempts} attempts ({total_retries} total)",
+                        S::SIZE,
+                    );
+                }
+                current_page = Some(cur_page);
+            }
+            Err(err) => panic!(
+                "page state change for GPA {gpa:#x} (size={:#x}, start_page={}, \
+                 attempts={attempts}): {err}",
+                S::SIZE,
+                current_page.unwrap_or_default(),
+            ),
+        }
+    }
+    unreachable!("usize retry counter exhausted");
+}
+
 trait PageStateChange {
-    fn page_state_change(&self, assignment: MsrPageAssignment) -> Result<(), PageStateChangeError>;
+    /// Performs a Page State Change on all frames in `self`, retrying while
+    /// interrupted by the hypervisor.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the GHCB is not initialized or the hypervisor returns a
+    /// non-retryable error.
+    fn page_state_change(&self, assignment: MsrPageAssignment);
 }
 
 impl<S: NotGiantPageSize> PageStateChange for PhysFrameRange<S> {
-    fn page_state_change(&self, assignment: MsrPageAssignment) -> Result<(), PageStateChangeError> {
+    fn page_state_change(&self, assignment: MsrPageAssignment) {
         // Future optimization: do this operation in batches of 253 frames
         // (that's how many can fit in one PageStateChange request) instead of
         // one at a time.
         for frame in *self {
-            GHCB_WRAPPER
-                .get()
-                .expect("GHCB not initialized")
-                .page_state_change(frame, assignment)?;
+            page_state_change_frame(frame, assignment);
         }
-
-        Ok(())
     }
 }
 
@@ -399,7 +455,7 @@ pub fn validate_memory(e820_table: &[BootE820Entry]) {
                 PhysFrame::from_start_address(start_address).unwrap(),
                 PhysFrame::from_start_address(limit).unwrap(),
             );
-            range.page_state_change(MsrPageAssignment::Private).unwrap();
+            range.page_state_change(MsrPageAssignment::Private);
             range.pvalidate(&mut validation_pt).expect("failed to validate memory");
         }
 
@@ -412,7 +468,7 @@ pub fn validate_memory(e820_table: &[BootE820Entry]) {
                 PhysFrame::from_start_address(hugepage_start).unwrap(),
                 PhysFrame::from_start_address(hugepage_limit).unwrap(),
             );
-            range.page_state_change(MsrPageAssignment::Private).unwrap();
+            range.page_state_change(MsrPageAssignment::Private);
             range
                 .pvalidate(&mut validation_pd, &mut validation_pt)
                 .expect("failed to validate memory");
@@ -428,7 +484,7 @@ pub fn validate_memory(e820_table: &[BootE820Entry]) {
                 PhysFrame::from_start_address(start).unwrap(),
                 PhysFrame::from_start_address(limit_address).unwrap(),
             );
-            range.page_state_change(MsrPageAssignment::Private).unwrap();
+            range.page_state_change(MsrPageAssignment::Private);
             range.pvalidate(&mut validation_pt).expect("failed to validate memory");
         }
     }
@@ -482,6 +538,10 @@ pub fn validate_memory(e820_table: &[BootE820Entry]) {
     log::info!(
         "  RMP page size mismatch errors (fallback to 4K): {}",
         counters::ERROR_FAIL_SIZE_MISMATCH.load(Ordering::SeqCst)
+    );
+    log::info!(
+        "  Page state change retries (interrupted): {}",
+        counters::PSC_RETRIES.load(Ordering::SeqCst)
     );
 }
 

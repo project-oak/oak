@@ -569,19 +569,42 @@ where
         }
     }
 
-    /// Performs a Page State Change operation on the given physical frame.
+    /// Performs a Page State Change operation on the given physical frame,
+    /// optionally starting at `current_page` (offset in 4 KiB pages within
+    /// `frame`, which must be less than the number of 4 KiB pages in `frame`).
+    ///
+    /// Pass `None` for the initial request. If the hypervisor interrupts the
+    /// request before finishing the entry, returns
+    /// [`PageStateChangeError::Interrupted`] with the updated `cur_page`
+    /// offset, which the caller should pass back as `Some(cur_page)` on retry
+    /// so partial progress on 2 MiB frames is preserved.
     ///
     /// See section 4.1.6 in <https://www.amd.com/system/files/TechDocs/56421-guest-hypervisor-communication-block-standardization.pdf>.
     pub fn page_state_change<S: NotGiantPageSize>(
         &mut self,
         frame: PhysFrame<S>,
         assignment: PageAssignment,
+        current_page: Option<u16>,
     ) -> Result<(), PageStateChangeError> {
+        let start_page = current_page.unwrap_or_default();
+        let max_pages = (S::SIZE / Size4KiB::SIZE) as u16;
+        if start_page >= max_pages {
+            return Err(PageStateChangeError::InvalidCurrentPage {
+                cur_page: start_page,
+                min_page: 0,
+                max_pages,
+            });
+        }
+
         // Leaves `header.cur_entry = 0` and `header.end_entry = 0`
         // (single-entry request).
         let mut page_state_change = PageStateChange::new_zeroed();
-        page_state_change.entry[0] =
-            PageStateChangeEntry { page_operation: assignment, gfn: frame, current_page: 0 }.into();
+        page_state_change.entry[0] = PageStateChangeEntry {
+            page_operation: assignment,
+            gfn: frame,
+            current_page: start_page,
+        }
+        .into();
 
         let gpa_base = self.get_gpa().as_u64();
         self.call(|ghcb| {
@@ -601,7 +624,7 @@ where
 
         let ghcb = self.ghcb.as_ref();
         let response: PageStateChange = zerocopy::transmute!(ghcb.shared_buffer);
-        response.parse_response(ghcb.sw_exit_info_2)
+        response.parse_response(ghcb.sw_exit_info_2, start_page, max_pages)
     }
 
     /// Simple wrapper for operations that rely on the GHCB.
@@ -685,21 +708,45 @@ pub enum PageStateChangeError {
     /// The hypervisor returned a non-zero `SW_EXITINFO2` status code.
     #[error("hypervisor returned error (sw_exit_info_2={sw_exit_info_2:#018x})")]
     Hypervisor { sw_exit_info_2: u64 },
+    /// The hypervisor modified `end_entry` or set `cur_entry` out of bounds.
+    #[error("invalid response header (cur_entry={cur_entry}, end_entry={end_entry})")]
+    InvalidResponse { cur_entry: u16, end_entry: u16 },
+    /// A `cur_page` offset was out of range (passed by the caller or returned
+    /// by the hypervisor on an interrupted request).
+    #[error("invalid cur_page={cur_page} (expected {min_page}..{max_pages})")]
+    InvalidCurrentPage { cur_page: u16, min_page: u16, max_pages: u16 },
 }
 
 impl PageStateChange {
-    /// Parses a single-entry response returned by the hypervisor.
-    fn parse_response(&self, sw_exit_info_2: u64) -> Result<(), PageStateChangeError> {
-        // `cur_page` is not meaningful once `cur_entry` advances past
-        // `end_entry` (KVM sets it to `max_pages`; other hypervisors may leave
-        // it at 0).
-        if self.header.cur_entry > self.header.end_entry {
-            return Ok(());
-        }
+    /// Validates a single-entry response returned by the hypervisor.
+    fn parse_response(
+        &self,
+        sw_exit_info_2: u64,
+        start_page: u16,
+        max_pages: u16,
+    ) -> Result<(), PageStateChangeError> {
         if sw_exit_info_2 != 0 {
             return Err(PageStateChangeError::Hypervisor { sw_exit_info_2 });
         }
-        Err(PageStateChangeError::Interrupted { cur_page: (self.entry[0] & CUR_PAGE_MASK) as u16 })
+
+        let cur_page = (self.entry[0] & CUR_PAGE_MASK) as u16;
+        match (self.header.cur_entry, self.header.end_entry) {
+            // `cur_page` is not meaningful once `cur_entry` advances past
+            // `end_entry` (KVM sets it to `max_pages`; other hypervisors may
+            // leave it at 0).
+            (1, 0) => Ok(()),
+            (0, 0) if (start_page..max_pages).contains(&cur_page) => {
+                Err(PageStateChangeError::Interrupted { cur_page })
+            }
+            (0, 0) => Err(PageStateChangeError::InvalidCurrentPage {
+                cur_page,
+                min_page: start_page,
+                max_pages,
+            }),
+            (cur_entry, end_entry) => {
+                Err(PageStateChangeError::InvalidResponse { cur_entry, end_entry })
+            }
+        }
     }
 }
 
@@ -766,32 +813,124 @@ mod tests {
     }
 
     #[test]
+    fn test_page_state_change_entry_encodes_current_page() {
+        let frame = PhysFrame::<Size2MiB>::containing_address(PhysAddr::new(0x40_0000));
+        let encoded: u64 = PageStateChangeEntry {
+            page_operation: PageAssignment::Private,
+            gfn: frame,
+            current_page: 128,
+        }
+        .into();
+        let expected = ((SevPageSize::Page2MiB as u64) << 56)
+            | ((PageAssignment::Private as u64) << 52)
+            | 0x40_0000
+            | 128;
+        assert_eq!(encoded, expected);
+    }
+
+    #[test]
+    fn test_page_state_change_rejects_out_of_range_start_page() {
+        let mut ghcb = Ghcb::new();
+        let mut protocol =
+            GhcbProtocol::new(&mut ghcb, |vaddr| Some(PhysAddr::new(vaddr.as_u64())));
+
+        let frame_4k = PhysFrame::<Size4KiB>::containing_address(PhysAddr::new(0x1000));
+        assert_eq!(
+            protocol.page_state_change(frame_4k, PageAssignment::Private, Some(1)),
+            Err(PageStateChangeError::InvalidCurrentPage {
+                cur_page: 1,
+                min_page: 0,
+                max_pages: 1,
+            })
+        );
+
+        let frame_2m = PhysFrame::<Size2MiB>::containing_address(PhysAddr::new(0x20_0000));
+        assert_eq!(
+            protocol.page_state_change(frame_2m, PageAssignment::Private, Some(512)),
+            Err(PageStateChangeError::InvalidCurrentPage {
+                cur_page: 512,
+                min_page: 0,
+                max_pages: 512,
+            })
+        );
+    }
+
+    #[test]
     fn test_parse_response_success() {
-        assert_eq!(response(1, 0, 0).parse_response(0), Ok(()));
-        assert_eq!(response(1, 0, 512).parse_response(0), Ok(()));
+        assert_eq!(response(1, 0, 0).parse_response(0, 0, 512), Ok(()));
+        assert_eq!(response(1, 0, 512).parse_response(0, 0, 512), Ok(()));
+        assert_eq!(response(1, 0, 0).parse_response(0, 256, 512), Ok(()));
     }
 
     #[test]
     fn test_parse_response_interrupted() {
         assert_eq!(
-            response(0, 0, 0).parse_response(0),
+            response(0, 0, 0).parse_response(0, 0, 1),
             Err(PageStateChangeError::Interrupted { cur_page: 0 })
         );
         // Upper bits of entry[0] (GFN/operation/page size) must be masked off.
         assert_eq!(
-            response(0, 0, (1u64 << 56) | (1u64 << 52) | 0x20_0000 | 128).parse_response(0),
+            response(0, 0, (1u64 << 56) | (1u64 << 52) | 0x20_0000 | 128).parse_response(0, 0, 512),
             Err(PageStateChangeError::Interrupted { cur_page: 128 })
+        );
+        // Zero-progress interruption on a resumed frame is valid.
+        assert_eq!(
+            response(0, 0, 128).parse_response(0, 128, 512),
+            Err(PageStateChangeError::Interrupted { cur_page: 128 })
+        );
+        assert_eq!(
+            response(0, 0, 511).parse_response(0, 128, 512),
+            Err(PageStateChangeError::Interrupted { cur_page: 511 })
+        );
+    }
+
+    #[test]
+    fn test_parse_response_invalid_header_or_cur_page() {
+        assert_eq!(
+            response(0, 1, 0).parse_response(0, 0, 512),
+            Err(PageStateChangeError::InvalidResponse { cur_entry: 0, end_entry: 1 })
+        );
+        assert_eq!(
+            response(2, 0, 0).parse_response(0, 0, 512),
+            Err(PageStateChangeError::InvalidResponse { cur_entry: 2, end_entry: 0 })
+        );
+        // Regressive cur_page.
+        assert_eq!(
+            response(0, 0, 64).parse_response(0, 128, 512),
+            Err(PageStateChangeError::InvalidCurrentPage {
+                cur_page: 64,
+                min_page: 128,
+                max_pages: 512,
+            })
+        );
+        // Out-of-bounds cur_page (2 MiB and 4 KiB).
+        assert_eq!(
+            response(0, 0, 512).parse_response(0, 0, 512),
+            Err(PageStateChangeError::InvalidCurrentPage {
+                cur_page: 512,
+                min_page: 0,
+                max_pages: 512,
+            })
+        );
+        assert_eq!(
+            response(0, 0, 1).parse_response(0, 0, 1),
+            Err(PageStateChangeError::InvalidCurrentPage {
+                cur_page: 1,
+                min_page: 0,
+                max_pages: 1,
+            })
         );
     }
 
     #[test]
     fn test_parse_response_hypervisor_error() {
         assert_eq!(
-            response(0, 0, 0).parse_response((1u64 << 32) | 2),
+            response(0, 0, 0).parse_response((1u64 << 32) | 2, 0, 512),
             Err(PageStateChangeError::Hypervisor { sw_exit_info_2: (1u64 << 32) | 2 })
         );
+        // Non-zero SW_EXITINFO2 takes precedence even if cur_entry > end_entry.
         assert_eq!(
-            response(0, 0, 0).parse_response(0x100u64 << 32),
+            response(1, 0, 0).parse_response(0x100u64 << 32, 0, 512),
             Err(PageStateChangeError::Hypervisor { sw_exit_info_2: 0x100u64 << 32 })
         );
     }
