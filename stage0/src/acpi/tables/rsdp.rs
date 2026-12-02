@@ -180,6 +180,25 @@ impl Rsdp2 {
 
         Ok(rsdp)
     }
+
+    #[cfg(test)]
+    pub fn new_xsdt(xsdt: VirtAddr) -> Box<Self> {
+        let mut rsdp = Box::new(Self {
+            signature: RsdpSignature::default(),
+            checksum: 0,
+            oemid: [0; 6],
+            revision: RsdpAcpi2Version::default(),
+            rsdt_address: 0,
+            length: size_of::<Rsdp2>() as u32,
+            xsdt_address: xsdt.as_u64(),
+            extended_checksum: 0,
+            _reserved: [0; 3],
+        });
+        rsdp.checksum = rsdp.checksum.wrapping_sub(rsdp.checksum());
+        rsdp.extended_checksum = rsdp.extended_checksum.wrapping_sub(rsdp.extended_checksum());
+
+        rsdp
+    }
 }
 
 impl Rsdp for Rsdp2 {

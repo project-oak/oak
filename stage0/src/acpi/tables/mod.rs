@@ -293,7 +293,9 @@ impl<'a> AcpiTables<'a> {
     /// Returns a reference to the RSDT table, if it exists.
     pub fn rsdt(&mut self) -> Result<Option<&mut Rsdt>> {
         if self.rsdt.is_none() {
-            let rsdt_ptr = self.rsdp.rsdt().ok_or("RSDT pointer not in RSDP")?;
+            let Some(rsdt_ptr) = self.rsdp.rsdt() else {
+                return Ok(None);
+            };
             let buf = self.find_buf(rsdt_ptr).ok_or("invalid RSDT pointer in RSDP")?;
 
             let (rsdt, suffix) = Rsdt::try_from_bytes_mut(buf)?;
@@ -538,5 +540,29 @@ mod tests {
 
         // Note: we leak the `rsdt` here, but it should be okay as this is just
         // a test.
+    }
+
+    #[gtest]
+    pub fn test_xsdt_only_rsdp_rsdt_none_and_replace_table_ref() {
+        let mut xsdt = Vec::from(
+            b"XSDT\x2c\x00\x00\x00\x01\x00OEMOEMAAAAAAAABBBBCCCCDDDD\x78\x56\x34\x12\x00\x00\x00\x00",
+        );
+        let checksum = 0u8.wrapping_sub(xsdt.iter().fold(0u8, |acc, &b| acc.wrapping_add(b)));
+        xsdt[9] = checksum;
+
+        let xsdt = xsdt.leak();
+        let rsdp = Rsdp2::new_xsdt(VirtAddr::from_ptr(xsdt)).as_bytes().to_vec().leak();
+        let rsdp_addr = VirtAddr::from_ptr(rsdp);
+
+        let mut tables = AcpiTables::new(vec![xsdt, rsdp], rsdp_addr).unwrap();
+        expect_that!(tables.rsdt(), ok(none()));
+
+        let old_addr = VirtAddr::new(0x1234_5678);
+        let new_addr = VirtAddr::new(0x8765_4321);
+        expect_that!(tables.replace_table_ref(old_addr, new_addr), ok(()));
+
+        let test_xsdt = tables.xsdt().unwrap().unwrap();
+        expect_that!(test_xsdt.validate(), ok(()));
+        expect_that!(test_xsdt.iter().collect::<Vec<VirtAddr>>(), elements_are![eq(&new_addr)]);
     }
 }
