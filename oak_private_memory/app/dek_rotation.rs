@@ -174,10 +174,7 @@ impl HeartbeatGuard {
             loop {
                 interval.tick().await;
                 if Instant::now() >= hold_deadline {
-                    error!(
-                        "Held the row lock for user {uid} for {:?}; aborting rotation",
-                        timing.max_hold
-                    );
+                    error!("held the row lock for {:?}; aborting rotation", timing.max_hold);
                     aborted_clone.store(true, Ordering::SeqCst);
                     break;
                 }
@@ -196,10 +193,10 @@ impl HeartbeatGuard {
                 let lease_has_room =
                     last_renewed.elapsed() + 2 * timing.heartbeat_interval < timing.lease;
                 if !lease_revoked && lease_has_room {
-                    warn!("Failed to renew row lock for user {uid}, will retry: {e:?}");
+                    warn!("failed to renew row lock, will retry: {e:?}");
                     continue;
                 }
-                error!("Lost row lock for user {uid}: {e:?}; aborting rotation");
+                error!("lost row lock: {e:?}; aborting rotation");
                 metrics.inc_dek_rotation_lock_extend_failures();
                 aborted_clone.store(true, Ordering::SeqCst);
                 break;
@@ -282,7 +279,7 @@ impl Drop for RowLockGuard {
                     release_row_lock(db_client, &uid, &lock_token).await;
                 });
             }
-            Err(_) => warn!("No runtime to release the row lock for user {uid}; it expires"),
+            Err(_) => warn!("no runtime to release the row lock; it expires"),
         }
     }
 }
@@ -316,7 +313,7 @@ async fn acquire_row_lock(
         .await
         .into_rotation_error("failed to acquire row lock")?;
 
-    info!("Acquired row lock for user {}", user_context.uid);
+    info!("acquired row lock");
     let heartbeat = HeartbeatGuard::spawn(
         user_context.uid.clone(),
         lock.lock_token.clone(),
@@ -592,10 +589,7 @@ async fn commit_or_roll_back(
             let lock_released = row_lock.release().await;
             match read_back_metadata(user_context, &written_nonce).await {
                 Ok(ReadBack::Committed) => {
-                    warn!(
-                        "DEK rotation commit for user {} landed despite {status:?}",
-                        user_context.uid
-                    );
+                    warn!("DEK rotation commit landed despite {status:?}");
                     Ok(())
                 }
                 Ok(ReadBack::Unchanged) if lock_released => {
@@ -707,7 +701,7 @@ async fn run_rotation(
             "the session has unsynced changes; call SyncDatabase before RotateDek",
         ));
     }
-    info!("Starting DEK rotation for user {}", user_context.uid);
+    info!("starting DEK rotation");
 
     let (lock_token, heartbeat) = acquire_row_lock(user_context, metrics, timing).await?;
     let mut row_lock = RowLockGuard::new(
@@ -736,8 +730,7 @@ async fn run_rotation(
         )
         .await?;
         info!(
-            "Committed DEK rotation for user {} ({} memories, {} missing blobs)",
-            user_context.uid,
+            "committed DEK rotation ({} memories, {} missing blobs)",
             reencryption.repoints.len(),
             reencryption.missing.len()
         );

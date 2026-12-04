@@ -659,7 +659,7 @@ impl SealedMemorySessionHandler {
                 self.metrics.inc_db_decryption_failures();
                 return Err(decrypt_error).into_internal_error("failed to decrypt database");
             };
-            info!("DEK rotated during key sync for user {uid}; retrying with the stored DEK");
+            info!("DEK rotated during key sync; retrying with the stored DEK");
             dek = stored_dek;
             dek_switches += 1;
         };
@@ -730,11 +730,11 @@ impl SealedMemorySessionHandler {
             .await
             .into_internal_error("Failed to get unencrypted blob")?
         {
-            return self.decode_existing_user_registration(&uid, &data_blob);
+            return self.decode_existing_user_registration(&data_blob);
         }
 
         // User does not exist.
-        info!("Registering new user: {}", uid);
+        info!("registering new user");
 
         let (_dek, user_info_blob) =
             crate::dek::generate_wrapped_dek_blob(&uid, &key, boot_strap_info.clone())
@@ -759,12 +759,12 @@ impl SealedMemorySessionHandler {
                     .into_internal_error(
                         "Unencrypted blob missing after concurrent registration",
                     )?;
-                return self.decode_existing_user_registration(&uid, &data_blob);
+                return self.decode_existing_user_registration(&data_blob);
             }
             return Err(err).into_internal_error("Failed to write blobs");
         }
 
-        info!("Successfully registered new user {}", uid);
+        info!("registered new user");
         // Registration deliberately does NOT establish a session context. The
         // client must call `KeySync` (which unwraps the DEK from the stored
         // blob) before issuing any memory operations. This keeps registration
@@ -777,7 +777,6 @@ impl SealedMemorySessionHandler {
 
     fn decode_existing_user_registration(
         &self,
-        uid: &str,
         data_blob: &DataBlob,
     ) -> tonic::Result<UserRegistrationResponse> {
         let plain_text_info = PlainTextUserInfo::decode(&*data_blob.blob)
@@ -788,7 +787,7 @@ impl SealedMemorySessionHandler {
             .clone()
             .into_internal_error("Empty key derivation info")?;
 
-        info!("User have been registered!, {}", uid);
+        info!("user is already registered");
         Ok(UserRegistrationResponse {
             status: user_registration_response::Status::UserAlreadyExists.into(),
             key_derivation_info: Some(key_derivation_info),
@@ -1263,7 +1262,7 @@ async fn get_or_create_db(
             return Ok((db, version, initial_size));
         }
     } else {
-        debug!("no blob for {}", uid);
+        debug!("no metadata blob for user");
     }
 
     // This case can happen if the user is just registered, or the metadata

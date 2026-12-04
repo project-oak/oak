@@ -276,7 +276,7 @@ pub(crate) async fn switch_to_stored_dek(
     if *stored_dek == *user_context.dek {
         return Err(DekNotRotated.into());
     }
-    info!("DEK rotated for user {}; switching session to the stored DEK", user_context.uid);
+    info!("DEK rotated; switching session to the stored DEK");
 
     let pending = user_context.database.get_pending_add_memory_blob_ids()?;
     let mut backoff = ResourceExhaustedBackoff::new(policy);
