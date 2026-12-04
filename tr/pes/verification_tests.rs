@@ -528,7 +528,6 @@ fn test_verify_time_stamp_token_structural_and_candidate_precedence_errors() {
     let tst_info_der = signed_data.encap_content_info.econtent.unwrap().as_bytes();
     let tst_info = TstInfo::from_der(tst_info_der).unwrap();
     let certs = signed_data.certificates.as_ref().unwrap();
-    let pes_cert = &certs[0];
     let roots = core::slice::from_ref(
         certs.get(3).expect("test data should contain at least 4 certificates"),
     );
@@ -536,7 +535,7 @@ fn test_verify_time_stamp_token_structural_and_candidate_precedence_errors() {
 
     // Empty trusted roots.
     assert_eq!(
-        verify_time_stamp_token(&token_der, dummy_sig, pes_cert, &[]),
+        verify_time_stamp_token(&token_der, dummy_sig, &[]),
         Err(TimeStampTokenError::X509(X509Error::EmptyTrustedRoots))
     );
 
@@ -545,7 +544,7 @@ fn test_verify_time_stamp_token_structural_and_candidate_precedence_errors() {
         .to_der()
         .unwrap();
     assert_eq!(
-        verify_time_stamp_token(&wrong_ci_der, dummy_sig, pes_cert, roots),
+        verify_time_stamp_token(&wrong_ci_der, dummy_sig, roots),
         Err(TimeStampTokenError::UnexpectedContentType(ID_CT_TST_INFO))
     );
 
@@ -555,12 +554,12 @@ fn test_verify_time_stamp_token_structural_and_candidate_precedence_errors() {
     let mut bad_sd_ver = signed_data.clone();
     bad_sd_ver.version = 1;
     assert_eq!(
-        verify_time_stamp_token(&encode_signed_data(&bad_sd_ver), dummy_sig, pes_cert, roots),
+        verify_time_stamp_token(&encode_signed_data(&bad_sd_ver), dummy_sig, roots),
         Err(TimeStampTokenError::UnsupportedSignedDataVersion(1))
     );
     bad_sd_ver.version = 5;
     assert_eq!(
-        verify_time_stamp_token(&encode_signed_data(&bad_sd_ver), dummy_sig, pes_cert, roots),
+        verify_time_stamp_token(&encode_signed_data(&bad_sd_ver), dummy_sig, roots),
         Err(TimeStampTokenError::UnsupportedSignedDataVersion(5))
     );
     let other_rev_seq = AlgorithmIdentifierOwned { oid: ID_SHA_256, parameters: Some(Any::null()) };
@@ -576,12 +575,12 @@ fn test_verify_time_stamp_token_structural_and_candidate_precedence_errors() {
         SetOfVec::try_from(vec![AnyRef::try_from(other_rev_der.as_slice()).unwrap()]).unwrap(),
     );
     assert_eq!(
-        verify_time_stamp_token(&encode_signed_data(&other_crl_sd), dummy_sig, pes_cert, roots),
+        verify_time_stamp_token(&encode_signed_data(&other_crl_sd), dummy_sig, roots),
         Err(TimeStampTokenError::UnsupportedSignedDataVersion(3))
     );
     other_crl_sd.version = 5;
     assert_eq!(
-        verify_time_stamp_token(&encode_signed_data(&other_crl_sd), dummy_sig, pes_cert, roots),
+        verify_time_stamp_token(&encode_signed_data(&other_crl_sd), dummy_sig, roots),
         Err(TimeStampTokenError::MessageImprintMismatch)
     );
 
@@ -589,19 +588,14 @@ fn test_verify_time_stamp_token_structural_and_candidate_precedence_errors() {
     let mut wrong_ect_sd = signed_data.clone();
     wrong_ect_sd.encap_content_info.econtent_type = ID_SIGNED_DATA;
     assert_eq!(
-        verify_time_stamp_token(&encode_signed_data(&wrong_ect_sd), dummy_sig, pes_cert, roots),
+        verify_time_stamp_token(&encode_signed_data(&wrong_ect_sd), dummy_sig, roots),
         Err(TimeStampTokenError::UnexpectedEncapsulatedContentType(ID_SIGNED_DATA))
     );
 
     let mut missing_econtent_sd = signed_data.clone();
     missing_econtent_sd.encap_content_info.econtent = None;
     assert_eq!(
-        verify_time_stamp_token(
-            &encode_signed_data(&missing_econtent_sd),
-            dummy_sig,
-            pes_cert,
-            roots,
-        ),
+        verify_time_stamp_token(&encode_signed_data(&missing_econtent_sd), dummy_sig, roots,),
         Err(TimeStampTokenError::MissingTstInfoContent)
     );
 
@@ -618,7 +612,7 @@ fn test_verify_time_stamp_token_structural_and_candidate_precedence_errors() {
     let mut bad_ver_tst = tst_info.clone();
     bad_ver_tst.version = 2;
     assert_eq!(
-        verify_time_stamp_token(&encode_tst(&bad_ver_tst), dummy_sig, pes_cert, roots),
+        verify_time_stamp_token(&encode_tst(&bad_ver_tst), dummy_sig, roots),
         Err(TimeStampTokenError::UnsupportedTstInfoVersion(2))
     );
 
@@ -629,7 +623,7 @@ fn test_verify_time_stamp_token_structural_and_candidate_precedence_errors() {
         let mut bad_acc_tst = tst_info.clone();
         bad_acc_tst.accuracy = Some(bad_accuracy);
         assert_eq!(
-            verify_time_stamp_token(&encode_tst(&bad_acc_tst), dummy_sig, pes_cert, roots),
+            verify_time_stamp_token(&encode_tst(&bad_acc_tst), dummy_sig, roots),
             Err(TimeStampTokenError::InvalidTstInfoAccuracy)
         );
     }
@@ -646,7 +640,7 @@ fn test_verify_time_stamp_token_structural_and_candidate_precedence_errors() {
         let mut bad_ext_tst = tst_info.clone();
         bad_ext_tst.extensions = Some(bad_exts);
         assert!(matches!(
-            verify_time_stamp_token(&encode_tst(&bad_ext_tst), dummy_sig, pes_cert, roots),
+            verify_time_stamp_token(&encode_tst(&bad_ext_tst), dummy_sig, roots),
             Err(TimeStampTokenError::Der(_))
         ));
     }
@@ -658,7 +652,7 @@ fn test_verify_time_stamp_token_structural_and_candidate_precedence_errors() {
         extn_value: OctetString::new([0x05, 0x00]).unwrap(),
     }]));
     assert_eq!(
-        verify_time_stamp_token(&encode_tst(&crit_ext_tst), dummy_sig, pes_cert, roots),
+        verify_time_stamp_token(&encode_tst(&crit_ext_tst), dummy_sig, roots),
         Err(TimeStampTokenError::UnhandledCriticalTstInfoExtension(ext_oid))
     );
 
@@ -666,7 +660,7 @@ fn test_verify_time_stamp_token_structural_and_candidate_precedence_errors() {
     let mut no_si_sd = signed_data.clone();
     no_si_sd.signer_infos = SetOfVec::default();
     assert_eq!(
-        verify_time_stamp_token(&encode_signed_data(&no_si_sd), dummy_sig, pes_cert, roots),
+        verify_time_stamp_token(&encode_signed_data(&no_si_sd), dummy_sig, roots),
         Err(TimeStampTokenError::MissingSignerInfo)
     );
 
@@ -676,14 +670,14 @@ fn test_verify_time_stamp_token_structural_and_candidate_precedence_errors() {
     let mut multi_si_sd = signed_data.clone();
     multi_si_sd.signer_infos = SetOfVec::try_from(vec![si_0.clone(), si_1.clone()]).unwrap();
     assert_eq!(
-        verify_time_stamp_token(&encode_signed_data(&multi_si_sd), dummy_sig, pes_cert, roots),
+        verify_time_stamp_token(&encode_signed_data(&multi_si_sd), dummy_sig, roots),
         Err(TimeStampTokenError::MultipleSignerInfos)
     );
 
     let mut bad_si_ver_sd = signed_data.clone();
     bad_si_ver_sd.signer_infos = SetOfVec::try_from(vec![si_1]).unwrap();
     assert_eq!(
-        verify_time_stamp_token(&encode_signed_data(&bad_si_ver_sd), dummy_sig, pes_cert, roots),
+        verify_time_stamp_token(&encode_signed_data(&bad_si_ver_sd), dummy_sig, roots),
         Err(TimeStampTokenError::InvalidSignerInfoVersion(3))
     );
 
@@ -701,7 +695,7 @@ fn test_verify_time_stamp_token_structural_and_candidate_precedence_errors() {
     bad_param_sd.digest_algorithms = SetOfVec::try_from(vec![bad_digest_alg]).unwrap();
     bad_param_sd.signer_infos = SetOfVec::try_from(vec![si_bad_param]).unwrap();
     assert_eq!(
-        verify_time_stamp_token(&encode_signed_data(&bad_param_sd), dummy_sig, pes_cert, roots),
+        verify_time_stamp_token(&encode_signed_data(&bad_param_sd), dummy_sig, roots),
         Err(TimeStampTokenError::X509(X509Error::InvalidDigestAlgorithmParameters(ID_SHA_256)))
     );
 
@@ -710,7 +704,7 @@ fn test_verify_time_stamp_token_structural_and_candidate_precedence_errors() {
         SetOfVec::try_from(vec![AlgorithmIdentifierOwned { oid: ID_SHA_256, parameters: None }])
             .unwrap();
     assert_eq!(
-        verify_time_stamp_token(&encode_signed_data(&missing_da_sd), dummy_sig, pes_cert, roots),
+        verify_time_stamp_token(&encode_signed_data(&missing_da_sd), dummy_sig, roots),
         Err(TimeStampTokenError::DigestAlgorithmNotInSignedData(ID_SHA_384))
     );
 
@@ -725,7 +719,7 @@ fn test_verify_time_stamp_token_structural_and_candidate_precedence_errors() {
     si_bad_sig_alg.signed_attrs = None;
     bad_sig_alg_sd.signer_infos = SetOfVec::try_from(vec![si_bad_sig_alg]).unwrap();
     assert_eq!(
-        verify_time_stamp_token(&encode_signed_data(&bad_sig_alg_sd), dummy_sig, pes_cert, roots),
+        verify_time_stamp_token(&encode_signed_data(&bad_sig_alg_sd), dummy_sig, roots),
         Err(TimeStampTokenError::IncompatibleDigestAndSignatureAlgorithms {
             digest_alg: ID_SHA_384,
             sig_alg: SHA_256_WITH_RSA_ENCRYPTION,
@@ -738,7 +732,7 @@ fn test_verify_time_stamp_token_structural_and_candidate_precedence_errors() {
     si_no_attrs.signed_attrs = None;
     no_attrs_sd.signer_infos = SetOfVec::try_from(vec![si_no_attrs]).unwrap();
     assert_eq!(
-        verify_time_stamp_token(&encode_signed_data(&no_attrs_sd), dummy_sig, pes_cert, roots),
+        verify_time_stamp_token(&encode_signed_data(&no_attrs_sd), dummy_sig, roots),
         Err(TimeStampTokenError::MissingSignedAttrs)
     );
 
@@ -801,7 +795,7 @@ fn test_verify_time_stamp_token_structural_and_candidate_precedence_errors() {
     wrong_tsa_sd.encap_content_info.econtent = Some(OctetStringRef::new(&wrong_tsa_der).unwrap());
     wrong_tsa_sd.signer_infos = SetOfVec::try_from(vec![si_wrong_tsa]).unwrap();
     assert_eq!(
-        verify_time_stamp_token(&encode_signed_data(&wrong_tsa_sd), dummy_sig, pes_cert, roots),
+        verify_time_stamp_token(&encode_signed_data(&wrong_tsa_sd), dummy_sig, roots),
         Err(TimeStampTokenError::TsaNameMismatch)
     );
 
@@ -824,7 +818,7 @@ fn test_verify_time_stamp_token_structural_and_candidate_precedence_errors() {
     let mut only_fake_sd = signed_data.clone();
     only_fake_sd.certificates = Some(vec![fake_candidate.clone()]);
     assert_eq!(
-        verify_time_stamp_token(&encode_signed_data(&only_fake_sd), dummy_sig, pes_cert, roots),
+        verify_time_stamp_token(&encode_signed_data(&only_fake_sd), dummy_sig, roots),
         Err(TimeStampTokenError::SigningCertificateMismatch)
     );
 
@@ -832,12 +826,7 @@ fn test_verify_time_stamp_token_structural_and_candidate_precedence_errors() {
     fake_first_with_chain_sd.certificates =
         Some(vec![fake_candidate.clone(), certs[0].clone(), certs[1].clone(), certs[2].clone()]);
     assert_eq!(
-        verify_time_stamp_token(
-            &encode_signed_data(&fake_first_with_chain_sd),
-            dummy_sig,
-            pes_cert,
-            roots,
-        ),
+        verify_time_stamp_token(&encode_signed_data(&fake_first_with_chain_sd), dummy_sig, roots,),
         Err(TimeStampTokenError::MessageImprintMismatch)
     );
 
@@ -847,7 +836,7 @@ fn test_verify_time_stamp_token_structural_and_candidate_precedence_errors() {
         let mut dup_sid_sd = signed_data.clone();
         dup_sid_sd.certificates = Some(candidate_pair);
         assert_eq!(
-            verify_time_stamp_token(&encode_signed_data(&dup_sid_sd), dummy_sig, pes_cert, roots),
+            verify_time_stamp_token(&encode_signed_data(&dup_sid_sd), dummy_sig, roots),
             Err(TimeStampTokenError::X509(X509Error::UntrustedCertificateChain))
         );
     }

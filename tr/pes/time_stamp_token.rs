@@ -74,7 +74,7 @@ use x509_cert::{
 
 use crate::x509::{
     DigestAlgorithm, SignatureAlgorithm, X509Error, has_absent_or_null_params,
-    verify_cert_validity_contains, verify_certificate_chain, verify_spki_signature,
+    verify_certificate_chain, verify_spki_signature,
 };
 
 #[cfg(test)]
@@ -188,9 +188,6 @@ pub enum TimeStampTokenError {
 
     #[error("signer certificate must not be a CA certificate")]
     SignerCertificateIsCa,
-
-    #[error("timestamp generation time is outside PES certificate validity period")]
-    IssuanceTimeOutsidePesCertValidity,
 }
 
 // `#[from]` cannot be used on `TimeStampTokenError::Der` because `#[from]`
@@ -1075,18 +1072,8 @@ impl SignatureAlgorithm {
     }
 }
 
-/// Parses DER-encoded X.509 certificates for use as trusted TSA root anchors.
-pub fn parse_tsa_root_certs(
-    tsa_root_certs_der: &[Vec<u8>],
-) -> Result<Vec<Certificate>, TimeStampTokenError> {
-    tsa_root_certs_der
-        .iter()
-        .map(|der_bytes| Certificate::from_der(der_bytes).map_err(TimeStampTokenError::from))
-        .collect()
-}
-
-/// Validates a DER-encoded RFC 3161 `TimeStampToken` from a PES
-/// `PublicEndorsement`.
+/// Validates a DER-encoded RFC 3161 `TimeStampToken` over `message` against
+/// trusted TSA root anchors and returns the authenticated `TSTInfo.genTime`.
 ///
 /// Validation performs the following checks:
 /// 1. Parses the CMS `ContentInfo` (`id-signedData`), `SignedData` (`version ==
@@ -1120,16 +1107,13 @@ pub fn parse_tsa_root_certs(
 ///    <https://www.rfc-editor.org/rfc/rfc3161#section-2.3>.
 /// 5. Verifies the CMS signature over `SignerInfo.signedAttrs` using the TSA
 ///    signer certificate's public key.
-/// 6. Verifies that the timestamp issuance time (`TSTInfo.genTime`) falls
-///    within the validity period of `pes_cert`.
-/// 7. Verifies that the `TSTInfo.messageImprint` hash matches the digest of
-///    `pes_signature`.
+/// 6. Verifies that the `TSTInfo.messageImprint` hash matches the digest of
+///    `message`.
 pub fn verify_time_stamp_token(
     token_der: &[u8],
-    pes_signature: &[u8],
-    pes_cert: &Certificate,
+    message: &[u8],
     tsa_root_certs: &[Certificate],
-) -> Result<(), TimeStampTokenError> {
+) -> Result<Instant, TimeStampTokenError> {
     if tsa_root_certs.is_empty() {
         return Err(X509Error::EmptyTrustedRoots.into());
     }
@@ -1291,23 +1275,16 @@ pub fn verify_time_stamp_token(
         signer_info.signature.as_bytes(),
     )?;
 
-    // 6. Verify that tst_info.gen_time is within the PES certificate's validity
-    //    period.
-    // Note: This check should be performed on the PES root certificate and
-    // replaced in a follow-up change.
-    verify_cert_validity_contains(pes_cert, gen_time)
-        .map_err(|_| TimeStampTokenError::IssuanceTimeOutsidePesCertValidity)?;
-
-    // 7. Verify TSTInfo.messageImprint against the PES signature bytes per RFC
-    //    3161 Section 2.4.2.
+    // 6. Verify TSTInfo.messageImprint against the stamped message bytes per
+    //    RFC 3161 Section 2.4.2.
     let imprint_digest_alg =
         DigestAlgorithm::from_algorithm(&tst_info.message_imprint.hash_algorithm)?;
-    let expected_imprint = imprint_digest_alg.digest(pes_signature);
+    let expected_imprint = imprint_digest_alg.digest(message);
     if tst_info.message_imprint.hashed_message.as_bytes() != expected_imprint.as_ref() {
         return Err(TimeStampTokenError::MessageImprintMismatch);
     }
 
-    Ok(())
+    Ok(gen_time)
 }
 
 fn decode_single_attr_value<'a, T: DecodeValue<'a> + FixedTag>(

@@ -631,39 +631,6 @@ fn test_parse_pes_confirmation_json_file() {
     );
 }
 
-#[test]
-fn test_parse_tsa_root_certs() {
-    let empty: &[Vec<u8>] = &[];
-    assert!(time_stamp_token::parse_tsa_root_certs(empty).unwrap().is_empty());
-
-    let token_der = time_stamp_token::verification_tests::load_globalsign_token_der();
-    let content_info =
-        time_stamp_token::ContentInfo::from_der(&token_der).expect("should parse ContentInfo");
-    let signed_data = content_info
-        .content
-        .decode_as::<time_stamp_token::SignedData<'_>>()
-        .expect("should parse SignedData");
-    let certs = signed_data.certificates.expect("expected certificates");
-    // The certificates embedded in the token are not actually root CA
-    // certificates, but they are valid X.509 certificates and therefore
-    // sufficient for testing DER certificate parsing.
-    let cert0 = &certs[0];
-    let cert1 = &certs[1];
-    let cert0_der = cert0.to_der().expect("should encode first cert");
-    let cert1_der = cert1.to_der().expect("should encode second cert");
-
-    let parsed = time_stamp_token::parse_tsa_root_certs(core::slice::from_ref(&cert0_der))
-        .expect("should parse DER cert");
-    assert_eq!(parsed, vec![cert0.clone()]);
-
-    let parsed_multiple = time_stamp_token::parse_tsa_root_certs(&[cert0_der, cert1_der])
-        .expect("should parse multiple DER certs");
-    assert_eq!(parsed_multiple, vec![cert0.clone(), cert1.clone()]);
-
-    let invalid = time_stamp_token::parse_tsa_root_certs(&[b"not valid der".to_vec()]);
-    assert!(matches!(invalid, Err(time_stamp_token::TimeStampTokenError::Der(_))));
-}
-
 struct TestPki {
     root_cert: x509_cert::Certificate,
     intermediate_cert: x509_cert::Certificate,
@@ -727,16 +694,7 @@ fn build_test_tsa_pki() -> TestPki {
     TestPki { root_cert, intermediate_cert, signer_cert, signer_key }
 }
 
-fn create_test_pes_sig_and_cert() -> (Vec<u8>, x509_cert::Certificate) {
-    let (pes_confirmation_bytes, _, _) =
-        create_test_pes_confirmation_bytes(b"{\"artifact\":\"test\"}");
-    let pe = crate::parse_pes_confirmation(&pes_confirmation_bytes).unwrap();
-    let pes_sig = &pe.endorsement_signatures[0];
-    let cert_der =
-        crate::extract_raw_vm_bytes(pes_sig.verification_material.as_ref().unwrap()).unwrap();
-    let pes_cert = x509_cert::Certificate::from_der(cert_der).unwrap();
-    (pes_sig.signature.clone(), pes_cert)
-}
+const TEST_TSA_MESSAGE: &[u8] = b"test timestamped payload";
 
 fn build_test_time_stamp_token_der(
     pes_signature: &[u8],
@@ -891,12 +849,12 @@ fn test_verify_time_stamp_token_subject_key_identifier_sid() {
         x509::chain_tests::{CertSpec, build_cert, default_signer_extensions, make_ext, p256_key},
     };
 
-    let (pes_signature, pes_cert) = create_test_pes_sig_and_cert();
     let pki = build_test_tsa_pki();
+    let gen_time = make_instant!("2026-06-15T12:00:00.25Z");
 
     let base_token_der = build_test_time_stamp_token_der(
-        &pes_signature,
-        make_instant!("2026-06-15T12:00:00Z"),
+        TEST_TSA_MESSAGE,
+        gen_time,
         &[&pki.signer_cert, &pki.intermediate_cert],
         "Test TSA Intermediate CA",
         3,
@@ -906,11 +864,10 @@ fn test_verify_time_stamp_token_subject_key_identifier_sid() {
     assert_eq!(
         time_stamp_token::verify_time_stamp_token(
             &base_token_der,
-            &pes_signature,
-            &pes_cert,
+            TEST_TSA_MESSAGE,
             core::slice::from_ref(&pki.root_cert),
         ),
-        Ok(())
+        Ok(gen_time)
     );
 
     // Even when an older/expired TSA signer certificate sharing the same SKI
@@ -940,46 +897,29 @@ fn test_verify_time_stamp_token_subject_key_identifier_sid() {
     assert_eq!(
         time_stamp_token::verify_time_stamp_token(
             &renewed_token_der,
-            &pes_signature,
-            &pes_cert,
+            TEST_TSA_MESSAGE,
             core::slice::from_ref(&pki.root_cert),
         ),
-        Ok(())
+        Ok(gen_time)
     );
 }
 
 #[test]
-fn test_verify_time_stamp_token_fails_gen_time_before_pes_cert_validity() {
+fn test_verify_pes_confirmation_tsa_gen_time_pes_cert_validity_boundaries() {
     use oak_time::make_instant;
 
-    let (pes_signature, pes_cert) = create_test_pes_sig_and_cert();
+    let endorsement_bytes = b"{\"artifact\":\"test\"}";
+    let (pes_confirmation_bytes, pes_key_set, trusted_endorser_key) =
+        create_test_pes_confirmation_bytes(endorsement_bytes);
+    let pes_sig_bytes = extract_pes_signature_bytes(&pes_confirmation_bytes);
     let pki = build_test_tsa_pki();
-    // PES cert not_before is 2026-05-07T15:52:37Z; TSA certs are valid over
-    // 2026..2028.
-    let at_not_before = build_test_time_stamp_token_der(
-        &pes_signature,
-        make_instant!("2026-05-07T15:52:37Z"),
-        &[&pki.signer_cert, &pki.intermediate_cert],
-        "Test TSA Intermediate CA",
-        3,
-        None,
-        &pki.signer_key,
-    );
-    assert_eq!(
-        time_stamp_token::verify_time_stamp_token(
-            &at_not_before,
-            &pes_signature,
-            &pes_cert,
-            core::slice::from_ref(&pki.root_cert),
-        ),
-        Ok(())
-    );
+    let tsa_ref_value = make_tsa_ref_value(pki.root_cert.to_der().unwrap());
 
-    for gen_time in
-        [make_instant!("2026-05-07T15:52:36.999999999Z"), make_instant!("2026-02-01T00:00:00Z")]
-    {
+    // PES cert validity is 2026-05-07T15:52:37Z .. 2027-05-07T15:52:37Z; TSA
+    // certs are valid over 2026..2028.
+    let build_confirmation_at = |gen_time| {
         let token_der = build_test_time_stamp_token_der(
-            &pes_signature,
+            &pes_sig_bytes,
             gen_time,
             &[&pki.signer_cert, &pki.intermediate_cert],
             "Test TSA Intermediate CA",
@@ -987,67 +927,42 @@ fn test_verify_time_stamp_token_fails_gen_time_before_pes_cert_validity() {
             None,
             &pki.signer_key,
         );
-        let res = time_stamp_token::verify_time_stamp_token(
-            &token_der,
-            &pes_signature,
-            &pes_cert,
-            core::slice::from_ref(&pki.root_cert),
-        );
-        assert_eq!(
-            res,
-            Err(time_stamp_token::TimeStampTokenError::IssuanceTimeOutsidePesCertValidity)
+        attach_time_stamp_tokens(&pes_confirmation_bytes, &[&token_der])
+    };
+
+    for valid_gen_time in
+        [make_instant!("2026-05-07T15:52:37Z"), make_instant!("2027-05-07T15:52:37Z")]
+    {
+        let confirmation = build_confirmation_at(valid_gen_time);
+        assert!(
+            verify_pes_confirmation(
+                &confirmation,
+                &pes_key_set,
+                endorsement_bytes,
+                Some(&trusted_endorser_key),
+                Some(&tsa_ref_value),
+            )
+            .is_ok()
         );
     }
-}
 
-#[test]
-fn test_verify_time_stamp_token_fails_gen_time_after_pes_cert_validity() {
-    use oak_time::make_instant;
-
-    let (pes_signature, pes_cert) = create_test_pes_sig_and_cert();
-    let pki = build_test_tsa_pki();
-    // PES cert not_after is 2027-05-07T15:52:37Z; TSA certs are valid over
-    // 2026..2028.
-    let at_not_after = build_test_time_stamp_token_der(
-        &pes_signature,
-        make_instant!("2027-05-07T15:52:37Z"),
-        &[&pki.signer_cert, &pki.intermediate_cert],
-        "Test TSA Intermediate CA",
-        3,
-        None,
-        &pki.signer_key,
-    );
-    assert_eq!(
-        time_stamp_token::verify_time_stamp_token(
-            &at_not_after,
-            &pes_signature,
-            &pes_cert,
-            core::slice::from_ref(&pki.root_cert),
-        ),
-        Ok(())
-    );
-
-    for gen_time in
-        [make_instant!("2027-05-07T15:52:37.000000001Z"), make_instant!("2027-08-01T00:00:00Z")]
-    {
-        let token_der = build_test_time_stamp_token_der(
-            &pes_signature,
-            gen_time,
-            &[&pki.signer_cert, &pki.intermediate_cert],
-            "Test TSA Intermediate CA",
-            3,
-            None,
-            &pki.signer_key,
-        );
-        let res = time_stamp_token::verify_time_stamp_token(
-            &token_der,
-            &pes_signature,
-            &pes_cert,
-            core::slice::from_ref(&pki.root_cert),
-        );
+    for invalid_gen_time in [
+        make_instant!("2026-05-07T15:52:36.999999999Z"),
+        make_instant!("2027-05-07T15:52:37.000000001Z"),
+    ] {
+        let confirmation = build_confirmation_at(invalid_gen_time);
+        let err = verify_pes_confirmation(
+            &confirmation,
+            &pes_key_set,
+            endorsement_bytes,
+            Some(&trusted_endorser_key),
+            Some(&tsa_ref_value),
+        )
+        .expect_err("expected failure when gen_time is outside PES certificate validity");
         assert_eq!(
-            res,
-            Err(time_stamp_token::TimeStampTokenError::IssuanceTimeOutsidePesCertValidity)
+            err.downcast_ref::<x509::X509Error>(),
+            Some(&x509::X509Error::CertificateValidityPeriod),
+            "unexpected error chain: {err:#}"
         );
     }
 }
@@ -1059,11 +974,8 @@ fn test_verify_time_stamp_token_fails_gen_time_outside_tsa_cert_validity() {
 
     use crate::x509::chain_tests::{CertSpec, build_cert, default_signer_extensions, p256_key};
 
-    let (pes_signature, pes_cert) = create_test_pes_sig_and_cert();
     let pki = build_test_tsa_pki();
 
-    // Signer cert whose validity window (2026-06-01 .. 2026-07-01) lies
-    // strictly inside PES cert validity (2026-05-07 .. 2027-05-07).
     let signer_cert = build_cert(&CertSpec {
         version: Version::V3,
         serial: 3,
@@ -1080,7 +992,7 @@ fn test_verify_time_stamp_token_fails_gen_time_outside_tsa_cert_validity() {
         [make_instant!("2026-06-01T00:00:00Z"), make_instant!("2026-07-01T00:00:00Z")]
     {
         let valid_token_der = build_test_time_stamp_token_der(
-            &pes_signature,
+            TEST_TSA_MESSAGE,
             valid_gen_time,
             &[&signer_cert],
             "Test TSA Root CA",
@@ -1091,11 +1003,10 @@ fn test_verify_time_stamp_token_fails_gen_time_outside_tsa_cert_validity() {
         assert_eq!(
             time_stamp_token::verify_time_stamp_token(
                 &valid_token_der,
-                &pes_signature,
-                &pes_cert,
+                TEST_TSA_MESSAGE,
                 core::slice::from_ref(&pki.root_cert),
             ),
-            Ok(())
+            Ok(valid_gen_time)
         );
     }
 
@@ -1104,7 +1015,7 @@ fn test_verify_time_stamp_token_fails_gen_time_outside_tsa_cert_validity() {
         make_instant!("2026-07-01T00:00:00.000000001Z"),
     ] {
         let token_der = build_test_time_stamp_token_der(
-            &pes_signature,
+            TEST_TSA_MESSAGE,
             out_of_range_gen_time,
             &[&signer_cert],
             "Test TSA Root CA",
@@ -1114,8 +1025,7 @@ fn test_verify_time_stamp_token_fails_gen_time_outside_tsa_cert_validity() {
         );
         let res = time_stamp_token::verify_time_stamp_token(
             &token_der,
-            &pes_signature,
-            &pes_cert,
+            TEST_TSA_MESSAGE,
             core::slice::from_ref(&pki.root_cert),
         );
         assert_eq!(
@@ -1131,12 +1041,12 @@ fn test_verify_time_stamp_token_fails_gen_time_outside_tsa_cert_validity() {
 fn test_verify_time_stamp_token_fails_message_imprint_mismatch() {
     use oak_time::make_instant;
 
-    let (pes_signature, pes_cert) = create_test_pes_sig_and_cert();
     let pki = build_test_tsa_pki();
     let other_sig = b"wrong signature bytes";
+    let gen_time = make_instant!("2026-06-15T12:00:00Z");
     let token_der = build_test_time_stamp_token_der(
         other_sig,
-        make_instant!("2026-06-15T12:00:00Z"),
+        gen_time,
         &[&pki.signer_cert, &pki.intermediate_cert],
         "Test TSA Intermediate CA",
         3,
@@ -1148,16 +1058,14 @@ fn test_verify_time_stamp_token_fails_message_imprint_mismatch() {
         time_stamp_token::verify_time_stamp_token(
             &token_der,
             other_sig,
-            &pes_cert,
             core::slice::from_ref(&pki.root_cert),
         ),
-        Ok(())
+        Ok(gen_time)
     );
 
     let res = time_stamp_token::verify_time_stamp_token(
         &token_der,
-        &pes_signature,
-        &pes_cert,
+        TEST_TSA_MESSAGE,
         core::slice::from_ref(&pki.root_cert),
     );
     assert_eq!(res, Err(time_stamp_token::TimeStampTokenError::MessageImprintMismatch));
@@ -1169,11 +1077,10 @@ fn test_verify_time_stamp_token_fails_invalid_cms_signature() {
 
     use crate::x509::chain_tests::p256_key;
 
-    let (pes_signature, pes_cert) = create_test_pes_sig_and_cert();
     let pki = build_test_tsa_pki();
 
     let token_der = build_test_time_stamp_token_der(
-        &pes_signature,
+        TEST_TSA_MESSAGE,
         make_instant!("2026-06-15T12:00:00Z"),
         &[&pki.signer_cert, &pki.intermediate_cert],
         "Test TSA Intermediate CA",
@@ -1184,8 +1091,7 @@ fn test_verify_time_stamp_token_fails_invalid_cms_signature() {
 
     let res = time_stamp_token::verify_time_stamp_token(
         &token_der,
-        &pes_signature,
-        &pes_cert,
+        TEST_TSA_MESSAGE,
         core::slice::from_ref(&pki.root_cert),
     );
     assert!(matches!(
@@ -1198,13 +1104,12 @@ fn test_verify_time_stamp_token_fails_invalid_cms_signature() {
 fn test_verify_time_stamp_token_fails_mismatched_signing_certificate_v2() {
     use oak_time::make_instant;
 
-    let (pes_signature, pes_cert) = create_test_pes_sig_and_cert();
     let pki = build_test_tsa_pki();
     // Put intermediate_cert first so build_test_time_stamp_token_der hashes the
     // wrong certificate into SigningCertificateV2 while SignerIdentifier still
     // selects signer_cert (serial 3).
     let token_der = build_test_time_stamp_token_der(
-        &pes_signature,
+        TEST_TSA_MESSAGE,
         make_instant!("2026-06-15T12:00:00Z"),
         &[&pki.intermediate_cert, &pki.signer_cert],
         "Test TSA Intermediate CA",
@@ -1215,8 +1120,7 @@ fn test_verify_time_stamp_token_fails_mismatched_signing_certificate_v2() {
 
     let res = time_stamp_token::verify_time_stamp_token(
         &token_der,
-        &pes_signature,
-        &pes_cert,
+        TEST_TSA_MESSAGE,
         core::slice::from_ref(&pki.root_cert),
     );
     assert_eq!(res, Err(time_stamp_token::TimeStampTokenError::SigningCertificateMismatch));
@@ -1236,8 +1140,8 @@ fn test_verify_time_stamp_token_fails_missing_time_stamping_eku() {
 
     use crate::x509::chain_tests::{CertSpec, build_cert, make_ext, p256_key};
 
-    let (pes_signature, pes_cert) = create_test_pes_sig_and_cert();
     let pki = build_test_tsa_pki();
+    let gen_time = make_instant!("2026-06-15T12:00:00Z");
     let base_bc_ext = make_ext(true, &BasicConstraints { ca: false, path_len_constraint: None });
     let make_signer_with_exts = |extensions: Vec<Extension>| {
         build_cert(&CertSpec {
@@ -1259,8 +1163,8 @@ fn test_verify_time_stamp_token_fails_missing_time_stamping_eku() {
         make_ext(true, &ExtendedKeyUsage(vec![ID_KP_TIME_STAMPING])),
     ]);
     let valid_token_der = build_test_time_stamp_token_der(
-        &pes_signature,
-        make_instant!("2026-06-15T12:00:00Z"),
+        TEST_TSA_MESSAGE,
+        gen_time,
         &[&valid_signer],
         "Test TSA Root CA",
         3,
@@ -1270,11 +1174,10 @@ fn test_verify_time_stamp_token_fails_missing_time_stamping_eku() {
     assert_eq!(
         time_stamp_token::verify_time_stamp_token(
             &valid_token_der,
-            &pes_signature,
-            &pes_cert,
+            TEST_TSA_MESSAGE,
             core::slice::from_ref(&pki.root_cert),
         ),
-        Ok(())
+        Ok(gen_time)
     );
 
     // Signer cert without ExtendedKeyUsage fails RFC 5280 leaf EKU validation,
@@ -1293,8 +1196,8 @@ fn test_verify_time_stamp_token_fails_missing_time_stamping_eku() {
     ] {
         let bad_signer = make_signer_with_exts(bad_exts);
         let token_der = build_test_time_stamp_token_der(
-            &pes_signature,
-            make_instant!("2026-06-15T12:00:00Z"),
+            TEST_TSA_MESSAGE,
+            gen_time,
             &[&bad_signer],
             "Test TSA Root CA",
             3,
@@ -1303,8 +1206,7 @@ fn test_verify_time_stamp_token_fails_missing_time_stamping_eku() {
         );
         let res = time_stamp_token::verify_time_stamp_token(
             &token_der,
-            &pes_signature,
-            &pes_cert,
+            TEST_TSA_MESSAGE,
             core::slice::from_ref(&pki.root_cert),
         );
         assert_eq!(res, Err(expected_err));
@@ -1321,7 +1223,6 @@ fn test_verify_time_stamp_token_fails_non_ca_intermediate() {
 
     use crate::x509::chain_tests::{CertSpec, build_cert, make_ext, p256_key};
 
-    let (pes_signature, pes_cert) = create_test_pes_sig_and_cert();
     let pki = build_test_tsa_pki();
 
     // Intermediate cert with cA = false!
@@ -1341,7 +1242,7 @@ fn test_verify_time_stamp_token_fails_non_ca_intermediate() {
     });
 
     let token_der = build_test_time_stamp_token_der(
-        &pes_signature,
+        TEST_TSA_MESSAGE,
         make_instant!("2026-06-15T12:00:00Z"),
         &[&pki.signer_cert, &bad_intermediate_cert],
         "Test TSA Intermediate CA",
@@ -1352,8 +1253,7 @@ fn test_verify_time_stamp_token_fails_non_ca_intermediate() {
 
     let res = time_stamp_token::verify_time_stamp_token(
         &token_der,
-        &pes_signature,
-        &pes_cert,
+        TEST_TSA_MESSAGE,
         core::slice::from_ref(&pki.root_cert),
     );
     assert_eq!(
@@ -1375,7 +1275,6 @@ fn test_verify_time_stamp_token_fails_signer_is_ca() {
 
     use crate::x509::chain_tests::{CertSpec, build_cert, make_ext, p256_key};
 
-    let (pes_signature, pes_cert) = create_test_pes_sig_and_cert();
     let pki = build_test_tsa_pki();
 
     // Signer cert with cA = true!
@@ -1395,7 +1294,7 @@ fn test_verify_time_stamp_token_fails_signer_is_ca() {
     });
 
     let token_der = build_test_time_stamp_token_der(
-        &pes_signature,
+        TEST_TSA_MESSAGE,
         make_instant!("2026-06-15T12:00:00Z"),
         &[&ca_signer_cert],
         "Test TSA Root CA",
@@ -1406,8 +1305,7 @@ fn test_verify_time_stamp_token_fails_signer_is_ca() {
 
     let res = time_stamp_token::verify_time_stamp_token(
         &token_der,
-        &pes_signature,
-        &pes_cert,
+        TEST_TSA_MESSAGE,
         core::slice::from_ref(&pki.root_cert),
     );
     assert_eq!(res, Err(time_stamp_token::TimeStampTokenError::SignerCertificateIsCa));
@@ -1420,8 +1318,8 @@ fn test_verify_time_stamp_token_backtracks_across_cross_signed_intermediate() {
 
     use crate::x509::chain_tests::{CertSpec, build_cert, default_ca_extensions, p256_key};
 
-    let (pes_signature, pes_cert) = create_test_pes_sig_and_cert();
     let pki = build_test_tsa_pki();
+    let gen_time = make_instant!("2026-06-15T12:00:00Z");
 
     // Cross-signed intermediate with the same subject and public key as
     // pki.intermediate_cert, but issued by an untrusted root CA.
@@ -1440,8 +1338,8 @@ fn test_verify_time_stamp_token_backtracks_across_cross_signed_intermediate() {
     // With only the cross-signed intermediate, chain building fails because its
     // issuer is not in trusted_roots.
     let untrusted_only_token_der = build_test_time_stamp_token_der(
-        &pes_signature,
-        make_instant!("2026-06-15T12:00:00Z"),
+        TEST_TSA_MESSAGE,
+        gen_time,
         &[&pki.signer_cert, &cross_signed_intermediate],
         "Test TSA Intermediate CA",
         3,
@@ -1451,8 +1349,7 @@ fn test_verify_time_stamp_token_backtracks_across_cross_signed_intermediate() {
     assert_eq!(
         time_stamp_token::verify_time_stamp_token(
             &untrusted_only_token_der,
-            &pes_signature,
-            &pes_cert,
+            TEST_TSA_MESSAGE,
             core::slice::from_ref(&pki.root_cert),
         ),
         Err(time_stamp_token::TimeStampTokenError::X509(
@@ -1464,8 +1361,8 @@ fn test_verify_time_stamp_token_backtracks_across_cross_signed_intermediate() {
     // intermediate; chain discovery backtracks and succeeds via
     // pki.intermediate_cert.
     let token_der = build_test_time_stamp_token_der(
-        &pes_signature,
-        make_instant!("2026-06-15T12:00:00Z"),
+        TEST_TSA_MESSAGE,
+        gen_time,
         &[&pki.signer_cert, &cross_signed_intermediate, &pki.intermediate_cert],
         "Test TSA Intermediate CA",
         3,
@@ -1475,11 +1372,10 @@ fn test_verify_time_stamp_token_backtracks_across_cross_signed_intermediate() {
 
     let res = time_stamp_token::verify_time_stamp_token(
         &token_der,
-        &pes_signature,
-        &pes_cert,
+        TEST_TSA_MESSAGE,
         core::slice::from_ref(&pki.root_cert),
     );
-    assert_eq!(res, Ok(()));
+    assert_eq!(res, Ok(gen_time));
 }
 
 fn make_tsa_ref_value(trusted_certificate_der: Vec<u8>) -> TsaReferenceValue {
@@ -1787,8 +1683,8 @@ fn test_verify_pes_confirmation_multiple_time_stamp_tokens_all_invalid_fails() {
     let pes_sig_bytes = extract_pes_signature_bytes(&pes_confirmation_bytes);
     // Token 0 is valid against the TSA chain (2026-01-01..2028-01-01) and
     // covers the PES signature, but its genTime precedes the PES certificate's
-    // notBefore (2026-05-07T15:52:37Z), so it fails with
-    // IssuanceTimeOutsidePesCertValidity.
+    // notBefore (2026-05-07T15:52:37Z), so it fails the PES certificate
+    // validity window check.
     let invalid_token_1 = build_test_time_stamp_token_der(
         &pes_sig_bytes,
         make_instant!("2026-02-01T00:00:00Z"),
@@ -1820,15 +1716,6 @@ fn test_verify_pes_confirmation_multiple_time_stamp_tokens_all_invalid_fails() {
         Some(&tsa_ref_value),
     )
     .expect_err("expected failure when all timestamp tokens are invalid");
-    let err_msg = format!("{err:#}");
-    let expected_token_0 = format!(
-        "time_stamp_token[0]: {}",
-        time_stamp_token::TimeStampTokenError::IssuanceTimeOutsidePesCertValidity
-    );
-    assert!(
-        err_msg.contains(&expected_token_0) && err_msg.contains("time_stamp_token[1]"),
-        "expected error details for all attempted timestamp tokens, got: {err_msg}"
-    );
     assert_eq!(
         err.downcast_ref::<time_stamp_token::TimeStampTokenError>(),
         Some(&time_stamp_token::TimeStampTokenError::MessageImprintMismatch),

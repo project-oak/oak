@@ -95,11 +95,11 @@ fn extract_tsa_root_certs(tsa_ref_value: Option<&TsaReferenceValue>) -> anyhow::
                     ))
                     .context("parsing trusted TSA root certificates");
                 }
-                let roots = time_stamp_token::parse_tsa_root_certs(core::slice::from_ref(
-                    &chain_ref_value.trusted_certificate_der,
-                ))
-                .context("parsing trusted TSA root certificates")?;
-                certs.extend(roots);
+                let root =
+                    x509_cert::Certificate::from_der(&chain_ref_value.trusted_certificate_der)
+                        .map_err(time_stamp_token::TimeStampTokenError::from)
+                        .context("parsing trusted TSA root certificates")?;
+                certs.push(root);
             }
             Ok(TsaRoots::Roots(certs))
         }
@@ -317,13 +317,19 @@ fn verify_single_pes_signature(
             match time_stamp_token::verify_time_stamp_token(
                 &token.der_bytes,
                 &pes_signature.signature,
-                pes_cert,
                 tsa_root_certs,
             ) {
-                Ok(()) => {
-                    token_verified = true;
-                    break;
-                }
+                Ok(gen_time) => match x509::verify_cert_validity_contains(pes_cert, gen_time)
+                    .context("checking PES certificate validity")
+                {
+                    Ok(()) => {
+                        token_verified = true;
+                        break;
+                    }
+                    Err(err) => {
+                        token_errors.push((idx, err));
+                    }
+                },
                 Err(err) => {
                     token_errors.push((idx, anyhow::Error::new(err)));
                 }
