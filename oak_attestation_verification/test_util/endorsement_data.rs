@@ -349,6 +349,8 @@ impl EndorsementData {
             publisher_id: "ecdsa-publisher@google.com".to_string(),
             additional_required_claims: self.ref_value.required_claims.clone(),
             tsa: pes_reference_value.tsa,
+            // TODO: b/588341210 - Implementation missing
+            trust_anchor_set: None,
         }
     }
 }

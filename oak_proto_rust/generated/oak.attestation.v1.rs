@@ -1117,20 +1117,61 @@ pub mod tsa_reference_value {
         TimeStampToken(super::TimeStampTokenReferenceValueSet),
     }
 }
+/// Trust anchor for verifying an X.509 leaf certificate via certificate chain
+/// validation and leaf constraints.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CertificateTrustAnchor {
+    /// Required DER-encoded X.509v3 trust-anchor certificate used to validate
+    /// the leaf certificate chain.
+    #[prost(bytes = "vec", tag = "1")]
+    pub trusted_certificate_der: ::prost::alloc::vec::Vec<u8>,
+    /// Constraints verified on the signing leaf certificate. Leaving this unset
+    /// fails verification.
+    #[prost(oneof = "certificate_trust_anchor::SigningLeafConstraints", tags = "2, 3")]
+    pub signing_leaf_constraints: ::core::option::Option<
+        certificate_trust_anchor::SigningLeafConstraints,
+    >,
+}
+/// Nested message and enum types in `CertificateTrustAnchor`.
+pub mod certificate_trust_anchor {
+    /// Constraints verified on the signing leaf certificate. Leaving this unset
+    /// fails verification.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum SigningLeafConstraints {
+        /// Explicitly skips leaf certificate constraints.
+        #[prost(message, tag = "2")]
+        Skip(super::SkipVerification),
+        /// Allowed SPIFFE URI values in the leaf certificate's
+        /// SubjectAlternativeName (SAN) extension. The leaf certificate's SAN URI
+        /// must match one of these values; at least one value must be specified.
+        #[prost(message, tag = "3")]
+        AllowedSpiffeIds(super::StringLiterals),
+    }
+}
+/// Set of trusted X.509v3 certificate anchors. Verification succeeds if the
+/// leaf certificate chains to any anchor in this set and satisfies its
+/// `signing_leaf_constraints`.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct CertificateTrustAnchorSet {
+    #[prost(message, repeated, tag = "1")]
+    pub trust_anchors: ::prost::alloc::vec::Vec<CertificateTrustAnchor>,
+}
 /// Reference value for verifying a PES confirmation.
+/// Accepted when verified with `key_set` OR `trust_anchor_set`.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PesReferenceValue {
-    /// The PES service's public verifying key(s) used to verify the PES signature.
+    /// Deprecated. Use `trust_anchor_set` instead.
     ///
-    /// The PES confirmation is expected to contain the `key_id` of the key used
-    /// for signing. During verification, the `key_id` extracted from the PES
-    /// confirmation can be used to locate the correct key.
+    /// The PES service's public verifying key(s) used to verify the PES signature.
     ///
     /// This field is a set to support key rotation. During transition period,
     /// multiple keys can be listed here so that both old and new endorsements
     /// remain verifiable.
     #[prost(message, optional, tag = "1")]
     pub key_set: ::core::option::Option<VerifyingKeySet>,
+    /// Trusted X.509 certificate anchors for verifying the PES signature.
+    #[prost(message, optional, tag = "3")]
+    pub trust_anchor_set: ::core::option::Option<CertificateTrustAnchorSet>,
     /// Controls verification of RFC 3161 `TimeStampToken`s attached to PES
     /// confirmation signatures.
     ///
@@ -1246,12 +1287,20 @@ pub struct EndorsementReferenceValue {
     #[prost(message, optional, tag = "6")]
     pub tlog: ::core::option::Option<TLogReferenceValues>,
 }
+/// Reference value for verifying a PES endorsement.
+/// Accepted when verified with `key_set` OR `trust_anchor_set`.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PesEndorsementReferenceValue {
+    /// Deprecated. Use `trust_anchor_set` instead.
+    ///
     /// Verifying key set containing the public keys used to verify Public
     /// Endorsement Service (PES) confirmation signatures.
     #[prost(message, optional, tag = "1")]
     pub key_set: ::core::option::Option<VerifyingKeySet>,
+    /// Trusted X.509 certificate anchors for verifying PES confirmation
+    /// signatures.
+    #[prost(message, optional, tag = "5")]
+    pub trust_anchor_set: ::core::option::Option<CertificateTrustAnchorSet>,
     /// Verifies publisher_id annotation on
     /// "<https://github.com/private-compute-infra-toolkit/public-endorsement-service/blob/main/docs/claims/publisher.md">
     /// claim. Since publisher_id claim is required for PES this field is also

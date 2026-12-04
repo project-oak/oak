@@ -638,8 +638,14 @@ fn serialize_tsa_reference_value(instance: &TsaReferenceValue) -> serde_json::Va
 pub fn serialize_pes_endorsement_reference_value(
     instance: &PesEndorsementReferenceValue,
 ) -> serde_json::Value {
-    let PesEndorsementReferenceValue { key_set, publisher_id, additional_required_claims, tsa } =
-        instance;
+    let PesEndorsementReferenceValue {
+        key_set,
+        publisher_id,
+        additional_required_claims,
+        tsa,
+        // TODO: b/588341210 - Implementation missing
+        trust_anchor_set: _,
+    } = instance;
     json!({
         "key_set": key_set.as_ref().map(serialize_verifying_key_set),
         "publisher_id": publisher_id,

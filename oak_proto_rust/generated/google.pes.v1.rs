@@ -13,7 +13,22 @@ pub mod verification_material {
     /// X.509 certificate or public key.
     #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
     pub enum VerificationMaterial {
-        /// Only public key of the certificate is used for verification
+        /// DER-encoded X.509 certificate.
+        ///
+        /// Expected verification scheme:
+        ///
+        /// When verified against oak.attestation.v1.PesReferenceValue.key_set, the
+        /// public key of the certificate needs to be present in the key_set.
+        /// Additionally, the certificate must be within its validity window for a
+        /// timestamp token (if present).
+        ///
+        /// When verified against
+        /// oak.attestation.v1.PesReferenceValue.trust_anchor_set, the certificate
+        /// must form a valid certificate chain with
+        /// oak.attestation.v1.CertificateTrustAnchor.trusted_certificate_der and
+        /// satisfy its signing_leaf_constraints (such as allowed_spiffe_ids).
+        /// If a TSA timestamp is present, the certificate chain is verified at that
+        /// time point; otherwise, it is verified at the current time.
         #[prost(message, tag = "1")]
         X509Certificate(super::X509Der),
         #[prost(message, tag = "2")]
