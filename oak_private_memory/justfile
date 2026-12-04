@@ -4,7 +4,7 @@ verify-bazelisk:
     rm -r ~/.cache/bazelisk
     bazel --version
 
-build-and-test-and-copy: style build-and-test private-memory-server private-memory-enclave-app
+build-and-test-and-copy: style build-and-test private-memory-server private-memory-enclave-app private-memory-enclave-app-staging
 
 build-and-test:
     bazel test  -c opt //...:all -- -//third_party/...
@@ -33,6 +33,8 @@ oak_lint_runner *args:
 
 private-memory-server: (copy-artifact "private_memory_server" "private_memory_server")
 private-memory-enclave-app: (copy-artifact "bundle" "private_memory_enclave_app")
+# Logging build for environments that use the development signing key.
+private-memory-enclave-app-staging: (copy-artifact "bundle_staging" "private_memory_enclave_app_staging")
 private-memory-enclave-bundle-tar: (copy-artifact "bundle" "private_memory_enclave_bundle.tar")
 
 # This matches the logic in the parent copy-artifact rule.

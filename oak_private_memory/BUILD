@@ -236,21 +236,44 @@ rust_library(
     ],
 )
 
+_PRIVATE_MEMORY_SERVER_DEPS = [
+    ":attestation",
+    ":private_memory_server_lib",
+    "//database",
+    "@oak//oak_sdk/containers:oak_sdk_containers",
+    "@oak//oak_session",
+    "@oak_crates_index//:anyhow",
+    "@oak_crates_index//:log",
+    "@oak_crates_index//:nix",
+    "@oak_crates_index//:serde_json",
+    "@oak_crates_index//:tokio",
+]
+
+# Release enclave binary: emits no logs, because enclave stdout and stderr reach
+# the untrusted host. Imported into google3 and endorsed with the prod key.
 rust_binary(
     name = "private_memory_server",
     srcs = ["src/main.rs"],
     target_compatible_with = ["@platforms//os:linux"],
-    deps = [
-        ":attestation",
-        ":private_memory_server_lib",
-        "//database",
-        "@oak//oak_sdk/containers:oak_sdk_containers",
-        "@oak//oak_session",
-        "@oak_crates_index//:anyhow",
-        "@oak_crates_index//:log",
-        "@oak_crates_index//:serde_json",
-        "@oak_crates_index//:tokio",
-    ],
+    deps = _PRIVATE_MEMORY_SERVER_DEPS,
+)
+
+rust_test(
+    name = "private_memory_server_test",
+    args = ["--test-threads=1"],
+    crate = ":private_memory_server",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+# Staging enclave binary: identical to the release binary, but with logging.
+# Only for environments that use the development signing key.
+rust_binary(
+    name = "private_memory_server_staging",
+    srcs = ["src/main.rs"],
+    crate_features = ["enclave_logging"],
+    crate_name = "private_memory_server",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = _PRIVATE_MEMORY_SERVER_DEPS,
 )
 
 cc_test(
@@ -455,23 +478,36 @@ rust_test(
     ],
 )
 
+_BUNDLE_EXTRA_MOUNTS = ["""
+    {
+        "destination": "/tmp",
+        "type": "tmpfs",
+        "source": "tmpfs",
+        "options": [
+            "nosuid",
+            "nodev",
+            "mode=1777",
+            "size=90%"
+        ]
+    }
+"""]
+
+_BUNDLE_PROCESS_RLIMITS = [
+    '{"type":"RLIMIT_NOFILE","hard":524288,"soft":524288}',
+]
+
+# Release bundle (no logging), published as `private_memory_enclave_app`.
 app_bundle(
     name = "bundle",
     binary = ":private_memory_server",
-    extra_mounts = ["""
-        {
-            "destination": "/tmp",
-            "type": "tmpfs",
-            "source": "tmpfs",
-            "options": [
-                "nosuid",
-                "nodev",
-                "mode=1777",
-                "size=90%"
-            ]
-        }
-    """],
-    process_rlimits = [
-        '{"type":"RLIMIT_NOFILE","hard":524288,"soft":524288}',
-    ],
+    extra_mounts = _BUNDLE_EXTRA_MOUNTS,
+    process_rlimits = _BUNDLE_PROCESS_RLIMITS,
+)
+
+# Staging bundle (logging), published as `private_memory_enclave_app_staging`.
+app_bundle(
+    name = "bundle_staging",
+    binary = ":private_memory_server_staging",
+    extra_mounts = _BUNDLE_EXTRA_MOUNTS,
+    process_rlimits = _BUNDLE_PROCESS_RLIMITS,
 )

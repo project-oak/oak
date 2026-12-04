@@ -14,13 +14,19 @@
 // limitations under the License.
 //
 
+// Enclave stdout and stderr leave the TCB; see `ENCLAVE_LOGGING` in main.rs.
+#![deny(clippy::dbg_macro, clippy::print_stdout, clippy::print_stderr)]
+
 //! This file contains all of the logic for calculating an recording metrics
 /// in the Private Memory server application.
 ///
 /// When adding new metrics, try to create clear, easy-to-use API additions, so
 /// that the usage site needs just a line or two of code to correctly record the
 /// metrics.
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{
+    Arc, Mutex, PoisonError,
+    atomic::{AtomicU64, Ordering},
+};
 
 use lazy_static::lazy_static;
 use oak_containers_agent::metrics::OakObserver;
@@ -301,8 +307,34 @@ const BYTES_PER_SEC_BOUNDARIES: &[f64] = &[
     (1_024 * MB) as f64,
 ];
 
+/// Process-wide count of panics caught by the enclave panic hook.
+///
+/// Stored in a static atomic so the panic hook can increment it with a single
+/// lock-free instruction without touching Tokio or OpenTelemetry.
+static GLOBAL_PANIC_COUNT: AtomicU64 = AtomicU64::new(0);
+
+/// Records a panic in the process-wide counter exported by `GLOBAL_METRICS`.
+///
+/// Safe to call from `std::panic::set_hook` even before Tokio or OpenTelemetry
+/// initializes.
+pub fn record_global_panic() {
+    GLOBAL_PANIC_COUNT.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Returns the current value of the process-wide panic counter.
+pub fn global_panic_count() -> u64 {
+    GLOBAL_PANIC_COUNT.load(Ordering::Relaxed)
+}
+
 impl Metrics {
     pub fn new(meter: &Meter) -> Self {
+        Self::new_with_panic_reader(meter, || 0)
+    }
+
+    fn new_with_panic_reader<F>(meter: &Meter, read_panic_count: F) -> Self
+    where
+        F: Fn() -> u64 + Send + Sync + 'static,
+    {
         let rpc_count = meter
             .u64_counter("rpc_count")
             .with_description("Total number of RPCs received by the private memory server.")
@@ -642,7 +674,6 @@ impl Metrics {
                 KeyValue::new("blobs_tier", "test"),
             ],
         );
-
         // Index corruption: not allowlisted by the host yet, so also created
         // last, for the same reason as db_pull_skipped_count. It has no startup
         // sample: the host bridge defines a metric's columns from its first
@@ -653,6 +684,16 @@ impl Metrics {
                 "Number of Icing databases poisoned after Icing reported WARNING_DATA_LOSS or \
                  INTERNAL, by operation and status_code.",
             )
+            .build();
+
+        // Registered last so older hosts whose pstreamz policy does not yet
+        // allowlist `panic_count` keep exporting all preceding metrics.
+        let _ = meter
+            .u64_observable_counter("panic_count")
+            .with_description("Number of panics caught by the enclave panic hook.")
+            .with_callback(move |observer| {
+                observer.observe(read_panic_count(), &[]);
+            })
             .build();
 
         Self {
@@ -1110,7 +1151,7 @@ fn create_metrics() -> (OakObserver, Arc<Metrics>) {
     let observer =
         OakObserver::create("http://10.0.2.100:8080".to_string(), "sealed_memory_service", vec![])
             .unwrap();
-    let metrics = Arc::new(Metrics::new(&observer.meter));
+    let metrics = Arc::new(Metrics::new_with_panic_reader(&observer.meter, global_panic_count));
     (observer, metrics)
 }
 
@@ -1561,6 +1602,7 @@ mod value_tests {
             "dek_rotation_count",
             "dek_rotation_blobs_reencrypted_total",
             "dek_rotation_bytes_reencrypted_total",
+            "panic_count",
         ]
         .into_iter()
         .chain(UNIT_COUNTERS.iter().map(|(metric_name, _)| *metric_name))
@@ -1915,6 +1957,7 @@ mod value_tests {
                  INTERNAL, by operation and status_code.",
                 Counter,
             ),
+            ("panic_count", "", "Number of panics caught by the enclave panic hook.", Counter),
         ];
 
         assert_eq!(
@@ -2742,5 +2785,18 @@ mod value_tests {
         let wait = snapshot.histogram("db_persist_lock_wait_latency", &[]);
         assert_eq!((wait.count, wait.sum), (2, 2_750));
         assert_eq!(wait.nonzero_buckets(), vec![(250., 1), (2_500., 1)]);
+    }
+
+    #[test]
+    fn panic_count_metric_exports_zero_by_default_and_tracks_global_panics() {
+        let default_harness = test_metrics();
+        assert_eq!(default_harness.collect().counter("panic_count", &[]), 0);
+
+        let global_harness =
+            TestMetrics::new(|meter| Metrics::new_with_panic_reader(meter, global_panic_count));
+        let before = global_harness.collect().counter("panic_count", &[]);
+        record_global_panic();
+        let after = global_harness.collect().counter("panic_count", &[]);
+        assert_eq!(after, before + 1);
     }
 }

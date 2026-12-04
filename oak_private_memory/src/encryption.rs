@@ -13,6 +13,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Enclave stdout and stderr leave the TCB; see `ENCLAVE_LOGGING` in main.rs.
+#![deny(clippy::dbg_macro, clippy::print_stdout, clippy::print_stderr)]
+
 use aes_gcm_siv::{
     Aes256GcmSiv, Key, Nonce,
     aead::{Aead, AeadCore, KeyInit, OsRng, Payload},

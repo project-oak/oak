@@ -14,6 +14,9 @@
 
 //! Production attestation configuration.
 
+// Enclave stdout and stderr leave the TCB; see `ENCLAVE_LOGGING` in main.rs.
+#![deny(clippy::dbg_macro, clippy::print_stdout, clippy::print_stderr)]
+
 use std::sync::Arc;
 
 use oak_attestation_types::{attester::Attester, endorser::Endorser};

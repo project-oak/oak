@@ -31,6 +31,9 @@
 //! allowing the counterparty to verify the entire chain of trust back to the
 //! Orchestrator.
 
+// Enclave stdout and stderr leave the TCB; see `ENCLAVE_LOGGING` in main.rs.
+#![deny(clippy::dbg_macro, clippy::print_stdout, clippy::print_stderr)]
+
 use anyhow::Context;
 use async_trait::async_trait;
 use oak_grpc::oak::containers::v1::orchestrator_crypto_client::OrchestratorCryptoClient as GrpcOrchestratorCryptoClient;

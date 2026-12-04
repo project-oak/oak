@@ -13,6 +13,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Enclave stdout and stderr leave the TCB; see `ENCLAVE_LOGGING` in main.rs.
+#![deny(clippy::dbg_macro, clippy::print_stdout, clippy::print_stderr)]
+
 pub mod clock;
 pub mod database;
 pub mod encryption;
