@@ -69,6 +69,7 @@ rust_test(
         "//oak_attestation_gcp/testdata:expired_token",
         "//oak_attestation_gcp/testdata:invalid_signature_token",
         "//oak_attestation_gcp/testdata:long_lived_token",
+        "//oak_attestation_gcp/testdata:non_ca_issuer_token",
         "//oak_attestation_gcp/testdata:other_developer_key_public_key",
         "//oak_attestation_gcp/testdata:other_endorsement_signature",
         "//oak_attestation_gcp/testdata:policy_claims.json",
