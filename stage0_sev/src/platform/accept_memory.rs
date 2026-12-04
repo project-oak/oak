@@ -19,7 +19,7 @@ use core::{
 };
 
 use oak_hal::PageAssignment;
-use oak_linux_boot_params::{BootE820Entry, E820EntryType};
+use oak_linux_boot_params::E820EntryType;
 use oak_sev_guest::{
     ghcb::PageStateChangeError,
     instructions::{InstructionError, PageSize as SevPageSize, Validation, pvalidate},
@@ -427,7 +427,7 @@ impl Drop for MountedValidationPageTables {
 
 /// Calls `PVALIDATE` on all memory ranges specified in the E820 table with type
 /// `RAM`.
-pub fn validate_memory(e820_table: &[BootE820Entry]) {
+pub fn validate_memory(zero_page: &oak_stage0::ZeroPage) {
     log::info!("starting SEV-SNP memory validation");
 
     let mut mounted = ValidationPageTables::mount();
@@ -436,50 +436,17 @@ pub fn validate_memory(e820_table: &[BootE820Entry]) {
     // assembly code. We avoid redoing this as calling pvalidate again on these
     // pages leads to unexpected results, such us removing the shared state from
     // the RMP for the fw_cfg DMA buffer.
-    let min_addr = oak_stage0::PRE_ACCEPTED_LOW_MEMORY_END as usize;
-
-    // SECURITY: The stage0 firmware ROM is mapped just below 4 GiB and was
-    // launched as PAGE_TYPE_NORMAL (RMP.Validated=1) by SNP_LAUNCH_UPDATE. A
-    // malicious hypervisor must not be able to make us issue PSC+PVALIDATE over
-    // those GPAs, or it can create validated page aliases for our own
-    // .text/.rodata (SNP double-validation attack).
-    for entry in e820_table {
-        if entry.entry_type() != Some(E820EntryType::RAM) || entry.addr() < min_addr {
+    for range in
+        zero_page.e820_ranges_in(E820EntryType::RAM, oak_stage0::PRE_ACCEPTED_LOW_MEMORY_END..)
+    {
+        let aligned =
+            oak_stage0::validate_acceptance_range(range, oak_stage0::PRE_ACCEPTED_LOW_MEMORY_END)
+                .expect("invalid E820 RAM range");
+        if aligned.is_empty() {
             continue;
         }
-
-        let end = entry.addr().checked_add(entry.size()).unwrap_or_else(|| {
-            panic!("invalid E820 RAM entry [{:#x}, +{:#x})", entry.addr(), entry.size())
-        });
-
-        // Defense-in-depth: refuse to accept memory that overlaps the firmware
-        // ROM window. The CF=1 panic above is the primary mitigation; this
-        // check makes the attack fail before any PSC is even issued.
-        if (entry.addr() as u64) < oak_stage0::FIRMWARE_ROM_GUARD.end
-            && (end as u64) > oak_stage0::FIRMWARE_ROM_GUARD.start
-        {
-            panic!(
-                "hypervisor-supplied E820 RAM entry [{:#x}, {:#x}) overlaps firmware ROM \
-                 window; refusing to PVALIDATE",
-                entry.addr(),
-                end
-            );
-        }
-
-        let (Ok(start), Ok(limit)) =
-            (PhysAddr::try_new(entry.addr() as u64), PhysAddr::try_new(end as u64))
-        else {
-            panic!("invalid E820 RAM physical address range [{:#x}, {:#x})", entry.addr(), end);
-        };
-        let start_address = start.align_up(Size4KiB::SIZE);
-        let limit_address = limit.align_down(Size4KiB::SIZE);
-
-        assert!(
-            start_address <= limit_address,
-            "invalid E820 RAM entry [{:#x}, {:#x})",
-            entry.addr(),
-            end
-        );
+        let start_address = aligned.start.start_address();
+        let limit_address = aligned.end.start_address();
 
         // Attempt to validate as many pages as possible using 2 MiB pages (aka
         // hugepages).
@@ -535,7 +502,8 @@ pub fn validate_memory(e820_table: &[BootE820Entry]) {
     // range) in the E820 table.
     // Unwrap() will panic if entry not found with expected start, size, and
     // type.
-    let legacy_range_entry = e820_table
+    let legacy_range_entry = zero_page
+        .e820_table()
         .iter()
         .find(|entry| {
             entry.addr() == 0xC_0000

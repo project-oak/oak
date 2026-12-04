@@ -94,7 +94,13 @@ impl<S: NotGiantPageSize + oak_tdx_guest::tdcall::TdxSize> TdAcceptPage for Phys
     }
 }
 
-pub fn accept_memory_range(start_address: PhysAddr, limit_address: PhysAddr) {
+pub fn accept_memory_range(range: PhysFrameRange<Size4KiB>) {
+    if range.is_empty() {
+        return;
+    }
+    let start_address = range.start.start_address();
+    let limit_address = range.end.start_address();
+
     // Attempt to validate as many pages as possible using 2 MiB pages (aka
     // hugepages).
     let hugepage_start = start_address.align_up(Size2MiB::SIZE);
@@ -109,11 +115,11 @@ pub fn accept_memory_range(start_address: PhysAddr, limit_address: PhysAddr) {
         let limit = core::cmp::min(hugepage_start, limit_address);
         // We know the addresses are aligned to at least 4K, so the unwraps are
         // safe.
-        let range = PhysFrame::<Size4KiB>::range(
-            PhysFrame::from_start_address(start_address).unwrap(),
+        let leading = PhysFrame::<Size4KiB>::range(
+            range.start,
             PhysFrame::from_start_address(limit).unwrap(),
         );
-        range.accept_page().unwrap();
+        leading.accept_page().unwrap();
     }
 
     // If hugepage_limit > hugepage_start, we've got some contiguous 2M chunks
@@ -121,11 +127,11 @@ pub fn accept_memory_range(start_address: PhysAddr, limit_address: PhysAddr) {
     if hugepage_limit > hugepage_start {
         // These unwraps can't fail as we've made sure that the addresses are 2
         // MiB-aligned.
-        let range = PhysFrame::<Size2MiB>::range(
+        let huge = PhysFrame::<Size2MiB>::range(
             PhysFrame::from_start_address(hugepage_start).unwrap(),
             PhysFrame::from_start_address(hugepage_limit).unwrap(),
         );
-        range.accept_page().unwrap();
+        huge.accept_page().unwrap();
     }
     // And finally, we may have some trailing 4K pages in [hugepage_limit,
     // limit_address) that we need to process.
@@ -133,10 +139,8 @@ pub fn accept_memory_range(start_address: PhysAddr, limit_address: PhysAddr) {
         let start = core::cmp::max(start_address, hugepage_limit);
         // We know the addresses are aligned to at least 4K, so the unwraps are
         // safe.
-        let range = PhysFrame::<Size4KiB>::range(
-            PhysFrame::from_start_address(start).unwrap(),
-            PhysFrame::from_start_address(limit_address).unwrap(),
-        );
-        range.accept_page().unwrap();
+        let trailing =
+            PhysFrame::<Size4KiB>::range(PhysFrame::from_start_address(start).unwrap(), range.end);
+        trailing.accept_page().unwrap();
     }
 }

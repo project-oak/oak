@@ -100,7 +100,7 @@ impl crate::Platform for Base {
 }
 
 impl super::FirmwarePlatform for Base {
-    fn initialize_platform(_e820_table: &[BootE820Entry]) {}
+    fn initialize_platform(_zero_page: &ZeroPage) {}
     type Attester = DiceAttester;
 
     fn prefill_e820_table(_: &mut [BootE820Entry]) -> Result<Option<usize>, &'static str> {

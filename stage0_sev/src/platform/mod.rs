@@ -274,7 +274,7 @@ impl Platform for Sev {
 impl FirmwarePlatform for Sev {
     type Attester = DiceAttester;
 
-    fn initialize_platform(e820_table: &[BootE820Entry]) {
+    fn initialize_platform(zero_page: &ZeroPage) {
         log::info!("Enabled SEV features: {:?}", sev_status());
 
         if sev_status().contains(SevStatus::SEV_ES_ENABLED) {
@@ -291,7 +291,7 @@ impl FirmwarePlatform for Sev {
         if sev_status().contains(SevStatus::SNP_ACTIVE) {
             dice_attestation::init_guest_message_encryptor()
                 .expect("couldn't initialize guest message encryptor");
-            accept_memory::validate_memory(e820_table)
+            accept_memory::validate_memory(zero_page)
         }
 
         // Register the AP Jump Table, if required.

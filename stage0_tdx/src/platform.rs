@@ -36,7 +36,7 @@ use x86_64::{
     PhysAddr, VirtAddr,
     structures::{
         mem_encrypt::{MemoryEncryptionConfiguration, enable_memory_encryption},
-        paging::{Page, PageSize, PhysFrame, Size4KiB},
+        paging::{Page, PhysFrame, Size4KiB},
     },
 };
 use zerocopy::IntoBytes;
@@ -125,53 +125,17 @@ fn setup_mailbox() {
     debug_print_td_mailbox();
 }
 
-fn accept_tdx_memory(e820_table: &[oak_linux_boot_params::BootE820Entry]) {
+fn accept_tdx_memory(zero_page: &oak_stage0::ZeroPage) {
     info!("starting TDX memory acceptance");
-    let min_addr = oak_stage0::PRE_ACCEPTED_LOW_MEMORY_END as usize;
 
-    // SECURITY: The stage0 firmware ROM (the BFV) is mapped just below 4 GiB
-    // and was added as MAPPED private memory by TDH.MEM.PAGE.ADD during TD
-    // build. A malicious hypervisor must not be able to make us "accept" it as
-    // RAM via the unmeasured TD HOB and hand it to the kernel.
     // TODO: b/360256588 - use TD-HoB to replace the e820_table here
-    for entry in e820_table {
-        if entry.entry_type() != Some(E820EntryType::RAM) || entry.addr() < min_addr {
-            continue;
-        }
-
-        let end = entry.addr().checked_add(entry.size()).unwrap_or_else(|| {
-            panic!("invalid E820 RAM entry [{:#x}, +{:#x})", entry.addr(), entry.size())
-        });
-        // Defense-in-depth: refuse to accept memory that overlaps the firmware
-        // ROM window. The ALREADY_ACCEPTED panic in accept_memory.rs is the
-        // primary mitigation; this check makes the attack fail before any
-        // TDCALL is issued.
-        if (entry.addr() as u64) < oak_stage0::FIRMWARE_ROM_GUARD.end
-            && (end as u64) > oak_stage0::FIRMWARE_ROM_GUARD.start
-        {
-            panic!(
-                "hypervisor-supplied E820 RAM entry [{:#x}, {:#x}) overlaps firmware ROM \
-                 window; refusing to accept",
-                entry.addr(),
-                end
-            );
-        }
-
-        let (Ok(start), Ok(limit)) =
-            (PhysAddr::try_new(entry.addr() as u64), PhysAddr::try_new(end as u64))
-        else {
-            panic!("invalid E820 RAM physical address range [{:#x}, {:#x})", entry.addr(), end);
-        };
-        let start_address = start.align_up(Size4KiB::SIZE);
-        let limit_address = limit.align_down(Size4KiB::SIZE);
-
-        assert!(
-            start_address <= limit_address,
-            "invalid E820 RAM entry [{:#x}, {:#x})",
-            entry.addr(),
-            end
-        );
-        accept_memory_range(start_address, limit_address);
+    for range in
+        zero_page.e820_ranges_in(E820EntryType::RAM, oak_stage0::PRE_ACCEPTED_LOW_MEMORY_END..)
+    {
+        let aligned =
+            oak_stage0::validate_acceptance_range(range, oak_stage0::PRE_ACCEPTED_LOW_MEMORY_END)
+                .expect("invalid E820 RAM range");
+        accept_memory_range(aligned);
     }
 
     log::info!("TDX memory acceptance complete.");
@@ -329,14 +293,14 @@ impl Platform for Tdx {
 impl FirmwarePlatform for Tdx {
     type Attester = crate::attestation::RtmrAttester;
 
-    fn initialize_platform(e820_table: &[oak_linux_boot_params::BootE820Entry]) {
+    fn initialize_platform(zero_page: &oak_stage0::ZeroPage) {
         // logger is initialized starting from here
         info!("initialize platform");
-        info!("{:?}", e820_table);
+        info!("{:?}", zero_page.e820_table());
 
         setup_mailbox();
-        accept_tdx_memory(e820_table);
-        handle_legacy_memory(e820_table);
+        accept_tdx_memory(zero_page);
+        handle_legacy_memory(zero_page.e820_table());
 
         info!("initialize platform completed");
     }

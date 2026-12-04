@@ -76,7 +76,9 @@ pub use acpi::{
 pub use apic::Lapic;
 pub use hal::{FirmwarePlatform, Platform};
 pub use pic::disable_pic8259;
-pub use zero_page::{FIRMWARE_ROM_GUARD, ZeroPage};
+pub use zero_page::{
+    AcceptanceRangeError, FIRMWARE_ROM_GUARD, ZeroPage, validate_acceptance_range,
+};
 
 /// End of conventional low memory (`640 KiB`, immediately below the VGA hole)
 /// already accepted before `rust64_start` runs: in 32-bit boot assembly on
@@ -170,7 +172,7 @@ pub fn rust64_start<P: hal::Platform + hal::FirmwarePlatform>() -> ! {
 
     zero_page.fill_e820_table::<P>(&mut fwcfg);
 
-    P::initialize_platform(zero_page.e820_table());
+    P::initialize_platform(&zero_page);
 
     /* Set up the machine according to the 64-bit Linux boot protocol.
      * See https://www.kernel.org/doc/html/latest/x86/boot.html#id1 for the particular requirements.

@@ -84,7 +84,7 @@ pub trait FirmwarePlatform {
     ///
     /// This does mean you do not have access to the heap allocator
     /// (BOOT_ALLOCATOR will still work).
-    fn initialize_platform(e820_table: &[BootE820Entry]);
+    fn initialize_platform(zero_page: &ZeroPage);
 
     /// Prefills the E820 table from a platform-specific source (such as the
     /// TDX HOB list), returning `Ok(Some(num_entries))` when populated or
