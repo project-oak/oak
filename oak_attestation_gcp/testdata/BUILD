@@ -101,6 +101,29 @@ jwt_token(
     signing_key = ":signing_private_key",
 )
 
+# A signing key and cert issued by the signing cert, which is an end entity
+# cert rather than a CA.
+rsa_key_pair(name = "forged_signing")
+
+x509_cert(
+    name = "forged_signing_cert",
+    ca_cert = ":signing_cert",
+    ca_key = ":signing_private_key",
+    days = 365,
+    faketime = "2025-01-01 00:00:00 UTC",
+    signing_key = ":forged_signing_private_key",
+    subject = "/CN=Forged Signer",
+)
+
+# A token whose chain uses the non-CA signing cert as an issuer.
+jwt_token(
+    name = "non_ca_issuer_token",
+    claims = ":claims.json",
+    root_ca_cert = ":signing_cert",
+    signing_cert = ":forged_signing_cert",
+    signing_key = ":forged_signing_private_key",
+)
+
 # A key pair for signing endorsements.
 ecdsa_p256_key_pair(name = "developer_key")
 
