@@ -13,7 +13,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use alloc::boxed::Box;
 use core::{
     pin::Pin,
     sync::atomic::{AtomicUsize, Ordering},
@@ -33,13 +32,13 @@ use oak_stage0::paging::{
     PageTable,
     page_table_level::{Leaf, PD, PT},
 };
+use spinning_top::{Spinlock, guard::SpinlockGuard};
 use x86_64::{
     PhysAddr, VirtAddr,
     instructions::tlb,
     structures::paging::{
-        Page, PageSize, PageTableFlags, PhysFrame, Size1GiB, Size2MiB, Size4KiB,
-        frame::PhysFrameRange,
-        page::{AddressNotAligned, NotGiantPageSize},
+        Page, PageSize, PageTableFlags, PageTableIndex, PhysFrame, Size2MiB, Size4KiB,
+        frame::PhysFrameRange, page::NotGiantPageSize,
     },
 };
 use zeroize::Zeroize;
@@ -94,26 +93,10 @@ impl<S: PageSize + ValidatablePageSize> Validate<S> for Page<S> {
     }
 }
 
-/// Container for a page of virtual memory, and the page table that controls the
-/// mappings for that page.
-struct MappedPage<L: Leaf> {
-    pub page: Page<L::Size>,
-    pub page_table: Pin<Box<PageTable<L>, &'static oak_stage0::BootAllocator>>,
-}
-
-impl<L: Leaf + Unpin> MappedPage<L> {
-    pub fn new(vaddr: VirtAddr) -> Result<Self, AddressNotAligned> {
-        let mapped_page = Self {
-            page: Page::from_start_address(vaddr)?,
-            page_table: Pin::new(Box::new_in(PageTable::new(), &oak_stage0::BOOT_ALLOC)),
-        };
-        Ok(mapped_page)
-    }
-}
-
 fn pvalidate_range<S: NotGiantPageSize + ValidatablePageSize, L: Leaf, F>(
     range: &PhysFrameRange<S>,
-    memory: &mut MappedPage<L>,
+    base_page: Page<S>,
+    page_table: &mut PageTable<L>,
     flags: PageTableFlags,
     success_counter: &AtomicUsize,
     mut f: F,
@@ -126,8 +109,7 @@ where
 
     // A page table consists of 512 entries; let's figure out what the pages
     // would be.
-    let start = Page::from_start_address(memory.page.start_address()).unwrap();
-    let pages = Page::<S>::range(start, start + 512);
+    let pages = Page::<S>::range(base_page, base_page + 512);
 
     // We have 512 entries to play with, but the frame range can contain many
     // more entries than that. Thus, we need to iterate over the range in chunks
@@ -135,11 +117,9 @@ where
     // directory itself, and for each entry, fetch the next entry in the range.
     // If we've covered everything, `range.next()` will return `None`, and
     // the count will be zero once we've covered everything.
-    memory.page_table.set(PageTable::new());
+    page_table.zero();
 
-    // Safety: the call to `get_unchecked_mut` is safe as we will _not_ move the
-    // value out of `Pin`.
-    while unsafe { memory.page_table.as_mut().get_unchecked_mut() }
+    while page_table
         .iter_mut()
         .filter_map(|entry| range.next().map(|frame| (entry, frame)))
         .map(|(entry, frame)| {
@@ -156,8 +136,7 @@ where
         // thus have something to validate.
         tlb::flush_all();
 
-        if let Some(err) = memory
-            .page_table
+        if let Some(err) = page_table
             .iter()
             .zip(pages)
             .filter(|(entry, _)| !entry.is_unused())
@@ -169,7 +148,7 @@ where
         }
 
         // Clear out the page table, ready for the next iteration.
-        memory.page_table.set(PageTable::new());
+        page_table.zero();
     }
 
     Ok(())
@@ -195,91 +174,34 @@ mod counters {
     pub static PSC_RETRIES: AtomicUsize = AtomicUsize::new(0);
 }
 
-trait Validatable4KiB {
-    /// Validate a region of memory using 4 KiB pages.
-    ///
-    /// Args:
-    ///   pt: pointer to the page table we can mutate to map 4 KiB pages to
-    ///       memory
-    fn pvalidate(&self, pt: &mut MappedPage<PT>) -> Result<(), InstructionError>;
-}
-
-impl Validatable4KiB for PhysFrameRange<Size4KiB> {
-    fn pvalidate(&self, pt: &mut MappedPage<PT>) -> Result<(), InstructionError> {
-        pvalidate_range(self, pt, PageTableFlags::empty(), &counters::VALIDATED_4K, |addr, err| {
-            match err {
-                InstructionError::ValidationStatusNotUpdated => {
-                    // SECURITY: CF=1 during first-touch acceptance means the
-                    // RMP entry for this GPA was already Validated=1. Under SNP
-                    // this indicates a double-validation / page-aliasing attack
-                    // by the hypervisor (the hypervisor can RMPUPDATE a second
-                    // SPA to the same GPA and have us PVALIDATE it). AMD 56421
-                    // and the Linux/OVMF reference implementations require this
-                    // to be fatal.
-                    panic!(
-                        "PVALIDATE CF=1 (double-validation) at GPA {:#x}; possible \
-                         hypervisor page-aliasing attack",
-                        addr.as_u64()
-                    );
-                }
-                other => Err(other),
+fn pvalidate_4k_frames(
+    range: &PhysFrameRange<Size4KiB>,
+    pt: &mut PageTable<PT>,
+) -> Result<(), InstructionError> {
+    pvalidate_range(
+        range,
+        VALIDATION_4K_PAGE,
+        pt,
+        PageTableFlags::empty(),
+        &counters::VALIDATED_4K,
+        |addr, err| match err {
+            InstructionError::ValidationStatusNotUpdated => {
+                // SECURITY: CF=1 during first-touch acceptance means the
+                // RMP entry for this GPA was already Validated=1. Under SNP
+                // this indicates a double-validation / page-aliasing attack
+                // by the hypervisor (the hypervisor can RMPUPDATE a second
+                // SPA to the same GPA and have us PVALIDATE it). AMD 56421
+                // and the Linux/OVMF reference implementations require this
+                // to be fatal.
+                panic!(
+                    "PVALIDATE CF=1 (double-validation) at GPA {:#x}; possible \
+                     hypervisor page-aliasing attack",
+                    addr.as_u64()
+                );
             }
-        })
-    }
-}
-
-trait Validatable2MiB {
-    /// Validate a region of memory using 2 MiB pages, falling back to 4 KiB if
-    /// necessary.
-    ///
-    /// Args:
-    ///   pd: pointer to the page directory we can mutate to map 2 MiB pages to
-    /// memory   pt: pointer to the page table we can mutate to map 4 KiB
-    /// pages to memory   encrypted: value of the encrypted bit in the page
-    /// table
-    fn pvalidate(
-        &self,
-        pd: &mut MappedPage<PD>,
-        pt: &mut MappedPage<PT>,
-    ) -> Result<(), InstructionError>;
-}
-
-impl Validatable2MiB for PhysFrameRange<Size2MiB> {
-    fn pvalidate(
-        &self,
-        pd: &mut MappedPage<PD>,
-        pt: &mut MappedPage<PT>,
-    ) -> Result<(), InstructionError> {
-        pvalidate_range(
-            self,
-            pd,
-            PageTableFlags::HUGE_PAGE,
-            &counters::VALIDATED_2M,
-            |addr, err| match err {
-                InstructionError::FailSizeMismatch => {
-                    // 2MiB is no go, fail back to 4KiB pages.
-                    counters::ERROR_FAIL_SIZE_MISMATCH.fetch_add(1, Ordering::SeqCst);
-                    // This will not panic as every address that is 2
-                    // MiB-aligned is by definition also 4 KiB-aligned.
-                    let start = PhysFrame::<Size4KiB>::from_start_address(addr).unwrap();
-                    let range = PhysFrame::range(start, start + 512);
-                    range.pvalidate(pt)
-                }
-                InstructionError::ValidationStatusNotUpdated => {
-                    // SECURITY: CF=1 during first-touch acceptance indicates a
-                    // double-validation / page-aliasing attack by the
-                    // hypervisor. See the 4 KiB path above for details. This
-                    // must be fatal.
-                    panic!(
-                        "PVALIDATE CF=1 (double-validation) at GPA {:#x}; possible \
-                         hypervisor page-aliasing attack",
-                        addr.as_u64()
-                    );
-                }
-                other => Err(other),
-            },
-        )
-    }
+            other => Err(other),
+        },
+    )
 }
 
 /// Number of `Interrupted` retries between periodic progress log messages.
@@ -355,38 +277,136 @@ impl<S: NotGiantPageSize> PageStateChange for PhysFrameRange<S> {
     }
 }
 
+/// Virtual pages temporarily used as the base of SEV-SNP `PVALIDATE` mappings:
+/// `[1 GiB, 2 GiB)` for 2 MiB pages (`PDPT[1]`) and `[2 MiB, 4 MiB)` for 4 KiB
+/// pages (`PD_0[1]`).
+const VALIDATION_2M_PAGE: Page<Size2MiB> = Page::from_page_table_indices_2mib(
+    PageTableIndex::new(0),
+    PageTableIndex::new(1),
+    PageTableIndex::new(0),
+);
+const VALIDATION_4K_PAGE: Page<Size4KiB> = Page::from_page_table_indices(
+    PageTableIndex::new(0),
+    PageTableIndex::new(0),
+    PageTableIndex::new(1),
+    PageTableIndex::new(0),
+);
+
+/// Singleton storage for the temporary SEV-SNP `PVALIDATE` page tables.
+static VALIDATION_PAGE_TABLES: Spinlock<ValidationPageTables> =
+    Spinlock::new(ValidationPageTables::new());
+
+/// Temporary page tables used to map physical frames during SEV-SNP
+/// `PVALIDATE`.
+struct ValidationPageTables {
+    pd_2m: PageTable<PD>,
+    pt_4k: PageTable<PT>,
+}
+
+impl ValidationPageTables {
+    const fn new() -> Self {
+        Self { pd_2m: PageTable::new(), pt_4k: PageTable::new() }
+    }
+
+    /// Mounts the singleton validation page tables into `PAGE_TABLE_REFS` and
+    /// returns an RAII guard that unmounts them and flushes the TLB on drop.
+    fn mount() -> MountedValidationPageTables {
+        let tables =
+            VALIDATION_PAGE_TABLES.try_lock().expect("validation page tables already mounted");
+        let pdpt_idx = VALIDATION_2M_PAGE.p3_index();
+        let pd0_idx = VALIDATION_4K_PAGE.p2_index();
+
+        let mut page_tables = oak_stage0::paging::PAGE_TABLE_REFS.get().unwrap().lock();
+        assert!(
+            !page_tables.pdpt[pdpt_idx].flags().contains(PageTableFlags::PRESENT),
+            "PDPT[{}] is in use",
+            u16::from(pdpt_idx),
+        );
+        assert!(
+            !page_tables.pd_0[pd0_idx].flags().contains(PageTableFlags::PRESENT),
+            "PD_0[{}] is in use",
+            u16::from(pd0_idx),
+        );
+
+        page_tables.pdpt[pdpt_idx].set_lower_level_table::<Sev>(
+            Pin::new(&tables.pd_2m),
+            PageTableFlags::PRESENT | PageTableFlags::NO_EXECUTE,
+        );
+        page_tables.pd_0[pd0_idx].set_lower_level_table::<Sev>(
+            Pin::new(&tables.pt_4k),
+            PageTableFlags::PRESENT | PageTableFlags::NO_EXECUTE,
+        );
+
+        MountedValidationPageTables { tables }
+    }
+}
+
+/// RAII guard that keeps the temporary validation page tables mounted in
+/// `PAGE_TABLE_REFS` and unmounts + flushes the TLB on drop.
+struct MountedValidationPageTables {
+    tables: SpinlockGuard<'static, ValidationPageTables>,
+}
+
+impl MountedValidationPageTables {
+    /// Validates a region of memory using 4 KiB pages.
+    fn pvalidate_4k(&mut self, range: &PhysFrameRange<Size4KiB>) -> Result<(), InstructionError> {
+        pvalidate_4k_frames(range, &mut self.tables.pt_4k)
+    }
+
+    /// Validates a region of memory using 2 MiB pages, falling back to 4 KiB if
+    /// necessary.
+    fn pvalidate_2m(&mut self, range: &PhysFrameRange<Size2MiB>) -> Result<(), InstructionError> {
+        let tables = &mut *self.tables;
+        pvalidate_range(
+            range,
+            VALIDATION_2M_PAGE,
+            &mut tables.pd_2m,
+            PageTableFlags::HUGE_PAGE,
+            &counters::VALIDATED_2M,
+            |addr, err| match err {
+                InstructionError::FailSizeMismatch => {
+                    // 2MiB is no go, fail back to 4KiB pages.
+                    counters::ERROR_FAIL_SIZE_MISMATCH.fetch_add(1, Ordering::SeqCst);
+                    // This will not panic as every address that is 2
+                    // MiB-aligned is by definition also 4 KiB-aligned.
+                    let start = PhysFrame::<Size4KiB>::from_start_address(addr).unwrap();
+                    let range = PhysFrame::range(start, start + 512);
+                    pvalidate_4k_frames(&range, &mut tables.pt_4k)
+                }
+                InstructionError::ValidationStatusNotUpdated => {
+                    // SECURITY: CF=1 during first-touch acceptance indicates a
+                    // double-validation / page-aliasing attack by the
+                    // hypervisor. See the 4 KiB path above for details. This
+                    // must be fatal.
+                    panic!(
+                        "PVALIDATE CF=1 (double-validation) at GPA {:#x}; possible \
+                         hypervisor page-aliasing attack",
+                        addr.as_u64()
+                    );
+                }
+                other => Err(other),
+            },
+        )
+    }
+}
+
+impl Drop for MountedValidationPageTables {
+    fn drop(&mut self) {
+        let mut page_tables = oak_stage0::paging::PAGE_TABLE_REFS.get().unwrap().lock();
+        page_tables.pd_0[VALIDATION_4K_PAGE.p2_index()].set_unused();
+        page_tables.pdpt[VALIDATION_2M_PAGE.p3_index()].set_unused();
+        tlb::flush_all();
+        self.tables.pt_4k.zero();
+        self.tables.pd_2m.zero();
+    }
+}
+
 /// Calls `PVALIDATE` on all memory ranges specified in the E820 table with type
 /// `RAM`.
 pub fn validate_memory(e820_table: &[BootE820Entry]) {
     log::info!("starting SEV-SNP memory validation");
 
-    let mut page_tables = oak_stage0::paging::PAGE_TABLE_REFS.get().unwrap().lock();
-
-    // Page directory, for validation with 2 MiB pages.
-    let mut validation_pd = MappedPage::new(VirtAddr::new(Size1GiB::SIZE)).unwrap();
-    // For virtual address space, we currently shouldn't have anything at the
-    // second gigabyte, so we can map the page to virtual address [1 GiB..2
-    // GiB).
-    if page_tables.pdpt[1].flags().contains(PageTableFlags::PRESENT) {
-        panic!("PDPT[1] is in use");
-    }
-    page_tables.pdpt[1].set_lower_level_table::<Sev>(
-        validation_pd.page_table.as_ref(),
-        PageTableFlags::PRESENT | PageTableFlags::NO_EXECUTE,
-    );
-
-    // Page table, for validation with 4 KiB pages.
-    let mut validation_pt = MappedPage::new(VirtAddr::new(Size2MiB::SIZE)).unwrap();
-    // Find a location for our (temporary) page table. The initial page tables
-    // map [0..2MiB), so it should be safe to put our temporary mappings at
-    // [2..4MiB).
-    if page_tables.pd_0[1].flags().contains(PageTableFlags::PRESENT) {
-        panic!("PD_0[1] is in use");
-    }
-    page_tables.pd_0[1].set_lower_level_table::<Sev>(
-        validation_pt.page_table.as_ref(),
-        PageTableFlags::PRESENT | PageTableFlags::NO_EXECUTE,
-    );
+    let mut mounted = ValidationPageTables::mount();
 
     // We already pvalidated the memory in the first 640KiB of RAM in the boot
     // assembly code. We avoid redoing this as calling pvalidate again on these
@@ -456,7 +476,7 @@ pub fn validate_memory(e820_table: &[BootE820Entry]) {
                 PhysFrame::from_start_address(limit).unwrap(),
             );
             range.page_state_change(MsrPageAssignment::Private);
-            range.pvalidate(&mut validation_pt).expect("failed to validate memory");
+            mounted.pvalidate_4k(&range).expect("failed to validate memory");
         }
 
         // If hugepage_limit > hugepage_start, we've got some contiguous 2M
@@ -469,9 +489,7 @@ pub fn validate_memory(e820_table: &[BootE820Entry]) {
                 PhysFrame::from_start_address(hugepage_limit).unwrap(),
             );
             range.page_state_change(MsrPageAssignment::Private);
-            range
-                .pvalidate(&mut validation_pd, &mut validation_pt)
-                .expect("failed to validate memory");
+            mounted.pvalidate_2m(&range).expect("failed to validate memory");
         }
 
         // And finally, we may have some trailing 4K pages in [hugepage_limit,
@@ -485,7 +503,7 @@ pub fn validate_memory(e820_table: &[BootE820Entry]) {
                 PhysFrame::from_start_address(limit_address).unwrap(),
             );
             range.page_state_change(MsrPageAssignment::Private);
-            range.pvalidate(&mut validation_pt).expect("failed to validate memory");
+            mounted.pvalidate_4k(&range).expect("failed to validate memory");
         }
     }
 
@@ -513,7 +531,8 @@ pub fn validate_memory(e820_table: &[BootE820Entry]) {
         ))
         .unwrap(),
     );
-    range.pvalidate(&mut validation_pt).expect("failed to validate legacy memory");
+    mounted.pvalidate_4k(&range).expect("failed to validate legacy memory");
+    drop(mounted);
 
     // Safety: the E820 table indicates that this is the correct memory segment.
     let legacy_range_bytes = unsafe {
@@ -525,9 +544,6 @@ pub fn validate_memory(e820_table: &[BootE820Entry]) {
     // Zeroize the legacy range bytes to avoid legacy code reading garbage.
     legacy_range_bytes.zeroize();
 
-    page_tables.pd_0[1].set_unused();
-    page_tables.pdpt[1].set_unused();
-    tlb::flush_all();
     log::info!("SEV-SNP memory validation complete.");
     log::info!("  Validated using 2 MiB pages: {}", counters::VALIDATED_2M.load(Ordering::SeqCst));
     log::info!("  Validated using 4 KiB pages: {}", counters::VALIDATED_4K.load(Ordering::SeqCst));
