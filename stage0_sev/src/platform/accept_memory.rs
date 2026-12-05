@@ -320,10 +320,18 @@ impl ValidationPageTables {
             VALIDATION_PAGE_TABLES.try_lock().expect("validation page tables already mounted");
         let pdpt_2m_idx = VALIDATION_2M_PAGE.p3_index();
         let pdpt_4k_idx = VALIDATION_4K_PAGE.p3_index();
-        tables.pd_for_4k[VALIDATION_4K_PAGE.p2_index()].set_lower_level_table::<Sev>(
-            Pin::new(&tables.pt_4k),
-            PageTableFlags::PRESENT | PageTableFlags::NO_EXECUTE,
-        );
+        // SAFETY: `VALIDATION_PAGE_TABLES` is a `static` in identity-mapped
+        // `.bss`, and nothing in this module takes `&mut ValidationPageTables`
+        // via `SpinlockGuard::deref_mut` (all mutations go through
+        // `&self`/`UnsafeCell`), so `pt_4k` is never moved or dropped.
+        // `MountedValidationPageTables::drop` unmounts `PDPT[2]` and flushes
+        // the TLB before releasing the spinlock.
+        unsafe {
+            tables.pd_for_4k[VALIDATION_4K_PAGE.p2_index()].set_lower_level_table::<Sev>(
+                Pin::new_unchecked(&tables.pt_4k),
+                PageTableFlags::PRESENT | PageTableFlags::NO_EXECUTE,
+            );
+        }
 
         let page_tables = oak_stage0::paging::PAGE_TABLE_REFS.get().unwrap().lock();
         assert!(
@@ -337,14 +345,22 @@ impl ValidationPageTables {
             u16::from(pdpt_4k_idx),
         );
 
-        page_tables.pdpt()[pdpt_2m_idx].set_lower_level_table::<Sev>(
-            Pin::new(&tables.pd_2m),
-            PageTableFlags::PRESENT | PageTableFlags::NO_EXECUTE,
-        );
-        page_tables.pdpt()[pdpt_4k_idx].set_lower_level_table::<Sev>(
-            Pin::new(&tables.pd_for_4k),
-            PageTableFlags::PRESENT | PageTableFlags::NO_EXECUTE,
-        );
+        // SAFETY: `tables.pd_2m` and `tables.pd_for_4k` live in the identity-
+        // mapped static `VALIDATION_PAGE_TABLES` and are never moved (nothing
+        // takes `&mut ValidationPageTables` via `SpinlockGuard::deref_mut`; all
+        // mutations go through `&self`/`UnsafeCell`), remaining alive at their
+        // fixed addresses until `MountedValidationPageTables::drop` clears
+        // these `PDPT` entries and flushes the TLB.
+        unsafe {
+            page_tables.pdpt()[pdpt_2m_idx].set_lower_level_table::<Sev>(
+                Pin::new_unchecked(&tables.pd_2m),
+                PageTableFlags::PRESENT | PageTableFlags::NO_EXECUTE,
+            );
+            page_tables.pdpt()[pdpt_4k_idx].set_lower_level_table::<Sev>(
+                Pin::new_unchecked(&tables.pd_for_4k),
+                PageTableFlags::PRESENT | PageTableFlags::NO_EXECUTE,
+            );
+        }
 
         MountedValidationPageTables { tables }
     }

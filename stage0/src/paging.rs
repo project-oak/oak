@@ -16,7 +16,12 @@
 
 use alloc::boxed::Box;
 use core::{
-    cell::UnsafeCell, ffi::c_void, marker::PhantomData, ops::Index, pin::Pin, ptr::addr_of,
+    cell::UnsafeCell,
+    ffi::c_void,
+    marker::{PhantomData, PhantomPinned},
+    ops::Index,
+    pin::Pin,
+    ptr::addr_of,
 };
 
 use oak_core::sync::OnceCell;
@@ -30,7 +35,7 @@ use x86_64::{
     },
 };
 
-use crate::{BOOT_ALLOC, BootAllocator, Platform, hal::PageAssignment};
+use crate::{BOOT_ALLOC, Platform, hal::PageAssignment};
 
 unsafe extern "C" {
     #[link_name = "stack_guard_start"]
@@ -70,14 +75,14 @@ pub struct PageTableRefs {
 
     /// The page table covering virtual memory range 0..2MiB where we want 4KiB
     /// pages.
-    pt_0: Pin<Box<PageTable<page_table_level::PT>, &'static BootAllocator>>,
+    pt_0: Pin<&'static PageTable<page_table_level::PT>>,
 }
 
 // SAFETY: `PageTableRefs` is only constructed once in `init_page_table_refs`
-// with exclusive Rust ownership of `PML4`, `PDPT`, `PD_0`, and `PD_3`, and
-// `PageTable<L>` is `Send`. Because all fields are private and getters tie the
-// returned `Pin<&PageTable<L>>` lifetime to `&self`, references cannot escape
-// the surrounding `Spinlock`.
+// with exclusive Rust ownership of `PML4`, `PDPT`, `PD_0`, `PD_3`, and the
+// leaked `pt_0` allocation, and `PageTable<L>` is `Send`. Because all fields
+// are private and getters tie the returned `Pin<&PageTable<L>>` lifetime to
+// `&self`, references cannot escape the surrounding `Spinlock`.
 unsafe impl Send for PageTableRefs {}
 
 impl PageTableRefs {
@@ -174,10 +179,12 @@ const ENTRY_COUNT: usize = 512;
 ///
 /// Entries are backed by `UnsafeCell` and accessed via volatile operations so
 /// active page tables mounted in `CR3` are never aliased through `&mut`
-/// (`noalias`).
+/// (`noalias`). `PhantomPinned` makes the table `!Unpin` so `Pin` enforces
+/// address stability and its drop guarantee.
 #[repr(C, align(4096))]
 pub struct PageTable<PageTableLevel> {
     entries: [PageTableEntry<PageTableLevel>; ENTRY_COUNT],
+    _pinned: PhantomPinned,
 }
 
 static_assertions::assert_eq_size!(PageTable<page_table_level::PT>, [u8; Size4KiB::SIZE as usize]);
@@ -188,7 +195,7 @@ static_assertions::const_assert_eq!(
 
 impl<L: PageTableLevel> PageTable<L> {
     pub const fn new() -> Self {
-        Self { entries: [const { PageTableEntry::new() }; ENTRY_COUNT] }
+        Self { entries: [const { PageTableEntry::new() }; ENTRY_COUNT], _pinned: PhantomPinned }
     }
 
     pub fn zero(&self) {
@@ -242,7 +249,13 @@ where
     ///
     /// Encryption bit is never set, as this is not required for neither SEV nor
     /// TDX.
-    pub fn set_lower_level_table<P: Platform>(
+    ///
+    /// # Safety
+    ///
+    /// `pt` must be identity-mapped (virtual address equals physical address)
+    /// and must remain alive at its pinned address until this entry is cleared
+    /// and the TLB is flushed.
+    pub unsafe fn set_lower_level_table<P: Platform>(
         &self,
         pt: Pin<&PageTable<Ln>>,
         flags: PageTableFlags,
@@ -367,8 +380,11 @@ pub fn init_page_table_refs<P: Platform>() {
     // Set up a new page table that maps the first 2MiB as 4KiB pages (except
     // for the lower 4KiB), so that we can share individual 4KiB pages with the
     // hypervisor as needed. We are using an identity mapping between virtual
-    // and physical addresses.
-    let pt_0 = Pin::new(Box::new_in(PageTable::new(), &BOOT_ALLOC));
+    // and physical addresses. Leak immediately into a pinned `'static` shared
+    // reference so no `Box` (`Unique`/`noalias`) exists once `PD_0[0]`
+    // references `pt_0`.
+    let pt_0 = Pin::static_ref(Box::leak(Box::new_in(PageTable::new(), &BOOT_ALLOC)));
+    let page_tables = PageTableRefs { pml4, pdpt, pd_0, pd_3, pt_0 };
     // Index of the 4KiB stack guard page within the first 2MiB.
     let stack_guard_index =
         (core::ptr::addr_of!(STACK_GUARD_START) as u64 / Size4KiB::SIZE) as usize;
@@ -376,7 +392,7 @@ pub fn init_page_table_refs<P: Platform>() {
     // We leave [0,4K) unmapped to make sure null pointer dereferences crash
     // with a page fault, and the stack guard page unmapped to catch stack
     // overflows.
-    pt_0.iter().enumerate().skip(1).for_each(|(i, entry)| {
+    page_tables.pt_0().iter().enumerate().skip(1).for_each(|(i, entry)| {
         if i == stack_guard_index {
             return;
         }
@@ -387,12 +403,15 @@ pub fn init_page_table_refs<P: Platform>() {
         );
     });
 
-    let page_tables = PageTableRefs { pml4, pdpt, pd_0, pd_3, pt_0 };
-    // Let the first entry of PD_0 point to pt_0:
-    page_tables.pd_0()[0].set_lower_level_table::<P>(
-        page_tables.pt_0(),
-        PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE,
-    );
+    // Let the first entry of PD_0 point to pt_0.
+    // SAFETY: `pt_0` is leaked in identity-mapped `BOOT_ALLOC` memory and is
+    // never moved or deallocated.
+    unsafe {
+        page_tables.pd_0()[0].set_lower_level_table::<P>(
+            page_tables.pt_0(),
+            PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE,
+        );
+    }
 
     if PAGE_TABLE_REFS.set(Spinlock::new(page_tables)).is_err() {
         panic!("page table wrapper already initialized");
