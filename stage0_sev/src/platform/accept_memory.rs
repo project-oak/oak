@@ -96,7 +96,7 @@ impl<S: PageSize + ValidatablePageSize> Validate<S> for Page<S> {
 fn pvalidate_range<S: NotGiantPageSize + ValidatablePageSize, L: Leaf, F>(
     range: &PhysFrameRange<S>,
     base_page: Page<S>,
-    page_table: &mut PageTable<L>,
+    page_table: &PageTable<L>,
     flags: PageTableFlags,
     success_counter: &AtomicUsize,
     mut f: F,
@@ -113,14 +113,14 @@ where
 
     // We have 512 entries to play with, but the frame range can contain many
     // more entries than that. Thus, we need to iterate over the range in chunks
-    // of 512; the easiest way to do it is to iterate (mutably) over the page
-    // directory itself, and for each entry, fetch the next entry in the range.
-    // If we've covered everything, `range.next()` will return `None`, and
-    // the count will be zero once we've covered everything.
+    // of 512; the easiest way to do it is to iterate over the page directory
+    // itself, and for each entry, fetch the next entry in the range. If we've
+    // covered everything, `range.next()` will return `None`, and the count
+    // will be zero once we've covered everything.
     page_table.zero();
 
     while page_table
-        .iter_mut()
+        .iter()
         .filter_map(|entry| range.next().map(|frame| (entry, frame)))
         .map(|(entry, frame)| {
             entry.set_address::<Sev>(
@@ -176,7 +176,7 @@ mod counters {
 
 fn pvalidate_4k_frames(
     range: &PhysFrameRange<Size4KiB>,
-    pt: &mut PageTable<PT>,
+    pt: &PageTable<PT>,
 ) -> Result<(), InstructionError> {
     pvalidate_range(
         range,
@@ -316,35 +316,32 @@ impl ValidationPageTables {
     /// Mounts the singleton validation page tables into `PAGE_TABLE_REFS` and
     /// returns an RAII guard that unmounts them and flushes the TLB on drop.
     fn mount() -> MountedValidationPageTables {
-        let mut tables =
+        let tables =
             VALIDATION_PAGE_TABLES.try_lock().expect("validation page tables already mounted");
         let pdpt_2m_idx = VALIDATION_2M_PAGE.p3_index();
         let pdpt_4k_idx = VALIDATION_4K_PAGE.p3_index();
-        {
-            let t = &mut *tables;
-            t.pd_for_4k[VALIDATION_4K_PAGE.p2_index()].set_lower_level_table::<Sev>(
-                Pin::new(&t.pt_4k),
-                PageTableFlags::PRESENT | PageTableFlags::NO_EXECUTE,
-            );
-        }
+        tables.pd_for_4k[VALIDATION_4K_PAGE.p2_index()].set_lower_level_table::<Sev>(
+            Pin::new(&tables.pt_4k),
+            PageTableFlags::PRESENT | PageTableFlags::NO_EXECUTE,
+        );
 
-        let mut page_tables = oak_stage0::paging::PAGE_TABLE_REFS.get().unwrap().lock();
+        let page_tables = oak_stage0::paging::PAGE_TABLE_REFS.get().unwrap().lock();
         assert!(
-            !page_tables.pdpt[pdpt_2m_idx].flags().contains(PageTableFlags::PRESENT),
+            !page_tables.pdpt()[pdpt_2m_idx].flags().contains(PageTableFlags::PRESENT),
             "PDPT[{}] is in use",
             u16::from(pdpt_2m_idx),
         );
         assert!(
-            !page_tables.pdpt[pdpt_4k_idx].flags().contains(PageTableFlags::PRESENT),
+            !page_tables.pdpt()[pdpt_4k_idx].flags().contains(PageTableFlags::PRESENT),
             "PDPT[{}] is in use",
             u16::from(pdpt_4k_idx),
         );
 
-        page_tables.pdpt[pdpt_2m_idx].set_lower_level_table::<Sev>(
+        page_tables.pdpt()[pdpt_2m_idx].set_lower_level_table::<Sev>(
             Pin::new(&tables.pd_2m),
             PageTableFlags::PRESENT | PageTableFlags::NO_EXECUTE,
         );
-        page_tables.pdpt[pdpt_4k_idx].set_lower_level_table::<Sev>(
+        page_tables.pdpt()[pdpt_4k_idx].set_lower_level_table::<Sev>(
             Pin::new(&tables.pd_for_4k),
             PageTableFlags::PRESENT | PageTableFlags::NO_EXECUTE,
         );
@@ -362,17 +359,16 @@ struct MountedValidationPageTables {
 impl MountedValidationPageTables {
     /// Validates a region of memory using 4 KiB pages.
     fn pvalidate_4k(&mut self, range: &PhysFrameRange<Size4KiB>) -> Result<(), InstructionError> {
-        pvalidate_4k_frames(range, &mut self.tables.pt_4k)
+        pvalidate_4k_frames(range, &self.tables.pt_4k)
     }
 
     /// Validates a region of memory using 2 MiB pages, falling back to 4 KiB if
     /// necessary.
     fn pvalidate_2m(&mut self, range: &PhysFrameRange<Size2MiB>) -> Result<(), InstructionError> {
-        let tables = &mut *self.tables;
         pvalidate_range(
             range,
             VALIDATION_2M_PAGE,
-            &mut tables.pd_2m,
+            &self.tables.pd_2m,
             PageTableFlags::HUGE_PAGE,
             &counters::VALIDATED_2M,
             |addr, err| match err {
@@ -383,7 +379,7 @@ impl MountedValidationPageTables {
                     // MiB-aligned is by definition also 4 KiB-aligned.
                     let start = PhysFrame::<Size4KiB>::from_start_address(addr).unwrap();
                     let range = PhysFrame::range(start, start + 512);
-                    pvalidate_4k_frames(&range, &mut tables.pt_4k)
+                    pvalidate_4k_frames(&range, &self.tables.pt_4k)
                 }
                 InstructionError::ValidationStatusNotUpdated => {
                     // SECURITY: CF=1 during first-touch acceptance indicates a
@@ -404,9 +400,9 @@ impl MountedValidationPageTables {
 
 impl Drop for MountedValidationPageTables {
     fn drop(&mut self) {
-        let mut page_tables = oak_stage0::paging::PAGE_TABLE_REFS.get().unwrap().lock();
-        page_tables.pdpt[VALIDATION_2M_PAGE.p3_index()].set_unused();
-        page_tables.pdpt[VALIDATION_4K_PAGE.p3_index()].set_unused();
+        let page_tables = oak_stage0::paging::PAGE_TABLE_REFS.get().unwrap().lock();
+        page_tables.pdpt()[VALIDATION_2M_PAGE.p3_index()].set_unused();
+        page_tables.pdpt()[VALIDATION_4K_PAGE.p3_index()].set_unused();
         tlb::flush_all();
         self.tables.pt_4k.zero();
         self.tables.pd_2m.zero();

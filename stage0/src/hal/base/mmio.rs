@@ -25,13 +25,13 @@ use x86_64::{
 };
 
 use super::Base;
-use crate::paging::{PAGE_TABLE_REFS, PageTableEntry, page_table_level::PT};
+use crate::paging::{PAGE_TABLE_REFS, SavedPageTableEntry};
 
 pub struct Mmio {
     pub base_address: PhysAddr,
     pub layout: Layout,
     mmio_memory: VirtAddr,
-    old_pte: PageTableEntry<PT>,
+    old_pte: SavedPageTableEntry,
 }
 
 impl Mmio {
@@ -53,9 +53,9 @@ impl Mmio {
         if mmio_memory.as_u64() > Size2MiB::SIZE {
             panic!("MMIO memory virtual address does not land in the first page table");
         }
-        let mut tables = PAGE_TABLE_REFS.get().unwrap().lock();
-        let old_pte = tables.pt_0[mmio_memory.p1_index()].clone();
-        tables.pt_0[mmio_memory.p1_index()].set_address::<Base>(
+        let tables = PAGE_TABLE_REFS.get().unwrap().lock();
+        let old_pte = tables.pt_0()[mmio_memory.p1_index()].save();
+        tables.pt_0()[mmio_memory.p1_index()].set_address::<Base>(
             base_address,
             PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_CACHE,
             PageAssignment::Shared,
@@ -100,8 +100,8 @@ impl crate::hal::Mmio for Mmio {
 impl Drop for Mmio {
     fn drop(&mut self) {
         // Restore the memory mapping and deallocate our chunk of memory.
-        let mut tables = PAGE_TABLE_REFS.get().unwrap().lock();
-        tables.pt_0[self.mmio_memory.p1_index()] = self.old_pte.clone();
+        let tables = PAGE_TABLE_REFS.get().unwrap().lock();
+        tables.pt_0()[self.mmio_memory.p1_index()].restore(&self.old_pte);
         flush_all();
 
         // Safety: we've allocated the memory from the global allocator with
