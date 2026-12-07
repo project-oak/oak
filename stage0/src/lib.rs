@@ -76,7 +76,9 @@ pub use acpi::{
 pub use apic::Lapic;
 pub use hal::{FirmwarePlatform, Platform};
 pub use pic::disable_pic8259;
-pub use zero_page::{FIRMWARE_ROM_GUARD, ZeroPage};
+pub use zero_page::{
+    AcceptanceRangeError, FIRMWARE_ROM_GUARD, ZeroPage, validate_acceptance_range,
+};
 
 type Measurement = [u8; 32];
 

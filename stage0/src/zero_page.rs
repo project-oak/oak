@@ -15,11 +15,17 @@
 //
 
 use alloc::{boxed::Box, ffi::CString, vec, vec::Vec};
-use core::{mem::size_of, ops::Range};
+use core::{
+    mem::size_of,
+    ops::{Bound, Range, RangeBounds},
+};
 
 use oak_hal::{MAX_PHYS_ADDR, MAX_PHYS_ADDR_BITS};
 use oak_linux_boot_params::{BootE820Entry, BootParams, E820EntryType};
-use x86_64::PhysAddr;
+use x86_64::{
+    PhysAddr,
+    structures::paging::{PageSize, PhysFrame, Size4KiB, frame::PhysFrameRange},
+};
 use zerocopy::{FromBytes, IntoBytes};
 
 use crate::{BOOT_ALLOC, Measured, cmos::Cmos, fw_cfg::FwCfg};
@@ -49,6 +55,71 @@ fn validate_setup_data_size(size: usize) {
 /// pre-mapped at launch (`BIOS_SIZE <= 16M` is enforced in `layout.ld`), so
 /// host-supplied E820 `RAM` must never overlap this range.
 pub const FIRMWARE_ROM_GUARD: Range<u64> = 0xFF00_0000..0x1_0000_0000;
+
+/// Errors returned by [`validate_acceptance_range`] when a candidate memory
+/// range cannot be accepted safely.
+#[derive(thiserror::Error, Debug, Clone, PartialEq, Eq)]
+pub enum AcceptanceRangeError {
+    #[error("inverted memory range [{start:#x}, {end:#x})")]
+    Inverted { start: u64, end: u64 },
+    #[error("memory range [{start:#x}, {end:#x}) is below allowed acceptance floor {min_addr:#x}")]
+    BelowMinAddr { start: u64, end: u64, min_addr: u64 },
+    #[error("memory range [{start:#x}, {end:#x}) overlaps firmware ROM window")]
+    OverlapsFirmwareRom { start: u64, end: u64 },
+    #[error("invalid physical address range [{start:#x}, {end:#x})")]
+    InvalidPhysAddr { start: u64, end: u64 },
+}
+
+/// Validates a half-open guest physical RAM range `[range.start, range.end)`
+/// before hardware memory acceptance and rounds it inward to 4 KiB page
+/// frames.
+///
+/// Returns an empty `PhysFrameRange<Size4KiB>` if the range is empty or
+/// contains no full 4 KiB page. Returns `Err` if the range is inverted, starts
+/// below `min_addr`, overlaps [`FIRMWARE_ROM_GUARD`], or has a non-canonical
+/// x86-64 physical address.
+pub fn validate_acceptance_range(
+    range: Range<u64>,
+    min_addr: u64,
+) -> Result<PhysFrameRange<Size4KiB>, AcceptanceRangeError> {
+    if range.start > range.end {
+        return Err(AcceptanceRangeError::Inverted { start: range.start, end: range.end });
+    }
+    if range.start < min_addr {
+        return Err(AcceptanceRangeError::BelowMinAddr {
+            start: range.start,
+            end: range.end,
+            min_addr,
+        });
+    }
+
+    // SECURITY: Defense-in-depth against host-supplied ranges overlapping the
+    // pre-mapped firmware ROM window (BFV). Hardware double-acceptance traps
+    // (SEV-SNP PVALIDATE CF=1 / TDX ALREADY_ACCEPTED) are the primary
+    // mitigation; this check fails before any PSC or TDCALL is issued.
+    if range.start < FIRMWARE_ROM_GUARD.end && range.end > FIRMWARE_ROM_GUARD.start {
+        return Err(AcceptanceRangeError::OverlapsFirmwareRom {
+            start: range.start,
+            end: range.end,
+        });
+    }
+
+    let (Ok(_), Ok(raw_end)) = (PhysAddr::try_new(range.start), PhysAddr::try_new(range.end))
+    else {
+        return Err(AcceptanceRangeError::InvalidPhysAddr { start: range.start, end: range.end });
+    };
+
+    let end_frame = PhysFrame::<Size4KiB>::containing_address(raw_end);
+    let start_frame = match range.start.checked_next_multiple_of(Size4KiB::SIZE) {
+        Some(aligned_start) if aligned_start < end_frame.start_address().as_u64() => {
+            // `aligned_start < end_frame.start_address() <= raw_end`, so it is
+            // canonical and 4 KiB-aligned.
+            PhysFrame::from_start_address(PhysAddr::new(aligned_start)).unwrap()
+        }
+        _ => end_frame,
+    };
+    Ok(PhysFrame::range(start_frame, end_frame))
+}
 
 /// Boot metadata for the Linux kernel.
 ///
@@ -217,6 +288,44 @@ impl ZeroPage {
     /// Returns a reference to the E820 table inside the zero page.
     pub fn e820_table(&self) -> &[BootE820Entry] {
         self.inner.e820_table()
+    }
+
+    /// Yields address ranges of E820 entries with `entry_type` clipped to
+    /// `window`.
+    ///
+    /// E820 address range descriptors are defined in ACPI 6.5 Section 15.1:
+    /// <https://uefi.org/specs/ACPI/6.5/15_System_Address_Map_Interfaces.html#int-15h-e820h---query-system-address-map>.
+    ///
+    /// Panics if any matching entry overflows `u64` when computing `addr +
+    /// size`.
+    pub fn e820_ranges_in(
+        &self,
+        entry_type: E820EntryType,
+        window: impl RangeBounds<u64>,
+    ) -> impl Iterator<Item = Range<u64>> + '_ {
+        let window_start = match window.start_bound() {
+            Bound::Included(&s) => Some(s),
+            Bound::Excluded(&s) => s.checked_add(1),
+            Bound::Unbounded => Some(0),
+        };
+        let window_end = match window.end_bound() {
+            Bound::Included(&e) => e.saturating_add(1),
+            Bound::Excluded(&e) => e,
+            Bound::Unbounded => u64::MAX,
+        };
+        self.e820_table().iter().filter_map(move |entry| {
+            if entry.entry_type() != Some(entry_type) {
+                return None;
+            }
+            let start = entry.addr() as u64;
+            let end = start.checked_add(entry.size() as u64).unwrap_or_else(|| {
+                panic!("invalid E820 entry [{:#x}, +{:#x})", entry.addr(), entry.size())
+            });
+            let window_start = window_start?;
+            let clipped_start = start.max(window_start);
+            let clipped_end = end.min(window_end);
+            (clipped_start < clipped_end).then_some(clipped_start..clipped_end)
+        })
     }
 
     /// Inserts a new entry into the E820 table in the appropriate position
@@ -925,5 +1034,163 @@ mod tests {
         let mut zero_page = ZeroPage::new();
         let mut buf = vec![0u8; MAX_SETUP_DATA_SIZE + 1];
         zero_page.fill_hdr_from_setup_data(&mut buf);
+    }
+
+    #[googletest::test]
+    fn e820_ranges_in_filters_by_type_and_clips_windows() {
+        use googletest::prelude::*;
+
+        let mut zero_page = ZeroPage::new();
+        zero_page.inner.append_e820_entry(BootE820Entry::new(0, 0xA_0000, E820EntryType::RAM));
+        zero_page.inner.append_e820_entry(BootE820Entry::new(
+            0xC_0000,
+            0x4_0000,
+            E820EntryType::RESERVED,
+        ));
+        zero_page.inner.append_e820_entry(BootE820Entry::new(
+            0x10_0000,
+            0x7FF0_0000,
+            E820EntryType::RAM,
+        ));
+        // Entry straddling the 4 GiB boundary.
+        zero_page.inner.append_e820_entry(BootE820Entry::new(
+            0xC000_0000,
+            0x8000_0000,
+            E820EntryType::RAM,
+        ));
+
+        let low_ram: Vec<_> =
+            zero_page.e820_ranges_in(E820EntryType::RAM, 0xA_0000..0x1_0000_0000).collect();
+        expect_that!(
+            low_ram,
+            elements_are![eq(&(0x10_0000..0x8000_0000)), eq(&(0xC000_0000..0x1_0000_0000))]
+        );
+
+        let high_ram: Vec<_> =
+            zero_page.e820_ranges_in(E820EntryType::RAM, 0x1_0000_0000..).collect();
+        expect_that!(high_ram, elements_are![eq(&(0x1_0000_0000..0x1_4000_0000))]);
+
+        let reserved: Vec<_> =
+            zero_page.e820_ranges_in(E820EntryType::RESERVED, ..0x10_0000).collect();
+        expect_that!(reserved, elements_are![eq(&(0xC_0000..0x10_0000))]);
+
+        let reserved_inclusive: Vec<_> =
+            zero_page.e820_ranges_in(E820EntryType::RESERVED, 0xC_0000..=0xF_FFFF).collect();
+        expect_that!(reserved_inclusive, elements_are![eq(&(0xC_0000..0x10_0000))]);
+    }
+
+    #[test]
+    #[should_panic(expected = "invalid E820 entry")]
+    fn e820_ranges_in_panics_on_overflow() {
+        let mut zero_page = ZeroPage::new();
+        zero_page.inner.append_e820_entry(BootE820Entry::new(
+            usize::MAX - 0x100,
+            0x200,
+            E820EntryType::RAM,
+        ));
+        let _ = zero_page.e820_ranges_in(E820EntryType::RAM, ..).count();
+    }
+
+    fn frame_range(start: u64, end: u64) -> PhysFrameRange<Size4KiB> {
+        PhysFrame::range(
+            PhysFrame::from_start_address(PhysAddr::new(start)).unwrap(),
+            PhysFrame::from_start_address(PhysAddr::new(end)).unwrap(),
+        )
+    }
+
+    #[googletest::test]
+    fn validate_acceptance_range_rounds_inward_and_handles_empty() {
+        use googletest::prelude::*;
+
+        // Aligned range passes through unchanged.
+        expect_that!(
+            validate_acceptance_range(0x10_0000..0x20_0000, 0xA_0000),
+            ok(eq(&frame_range(0x10_0000, 0x20_0000)))
+        );
+
+        // Unaligned range rounds inward to full 4 KiB pages.
+        expect_that!(
+            validate_acceptance_range(0x10_0001..0x10_2FFF, 0xA_0000),
+            ok(eq(&frame_range(0x10_1000, 0x10_2000)))
+        );
+
+        // Empty and sub-page ranges collapse to empty 4 KiB-aligned ranges.
+        expect_that!(
+            validate_acceptance_range(0x10_0000..0x10_0000, 0xA_0000),
+            ok(eq(&frame_range(0x10_0000, 0x10_0000)))
+        );
+        expect_that!(
+            validate_acceptance_range(0x10_0100..0x10_0F00, 0xA_0000),
+            ok(eq(&frame_range(0x10_0000, 0x10_0000)))
+        );
+        expect_that!(
+            validate_acceptance_range(0x10_0800..0x10_1800, 0xA_0000),
+            ok(eq(&frame_range(0x10_1000, 0x10_1000)))
+        );
+
+        // Adjacent to firmware ROM guard (below and above) is accepted.
+        expect_that!(
+            validate_acceptance_range(0x10_0000..FIRMWARE_ROM_GUARD.start, 0xA_0000),
+            ok(eq(&frame_range(0x10_0000, FIRMWARE_ROM_GUARD.start)))
+        );
+        expect_that!(
+            validate_acceptance_range(FIRMWARE_ROM_GUARD.end..0x2_0000_0000, 0x1_0000_0000),
+            ok(eq(&frame_range(FIRMWARE_ROM_GUARD.end, 0x2_0000_0000)))
+        );
+    }
+
+    #[googletest::test]
+    #[allow(clippy::reversed_empty_ranges)]
+    fn validate_acceptance_range_rejects_invalid_ranges() {
+        use googletest::prelude::*;
+
+        expect_that!(
+            validate_acceptance_range(0x20_0000..0x10_0000, 0xA_0000),
+            err(eq(&AcceptanceRangeError::Inverted { start: 0x20_0000, end: 0x10_0000 }))
+        );
+        expect_that!(
+            validate_acceptance_range(0x8_0000..0x10_0000, 0xA_0000),
+            err(eq(&AcceptanceRangeError::BelowMinAddr {
+                start: 0x8_0000,
+                end: 0x10_0000,
+                min_addr: 0xA_0000,
+            }))
+        );
+        expect_that!(
+            validate_acceptance_range(0x8_0000..0x8_0000, 0xA_0000),
+            err(eq(&AcceptanceRangeError::BelowMinAddr {
+                start: 0x8_0000,
+                end: 0x8_0000,
+                min_addr: 0xA_0000,
+            }))
+        );
+        expect_that!(
+            validate_acceptance_range(0xFE00_0000..0xFF00_1000, 0xA_0000),
+            err(eq(&AcceptanceRangeError::OverlapsFirmwareRom {
+                start: 0xFE00_0000,
+                end: 0xFF00_1000,
+            }))
+        );
+        expect_that!(
+            validate_acceptance_range(0xFFFF_F000..0x1_0000_1000, 0xA_0000),
+            err(eq(&AcceptanceRangeError::OverlapsFirmwareRom {
+                start: 0xFFFF_F000,
+                end: 0x1_0000_1000,
+            }))
+        );
+        expect_that!(
+            validate_acceptance_range(0xFF00_1000..0xFF00_1000, 0xA_0000),
+            err(eq(&AcceptanceRangeError::OverlapsFirmwareRom {
+                start: 0xFF00_1000,
+                end: 0xFF00_1000,
+            }))
+        );
+        expect_that!(
+            validate_acceptance_range(0x1_0000_0000..1u64 << 52, 0x1_0000_0000),
+            err(eq(&AcceptanceRangeError::InvalidPhysAddr {
+                start: 0x1_0000_0000,
+                end: 1u64 << 52,
+            }))
+        );
     }
 }
