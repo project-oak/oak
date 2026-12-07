@@ -675,7 +675,7 @@ fn build_test_tsa_pki() -> TestPki {
     use oak_time::make_instant;
     use x509_cert::{Version, der::asn1::OctetString, ext::pkix::SubjectKeyIdentifier};
 
-    use crate::time_stamp_token::chain_tests::{
+    use crate::x509::chain_tests::{
         CertSpec, build_cert, default_ca_extensions, default_signer_extensions, make_ext, p256_key,
     };
 
@@ -886,9 +886,9 @@ fn test_verify_time_stamp_token_subject_key_identifier_sid() {
     use oak_time::make_instant;
     use x509_cert::{Version, der::asn1::OctetString, ext::pkix::SubjectKeyIdentifier};
 
-    use crate::time_stamp_token::{
-        chain_tests::{CertSpec, build_cert, default_signer_extensions, make_ext, p256_key},
-        verification_tests::encode_signed_data,
+    use crate::{
+        time_stamp_token::verification_tests::encode_signed_data,
+        x509::chain_tests::{CertSpec, build_cert, default_signer_extensions, make_ext, p256_key},
     };
 
     let (pes_signature, pes_cert) = create_test_pes_sig_and_cert();
@@ -1057,9 +1057,7 @@ fn test_verify_time_stamp_token_fails_gen_time_outside_tsa_cert_validity() {
     use oak_time::make_instant;
     use x509_cert::Version;
 
-    use crate::time_stamp_token::chain_tests::{
-        CertSpec, build_cert, default_signer_extensions, p256_key,
-    };
+    use crate::x509::chain_tests::{CertSpec, build_cert, default_signer_extensions, p256_key};
 
     let (pes_signature, pes_cert) = create_test_pes_sig_and_cert();
     let pki = build_test_tsa_pki();
@@ -1164,7 +1162,7 @@ fn test_verify_time_stamp_token_fails_message_imprint_mismatch() {
 fn test_verify_time_stamp_token_fails_invalid_cms_signature() {
     use oak_time::make_instant;
 
-    use crate::time_stamp_token::chain_tests::p256_key;
+    use crate::x509::chain_tests::p256_key;
 
     let (pes_signature, pes_cert) = create_test_pes_sig_and_cert();
     let pki = build_test_tsa_pki();
@@ -1228,7 +1226,7 @@ fn test_verify_time_stamp_token_fails_missing_time_stamping_eku() {
         },
     };
 
-    use crate::time_stamp_token::chain_tests::{CertSpec, build_cert, make_ext, p256_key};
+    use crate::x509::chain_tests::{CertSpec, build_cert, make_ext, p256_key};
 
     let (pes_signature, pes_cert) = create_test_pes_sig_and_cert();
     let pki = build_test_tsa_pki();
@@ -1308,7 +1306,7 @@ fn test_verify_time_stamp_token_fails_non_ca_intermediate() {
         ext::pkix::{BasicConstraints, KeyUsage, KeyUsages},
     };
 
-    use crate::time_stamp_token::chain_tests::{CertSpec, build_cert, make_ext, p256_key};
+    use crate::x509::chain_tests::{CertSpec, build_cert, make_ext, p256_key};
 
     let (pes_signature, pes_cert) = create_test_pes_sig_and_cert();
     let pki = build_test_tsa_pki();
@@ -1357,7 +1355,7 @@ fn test_verify_time_stamp_token_fails_signer_is_ca() {
         ext::pkix::{BasicConstraints, ExtendedKeyUsage},
     };
 
-    use crate::time_stamp_token::chain_tests::{CertSpec, build_cert, make_ext, p256_key};
+    use crate::x509::chain_tests::{CertSpec, build_cert, make_ext, p256_key};
 
     let (pes_signature, pes_cert) = create_test_pes_sig_and_cert();
     let pki = build_test_tsa_pki();
@@ -1402,9 +1400,7 @@ fn test_verify_time_stamp_token_backtracks_across_cross_signed_intermediate() {
     use oak_time::make_instant;
     use x509_cert::Version;
 
-    use crate::time_stamp_token::chain_tests::{
-        CertSpec, build_cert, default_ca_extensions, p256_key,
-    };
+    use crate::x509::chain_tests::{CertSpec, build_cert, default_ca_extensions, p256_key};
 
     let (pes_signature, pes_cert) = create_test_pes_sig_and_cert();
     let pki = build_test_tsa_pki();
@@ -1825,9 +1821,7 @@ fn test_verify_pes_confirmation_tsa_verification() {
     use oak_time::make_instant;
     use x509_cert::Version;
 
-    use crate::time_stamp_token::chain_tests::{
-        CertSpec, build_cert, default_ca_extensions, p256_key,
-    };
+    use crate::x509::chain_tests::{CertSpec, build_cert, default_ca_extensions, p256_key};
 
     let endorsement_bytes = b"{\"artifact\":\"test\"}";
     let (pes_confirmation_bytes, pes_key_set, trusted_endorser_key) =
@@ -2035,7 +2029,7 @@ fn create_secondary_pes_signature_json(
     use p256::ecdsa::signature::Signer as _;
     use x509_cert::Version;
 
-    use crate::time_stamp_token::chain_tests::{CertSpec, build_cert, p256_key};
+    use crate::x509::chain_tests::{CertSpec, build_cert, p256_key};
 
     let pe = crate::parse_pes_confirmation(pes_confirmation_bytes).unwrap();
     let statement = pe.statement.as_ref().unwrap();

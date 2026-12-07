@@ -23,6 +23,7 @@ use const_oid::db::{
         SHA_256_WITH_RSA_ENCRYPTION, SHA_384_WITH_RSA_ENCRYPTION,
     },
 };
+use oak_digest::{Sha256, Sha384};
 use oak_time::make_instant;
 use x509_cert::{
     Version,
@@ -31,9 +32,9 @@ use x509_cert::{
     ext::{Extension, Extensions},
 };
 
-use super::{
-    chain_tests::{CertSpec, build_cert, default_signer_extensions, make_ext, p256_key, raw_ext},
-    *,
+use super::*;
+use crate::x509::chain_tests::{
+    CertSpec, build_cert, default_signer_extensions, make_ext, p256_key, raw_ext,
 };
 
 pub(crate) fn load_globalsign_token_der() -> Vec<u8> {

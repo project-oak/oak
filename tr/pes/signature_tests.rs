@@ -38,10 +38,13 @@ use x509_cert::{
 };
 
 use super::{
-    ContentInfo, DigestAlgorithm, MIN_RSA_MODULUS_BITS, SignatureAlgorithm, SignedData,
-    TimeStampTokenError, verify_certificate_signature, verify_spki_signature,
+    DigestAlgorithm, MIN_RSA_MODULUS_BITS, SignatureAlgorithm, verify_certificate_signature,
+    verify_spki_signature,
 };
-use crate::tests::TEST_RSA_2048_PKCS8_DER_B64;
+use crate::{
+    tests::TEST_RSA_2048_PKCS8_DER_B64,
+    time_stamp_token::{ContentInfo, SignedData, TimeStampTokenError},
+};
 
 fn alg_id(oid: ObjectIdentifier, parameters: Option<Any>) -> AlgorithmIdentifierOwned {
     AlgorithmIdentifierOwned { oid, parameters }

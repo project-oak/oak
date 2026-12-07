@@ -44,9 +44,9 @@ use x509_cert::{
 };
 
 use super::{
-    MAX_CHAIN_DEPTH, TimeStampTokenError, verify_ca_constraints, verify_cert_validity_contains,
-    verify_certificate_chain, verify_signer_cert_extensions,
+    MAX_CHAIN_DEPTH, verify_ca_constraints, verify_cert_validity_contains, verify_certificate_chain,
 };
+use crate::time_stamp_token::{TimeStampTokenError, verify_signer_cert_extensions};
 
 pub(crate) struct CertSpec<'a> {
     pub(crate) version: Version,

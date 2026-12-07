@@ -20,6 +20,7 @@ extern crate alloc;
 mod json;
 mod pae;
 mod time_stamp_token;
+mod x509;
 
 #[cfg(test)]
 mod parsing_tests;
