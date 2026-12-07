@@ -1277,11 +1277,19 @@ fn test_verify_time_stamp_token_fails_missing_time_stamping_eku() {
         Ok(())
     );
 
-    // Signer cert without ExtendedKeyUsage or with non-critical
-    // ExtendedKeyUsage fails per RFC 3161 Section 2.3.
-    for bad_exts in [
-        vec![base_bc_ext.clone()],
-        vec![base_bc_ext, make_ext(false, &ExtendedKeyUsage(vec![ID_KP_TIME_STAMPING]))],
+    // Signer cert without ExtendedKeyUsage fails RFC 5280 leaf EKU validation,
+    // and non-critical ExtendedKeyUsage fails RFC 3161 Section 2.3.
+    for (bad_exts, expected_err) in [
+        (
+            vec![base_bc_ext.clone()],
+            time_stamp_token::TimeStampTokenError::X509(x509::X509Error::MissingExtendedKeyUsage(
+                ID_KP_TIME_STAMPING,
+            )),
+        ),
+        (
+            vec![base_bc_ext, make_ext(false, &ExtendedKeyUsage(vec![ID_KP_TIME_STAMPING]))],
+            time_stamp_token::TimeStampTokenError::MissingTimeStampingExtendedKeyUsage,
+        ),
     ] {
         let bad_signer = make_signer_with_exts(bad_exts);
         let token_der = build_test_time_stamp_token_der(
@@ -1299,10 +1307,7 @@ fn test_verify_time_stamp_token_fails_missing_time_stamping_eku() {
             &pes_cert,
             core::slice::from_ref(&pki.root_cert),
         );
-        assert_eq!(
-            res,
-            Err(time_stamp_token::TimeStampTokenError::MissingTimeStampingExtendedKeyUsage)
-        );
+        assert_eq!(res, Err(expected_err));
     }
 }
 

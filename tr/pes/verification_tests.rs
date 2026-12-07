@@ -16,7 +16,10 @@ use alloc::{vec, vec::Vec};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use const_oid::db::{
-    rfc5280::ID_CE_SUBJECT_KEY_IDENTIFIER,
+    rfc5280::{
+        ID_CE_EXT_KEY_USAGE, ID_CE_SUBJECT_ALT_NAME, ID_CE_SUBJECT_KEY_IDENTIFIER,
+        ID_KP_CODE_SIGNING,
+    },
     rfc5912::{
         ECDSA_WITH_SHA_384, ECDSA_WITH_SHA_512, ID_EC_PUBLIC_KEY, ID_SHA_1, ID_SHA_256, ID_SHA_384,
         ID_SHA_512, RSA_ENCRYPTION, SECP_256_R_1, SHA_1_WITH_RSA_ENCRYPTION,
@@ -761,7 +764,18 @@ fn test_verify_time_stamp_token_structural_and_candidate_precedence_errors() {
         verify_tsa_name(&empty_gn, &cert_with_san),
         Err(TimeStampTokenError::TsaNameMismatch)
     );
-    assert_eq!(verify_signer_cert_extensions(&cert_with_san), Ok(()));
+    assert_eq!(
+        verify_certificate_chain(
+            &cert_with_san,
+            &[],
+            core::slice::from_ref(&cert_with_san),
+            tst_info.gen_time.0,
+            KeyUsages::DigitalSignature | KeyUsages::NonRepudiation,
+            Some(ID_KP_TIME_STAMPING),
+        ),
+        Ok(())
+    );
+    assert_eq!(verify_tsa_signer_constraints(&cert_with_san), Ok(()));
 
     let mut wrong_tsa_tst = tst_info;
     wrong_tsa_tst.tsa = Some(alt_gn);
@@ -1117,6 +1131,68 @@ fn test_find_signer_certificates_by_issuer_serial_and_ski() {
     });
     assert!(matches!(
         find_signer_certificates(&[malformed_ski_cert], &ski_sid),
+        Err(TimeStampTokenError::Der(_))
+    ));
+}
+
+#[test]
+fn test_verify_tsa_signer_constraints() {
+    let root_key = p256_key(0x11);
+    let signer_key = p256_key(0x22);
+    let make_signer = |extensions: Vec<Extension>| {
+        build_cert(&CertSpec {
+            version: Version::V3,
+            serial: 3,
+            issuer_cn: "Test TSA CA",
+            subject_cn: "Test TSA Signer",
+            not_before: make_instant!("2026-01-01T00:00:00Z"),
+            not_after: make_instant!("2028-01-01T00:00:00Z"),
+            subject_key: &signer_key,
+            issuer_key: &root_key,
+            extensions,
+        })
+    };
+
+    // Non-CA signer with critical singleton id-kp-timeStamping succeeds per RFC
+    // 3161 Section 2.3 (both with BasicConstraints absent and cA=false).
+    for ok_exts in [
+        vec![make_ext(true, &ExtendedKeyUsage(vec![ID_KP_TIME_STAMPING]))],
+        vec![
+            make_ext(true, &BasicConstraints { ca: false, path_len_constraint: None }),
+            make_ext(true, &ExtendedKeyUsage(vec![ID_KP_TIME_STAMPING])),
+        ],
+    ] {
+        assert_eq!(verify_tsa_signer_constraints(&make_signer(ok_exts)), Ok(()));
+    }
+
+    // CA signer (BasicConstraints cA=true) is rejected unconditionally.
+    assert_eq!(
+        verify_tsa_signer_constraints(&make_signer(vec![
+            make_ext(true, &BasicConstraints { ca: true, path_len_constraint: None }),
+            make_ext(true, &ExtendedKeyUsage(vec![ID_KP_TIME_STAMPING])),
+        ])),
+        Err(TimeStampTokenError::SignerCertificateIsCa)
+    );
+
+    // Missing, non-critical, or multi-purpose ExtendedKeyUsage is rejected.
+    for bad_exts in [
+        vec![],
+        vec![make_ext(false, &ExtendedKeyUsage(vec![ID_KP_TIME_STAMPING]))],
+        vec![make_ext(true, &ExtendedKeyUsage(vec![ID_KP_TIME_STAMPING, ID_KP_CODE_SIGNING]))],
+    ] {
+        assert_eq!(
+            verify_tsa_signer_constraints(&make_signer(bad_exts)),
+            Err(TimeStampTokenError::MissingTimeStampingExtendedKeyUsage)
+        );
+    }
+
+    // Corrupt ExtendedKeyUsage DER propagates TimeStampTokenError::Der.
+    assert!(matches!(
+        verify_tsa_signer_constraints(&make_signer(vec![raw_ext(
+            ID_CE_EXT_KEY_USAGE,
+            true,
+            &[0x30, 0x80]
+        )])),
         Err(TimeStampTokenError::Der(_))
     ));
 }

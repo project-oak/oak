@@ -43,10 +43,7 @@ use chrono::{DateTime, Datelike, NaiveDateTime, Timelike, Utc};
 use const_oid::{
     ObjectIdentifier,
     db::{
-        rfc5280::{
-            ID_CE_BASIC_CONSTRAINTS, ID_CE_EXT_KEY_USAGE, ID_CE_KEY_USAGE, ID_CE_SUBJECT_ALT_NAME,
-            ID_KP_TIME_STAMPING,
-        },
+        rfc5280::ID_KP_TIME_STAMPING,
         rfc5911::{ID_CONTENT_TYPE, ID_MESSAGE_DIGEST, ID_SIGNED_DATA},
         rfc5912::{ID_EC_PUBLIC_KEY, ID_SHA_256, RSA_ENCRYPTION},
     },
@@ -65,8 +62,7 @@ use x509_cert::{
     ext::{
         Extensions,
         pkix::{
-            BasicConstraints, ExtendedKeyUsage, KeyUsage, KeyUsages, SubjectAltName,
-            SubjectKeyIdentifier,
+            BasicConstraints, ExtendedKeyUsage, KeyUsages, SubjectAltName, SubjectKeyIdentifier,
             certpolicy::PolicyInformation,
             name::{GeneralName, GeneralNames},
         },
@@ -79,7 +75,6 @@ use x509_cert::{
 use crate::x509::{
     DigestAlgorithm, SignatureAlgorithm, X509Error, has_absent_or_null_params,
     verify_cert_validity_contains, verify_certificate_chain, verify_spki_signature,
-    verify_v3_and_critical_extensions,
 };
 
 #[cfg(test)]
@@ -1112,21 +1107,19 @@ pub fn parse_tsa_root_certs(
 ///    <https://www.rfc-editor.org/rfc/rfc6211#section-2>.
 /// 3. Locates candidate TSA signer certificates in `SignedData.certificates`
 ///    matching `SignerInfo.sid`, resolves the signer certificate matching the
-///    `ESSCertIDv2` (`certHash` and optional `issuerSerial`), verifies that it
-///    matches `TSTInfo.tsa` (when present, against `tbsCertificate.subject` or
-///    `SubjectAltName`), and checks that the signer certificate is an X.509 v3
-///    end-entity certificate (`BasicConstraints.ca != true`) without
-///    unrecognized critical extensions, whose `KeyUsage` (if present) permits
-///    `digitalSignature` or `nonRepudiation`, and that it contains a critical
-///    `ExtendedKeyUsage` extension with only `id-kp-timeStamping`
+///    `ESSCertIDv2` (`certHash` and optional `issuerSerial`), and verifies that
+///    it matches `TSTInfo.tsa` (when present, against `tbsCertificate.subject`
+///    or `SubjectAltName`).
+/// 4. Validates the TSA signer certificate and X.509 certificate chain to one
+///    of the provided `tsa_root_certs` at the timestamp's `genTime` (checking
+///    X.509 v3, critical extensions, signatures, validity periods,
+///    `BasicConstraints`, `KeyUsage`, `ExtendedKeyUsage`, and `SubjectAltName`)
+///    and verifies that the signer certificate carries a critical
+///    `ExtendedKeyUsage` extension containing only `id-kp-timeStamping`
 ///    (`1.3.6.1.5.5.7.3.8`) per
 ///    <https://www.rfc-editor.org/rfc/rfc3161#section-2.3>.
-/// 4. Verifies the CMS signature over `SignerInfo.signedAttrs` using the TSA
+/// 5. Verifies the CMS signature over `SignerInfo.signedAttrs` using the TSA
 ///    signer certificate's public key.
-/// 5. Validates the X.509 certificate chain from the TSA signer certificate to
-///    one of the provided `tsa_root_certs` at the timestamp's `genTime`
-///    (checking signatures, validity periods, `BasicConstraints`, `KeyUsage`,
-///    `ExtendedKeyUsage`, and critical extensions).
 /// 6. Verifies that the timestamp issuance time (`TSTInfo.genTime`) falls
 ///    within the validity period of `pes_cert`.
 /// 7. Verifies that the `TSTInfo.messageImprint` hash matches the digest of
@@ -1274,11 +1267,22 @@ pub fn verify_time_stamp_token(
         verify_tsa_name(tsa_name, signer_cert)?;
     }
 
-    // 3c. Validate TSA signer certificate extensions per RFC 3161 Section 2.3
-    //     and RFC 5280 Sections 4.2, 4.2.1.3, 4.2.1.6, 4.2.1.9, 4.2.1.12.
-    verify_signer_cert_extensions(signer_cert)?;
+    // 4. Validate the TSA signer certificate and X.509 certificate chain
+    //    against tsa_root_certs at tst_info.gen_time, then enforce RFC 3161
+    //    Section 2.3 TSA signer constraints (non-CA + critical singleton
+    //    `id-kp-timeStamping` EKU).
+    let gen_time = tst_info.gen_time.0;
+    verify_certificate_chain(
+        signer_cert,
+        certificates,
+        tsa_root_certs,
+        gen_time,
+        KeyUsages::DigitalSignature | KeyUsages::NonRepudiation,
+        Some(ID_KP_TIME_STAMPING),
+    )?;
+    verify_tsa_signer_constraints(signer_cert)?;
 
-    // 4. Verify CMS signature over DER-encoded signedAttrs (encoded as SET OF
+    // 5. Verify CMS signature over DER-encoded signedAttrs (encoded as SET OF
     //    Attribute per RFC 5652 Section 5.4).
     verify_spki_signature(
         &signer_cert.tbs_certificate.subject_public_key_info,
@@ -1286,11 +1290,6 @@ pub fn verify_time_stamp_token(
         &signed_attrs_der,
         signer_info.signature.as_bytes(),
     )?;
-
-    // 5. Verify TSA certificate chain against tsa_root_certs at
-    //    tst_info.gen_time.
-    let gen_time = tst_info.gen_time.0;
-    verify_certificate_chain(signer_cert, certificates, tsa_root_certs, gen_time)?;
 
     // 6. Verify that tst_info.gen_time is within the PES certificate's validity
     //    period.
@@ -1535,48 +1534,17 @@ fn find_signer_certificates<'a>(
     Ok(matches)
 }
 
-/// Verifies version and extensions on the leaf TSA signer certificate per:
-/// - RFC 3161 Section 2.3 (<https://www.rfc-editor.org/rfc/rfc3161#section-2.3>)
-/// - RFC 5280 Section 4.2 (<https://www.rfc-editor.org/rfc/rfc5280#section-4.2>)
-/// - RFC 5280 Section 4.2.1.3 (<https://www.rfc-editor.org/rfc/rfc5280#section-4.2.1.3>)
-/// - RFC 5280 Section 4.2.1.6 (<https://www.rfc-editor.org/rfc/rfc5280#section-4.2.1.6>)
-/// - RFC 5280 Section 4.2.1.9 (<https://www.rfc-editor.org/rfc/rfc5280#section-4.2.1.9>)
-/// - RFC 5280 Section 4.2.1.12 (<https://www.rfc-editor.org/rfc/rfc5280#section-4.2.1.12>)
-///
-/// Specifically:
-/// - Certificate `version` must be `v3` and no unrecognized critical extensions
-///   may be present.
-/// - `ExtendedKeyUsage` must be present, critical, and contain only
-///   `id-kp-timeStamping`.
-/// - `BasicConstraints` (if present) must not have `cA=true`.
-/// - `KeyUsage` (if present) must permit `digitalSignature` or
-///   `nonRepudiation`.
-pub(crate) fn verify_signer_cert_extensions(cert: &Certificate) -> Result<(), TimeStampTokenError> {
-    verify_v3_and_critical_extensions(
-        cert,
-        &[ID_CE_EXT_KEY_USAGE, ID_CE_BASIC_CONSTRAINTS, ID_CE_KEY_USAGE, ID_CE_SUBJECT_ALT_NAME],
-    )?;
-
-    match cert.tbs_certificate.get::<ExtendedKeyUsage>()? {
-        Some((true, ExtendedKeyUsage(oids))) if oids.as_slice() == [ID_KP_TIME_STAMPING] => {}
-        _ => return Err(TimeStampTokenError::MissingTimeStampingExtendedKeyUsage),
-    }
-
-    if let Some((_critical, basic_constraints)) = cert.tbs_certificate.get::<BasicConstraints>()?
-        && basic_constraints.ca
-    {
+/// Verifies RFC 3161 Section 2.3 TSA signer constraints
+/// (<https://www.rfc-editor.org/rfc/rfc3161#section-2.3>) beyond generic RFC 5280
+/// validation: the TSA signer must not be a CA certificate, and its
+/// `ExtendedKeyUsage` extension must be marked critical and contain exclusively
+/// `id-kp-timeStamping`.
+fn verify_tsa_signer_constraints(cert: &Certificate) -> Result<(), TimeStampTokenError> {
+    if cert.tbs_certificate.get::<BasicConstraints>()?.is_some_and(|(_, bc)| bc.ca) {
         return Err(TimeStampTokenError::SignerCertificateIsCa);
     }
-
-    if let Some((_critical, key_usage)) = cert.tbs_certificate.get::<KeyUsage>()?
-        && !key_usage.digital_signature()
-        && !key_usage.non_repudiation()
-    {
-        return Err(X509Error::MissingKeyUsage(
-            KeyUsages::DigitalSignature | KeyUsages::NonRepudiation,
-        )
-        .into());
+    match cert.tbs_certificate.get::<ExtendedKeyUsage>()? {
+        Some((true, ExtendedKeyUsage(oids))) if oids.as_slice() == [ID_KP_TIME_STAMPING] => Ok(()),
+        _ => Err(TimeStampTokenError::MissingTimeStampingExtendedKeyUsage),
     }
-
-    Ok(())
 }

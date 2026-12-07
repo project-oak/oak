@@ -32,7 +32,7 @@ use const_oid::{
     db::{
         rfc5280::{
             ANY_EXTENDED_KEY_USAGE, ID_CE_BASIC_CONSTRAINTS, ID_CE_EXT_KEY_USAGE, ID_CE_KEY_USAGE,
-            ID_KP_TIME_STAMPING,
+            ID_CE_SUBJECT_ALT_NAME,
         },
         rfc5912::{
             ECDSA_WITH_SHA_256, ECDSA_WITH_SHA_384, ECDSA_WITH_SHA_512, ID_EC_PUBLIC_KEY,
@@ -48,7 +48,7 @@ use rsa::{Pkcs1v15Sign, RsaPublicKey, traits::PublicKeyParts as _};
 use x509_cert::{
     Certificate, Version,
     der::{self, Encode, flagset::FlagSet, referenced::OwnedToRef as _},
-    ext::pkix::{BasicConstraints, ExtendedKeyUsage, KeyUsage, KeyUsages},
+    ext::pkix::{BasicConstraints, ExtendedKeyUsage, KeyUsage, KeyUsages, SubjectAltName},
     spki::{AlgorithmIdentifierOwned, SubjectPublicKeyInfoOwned},
 };
 
@@ -59,7 +59,7 @@ pub(crate) mod chain_tests;
 #[path = "signature_tests.rs"]
 mod signature_tests;
 
-/// Maximum certificate chain length from leaf TSA signer to root CA
+/// Maximum certificate chain length from leaf certificate to root CA
 /// (inclusive).
 const MAX_CHAIN_DEPTH: usize = 8;
 
@@ -72,6 +72,14 @@ const MAX_CHAIN_VERIFICATIONS: usize = 32;
 /// NIST SP 800-57 Part 1 Rev. 5
 /// (<https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final>).
 const MIN_RSA_MODULUS_BITS: usize = 2048;
+
+/// Critical extension OIDs recognized and enforced on leaf certificates.
+const ALLOWED_LEAF_CRITICAL_OIDS: &[ObjectIdentifier] =
+    &[ID_CE_BASIC_CONSTRAINTS, ID_CE_KEY_USAGE, ID_CE_EXT_KEY_USAGE, ID_CE_SUBJECT_ALT_NAME];
+
+/// Critical extension OIDs recognized and enforced on CA certificates.
+const ALLOWED_CA_CRITICAL_OIDS: &[ObjectIdentifier] =
+    &[ID_CE_BASIC_CONSTRAINTS, ID_CE_KEY_USAGE, ID_CE_EXT_KEY_USAGE];
 
 /// Structured error returned when validating X.509 certificates, signatures,
 /// and certificate chains.
@@ -136,7 +144,7 @@ pub(crate) fn has_absent_or_null_params(alg: &AlgorithmIdentifierOwned) -> bool 
     alg.parameters.as_ref().is_none_or(|params| params.is_null())
 }
 
-/// Supported hash algorithms for RFC 3161 digests.
+/// Supported SHA-2 hash algorithms for X.509 and CMS digests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DigestAlgorithm {
     Sha256,
@@ -170,8 +178,7 @@ impl DigestAlgorithm {
     }
 }
 
-/// Supported signature algorithms for RFC 3161 CMS `SignerInfo` and X.509
-/// certificates.
+/// Supported signature algorithms for X.509 certificates and SPKI verification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SignatureAlgorithm {
     RsaPkcs1v15(DigestAlgorithm),
@@ -340,11 +347,39 @@ fn verify_certificate_signature(
     )
 }
 
+/// Decodes the `SubjectAltName` extension from `cert` (if present), rejecting
+/// an empty `GeneralNames` sequence per RFC 5280 Section 4.2.1.6
+/// (`GeneralNames ::= SEQUENCE SIZE (1..MAX) OF GeneralName`,
+/// <https://www.rfc-editor.org/rfc/rfc5280#section-4.2.1.6>).
+fn parse_san(cert: &Certificate) -> Result<Option<SubjectAltName>, X509Error> {
+    let Some((_critical, san)) = cert.tbs_certificate.get::<SubjectAltName>()? else {
+        return Ok(None);
+    };
+    if san.0.is_empty() {
+        return Err(X509Error::Der(der::ErrorKind::Failed.into()));
+    }
+    Ok(Some(san))
+}
+
+/// Decodes and validates a certificate's `ExtendedKeyUsage` extension if
+/// present, rejecting empty `SEQUENCE {}` per RFC 5280 Section 4.2.1.12
+/// (`ExtKeyUsageSyntax ::= SEQUENCE SIZE (1..MAX) OF KeyPurposeId`,
+/// <https://www.rfc-editor.org/rfc/rfc5280#section-4.2.1.12>).
+fn parse_eku(cert: &Certificate) -> Result<Option<ExtendedKeyUsage>, X509Error> {
+    let Some((_critical, eku)) = cert.tbs_certificate.get::<ExtendedKeyUsage>()? else {
+        return Ok(None);
+    };
+    if eku.0.is_empty() {
+        return Err(X509Error::Der(der::ErrorKind::Failed.into()));
+    }
+    Ok(Some(eku))
+}
+
 /// Verifies that `cert` is an X.509 v3 certificate without duplicate extension
 /// OIDs or unrecognized critical extensions per:
 /// - RFC 5280 Section 4.1.2.1 (<https://www.rfc-editor.org/rfc/rfc5280#section-4.1.2.1>)
 /// - RFC 5280 Section 4.2 (<https://www.rfc-editor.org/rfc/rfc5280#section-4.2>)
-pub(crate) fn verify_v3_and_critical_extensions(
+fn verify_v3_and_critical_extensions(
     cert: &Certificate,
     allowed_critical_oids: &[ObjectIdentifier],
 ) -> Result<(), X509Error> {
@@ -364,37 +399,91 @@ pub(crate) fn verify_v3_and_critical_extensions(
     Ok(())
 }
 
-/// Validates the X.509 certificate chain from `signer_cert` up to a trust
-/// anchor in `tsa_root_certs` at `validation_time` per:
-/// - RFC 3161 Section 2.3 (<https://www.rfc-editor.org/rfc/rfc3161#section-2.3>)
-/// - RFC 5280 Section 6.1 (<https://www.rfc-editor.org/rfc/rfc5280#section-6.1>)
+/// Verifies version and extensions on the leaf certificate per:
+/// - RFC 5280 Section 4.2 (<https://www.rfc-editor.org/rfc/rfc5280#section-4.2>)
+/// - RFC 5280 Section 4.2.1.3 (<https://www.rfc-editor.org/rfc/rfc5280#section-4.2.1.3>)
+/// - RFC 5280 Section 4.2.1.6 (<https://www.rfc-editor.org/rfc/rfc5280#section-4.2.1.6>)
+/// - RFC 5280 Section 4.2.1.9 (<https://www.rfc-editor.org/rfc/rfc5280#section-4.2.1.9>)
+/// - RFC 5280 Section 4.2.1.12 (<https://www.rfc-editor.org/rfc/rfc5280#section-4.2.1.12>)
+fn verify_leaf_constraints(
+    cert: &Certificate,
+    leaf_key_usage_any_of: FlagSet<KeyUsages>,
+    required_eku: Option<ObjectIdentifier>,
+) -> Result<(), X509Error> {
+    verify_v3_and_critical_extensions(cert, ALLOWED_LEAF_CRITICAL_OIDS)?;
+
+    match (required_eku, parse_eku(cert)?) {
+        (Some(required_eku_oid), Some(ExtendedKeyUsage(cert_eku_oids)))
+            if cert_eku_oids.contains(&required_eku_oid) => {}
+        (Some(required_eku_oid), _) => {
+            return Err(X509Error::MissingExtendedKeyUsage(required_eku_oid));
+        }
+        (None, Some(ExtendedKeyUsage(cert_eku_oids)))
+            if !cert_eku_oids.contains(&ANY_EXTENDED_KEY_USAGE) =>
+        {
+            return Err(X509Error::MissingExtendedKeyUsage(ANY_EXTENDED_KEY_USAGE));
+        }
+        (None, _) => {}
+    }
+
+    let _ = cert.tbs_certificate.get::<BasicConstraints>()?;
+
+    if let Some((_critical, key_usage)) = cert.tbs_certificate.get::<KeyUsage>()?
+        && (key_usage.0 & leaf_key_usage_any_of).is_empty()
+    {
+        return Err(X509Error::MissingKeyUsage(leaf_key_usage_any_of));
+    }
+
+    let _ = parse_san(cert)?;
+
+    Ok(())
+}
+
+/// Validates the X.509 certificate chain from `leaf_cert` up to a trust anchor
+/// in `trust_anchors` at `validation_time` per RFC 5280 Section 6.1
+/// (<https://www.rfc-editor.org/rfc/rfc5280#section-6.1>).
+///
+/// Always validates leaf constraints (version, extensions, `BasicConstraints`
+/// syntax, `KeyUsage` intersecting `leaf_key_usage_any_of`, `ExtendedKeyUsage`,
+/// and non-empty `SubjectAltName`) and leaf validity before evaluating
+/// intermediate and trust-anchor certificates. When `required_eku` is
+/// `Some(oid)`, the leaf must carry `oid` and any CA with `ExtendedKeyUsage`
+/// must permit `oid` or `anyExtendedKeyUsage`; when `None`, any certificate
+/// carrying `ExtendedKeyUsage` (critical or non-critical) must permit
+/// `anyExtendedKeyUsage`. Per RFC 5280 Section 6.1.5, `BasicConstraints` with
+/// `cA=true` is permitted on the leaf; callers that forbid CA signers (such as
+/// RFC 3161 TSA) enforce that separately.
 ///
 /// Uses depth-first search with backtracking bounded by both
-/// [`MAX_CHAIN_DEPTH`] and [`MAX_CHAIN_VERIFICATIONS`] so that tokens bundling
+/// [`MAX_CHAIN_DEPTH`] and [`MAX_CHAIN_VERIFICATIONS`] so that bundles carrying
 /// cross-signed or multiple candidate intermediate certificates resolve a valid
 /// path when one exists without risking exponential path-building blowup.
 pub(crate) fn verify_certificate_chain(
-    signer_cert: &Certificate,
-    token_certs: &[Certificate],
-    tsa_root_certs: &[Certificate],
+    leaf_cert: &Certificate,
+    untrusted_intermediates: &[Certificate],
+    trust_anchors: &[Certificate],
     validation_time: Instant,
+    leaf_key_usage_any_of: FlagSet<KeyUsages>,
+    required_eku: Option<ObjectIdentifier>,
 ) -> Result<(), X509Error> {
-    if tsa_root_certs.is_empty() {
+    if trust_anchors.is_empty() {
         return Err(X509Error::EmptyTrustedRoots);
     }
-    verify_cert_validity_contains(signer_cert, validation_time)?;
-    if tsa_root_certs.contains(signer_cert) {
+    verify_leaf_constraints(leaf_cert, leaf_key_usage_any_of, required_eku)?;
+    verify_cert_validity_contains(leaf_cert, validation_time)?;
+    if trust_anchors.contains(leaf_cert) {
         return Ok(());
     }
 
     let mut visited: Vec<&Certificate> = Vec::with_capacity(MAX_CHAIN_DEPTH - 1);
-    visited.push(signer_cert);
+    visited.push(leaf_cert);
     let mut remaining_verifications = MAX_CHAIN_VERIFICATIONS;
     verify_certificate_chain_recursive(
-        signer_cert,
-        token_certs,
-        tsa_root_certs,
+        leaf_cert,
+        untrusted_intermediates,
+        trust_anchors,
         validation_time,
+        required_eku,
         0,
         &mut visited,
         &mut remaining_verifications,
@@ -413,19 +502,21 @@ fn record_branch_err(slot: &mut Option<X509Error>, err: X509Error) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn verify_certificate_chain_recursive<'a>(
     current_cert: &'a Certificate,
-    token_certs: &'a [Certificate],
-    tsa_root_certs: &'a [Certificate],
+    untrusted_intermediates: &'a [Certificate],
+    trust_anchors: &'a [Certificate],
     validation_time: Instant,
+    required_eku: Option<ObjectIdentifier>,
     non_self_issued_intermediates: usize,
     visited: &mut Vec<&'a Certificate>,
     remaining_verifications: &mut usize,
 ) -> Result<(), X509Error> {
     // 1. Check if current_cert was directly issued and signed by a trusted root
-    //    anchor in tsa_root_certs.
+    //    anchor in trust_anchors.
     let mut root_err: Option<X509Error> = None;
-    for root in tsa_root_certs {
+    for root in trust_anchors {
         if root.tbs_certificate.subject != current_cert.tbs_certificate.issuer {
             continue;
         }
@@ -433,7 +524,13 @@ fn verify_certificate_chain_recursive<'a>(
             break;
         }
         *remaining_verifications -= 1;
-        match verify_issuer(current_cert, root, validation_time, non_self_issued_intermediates) {
+        match verify_issuer(
+            current_cert,
+            root,
+            validation_time,
+            required_eku,
+            non_self_issued_intermediates,
+        ) {
             Ok(()) => return Ok(()),
             Err(err) => record_direct_err(&mut root_err, err),
         }
@@ -446,23 +543,28 @@ fn verify_certificate_chain_recursive<'a>(
         return Err(root_err.unwrap_or(X509Error::UntrustedCertificateChain));
     }
 
-    // 2. Otherwise, try candidate intermediate issuers in token_certs with
-    //    bounded backtracking.
+    // 2. Otherwise, try candidate intermediate issuers in
+    //    untrusted_intermediates with bounded backtracking.
     let mut verified_branch_err: Option<X509Error> = None;
     let mut candidate_err: Option<X509Error> = None;
-    for candidate in token_certs {
+    for candidate in untrusted_intermediates {
         if *remaining_verifications == 0 {
             break;
         }
-        if visited.contains(&candidate) || tsa_root_certs.contains(candidate) {
+        if visited.contains(&candidate) || trust_anchors.contains(candidate) {
             continue;
         }
         if candidate.tbs_certificate.subject != current_cert.tbs_certificate.issuer {
             continue;
         }
         *remaining_verifications -= 1;
-        match verify_issuer(current_cert, candidate, validation_time, non_self_issued_intermediates)
-        {
+        match verify_issuer(
+            current_cert,
+            candidate,
+            validation_time,
+            required_eku,
+            non_self_issued_intermediates,
+        ) {
             Ok(()) => {
                 let next_intermediates =
                     if candidate.tbs_certificate.subject != candidate.tbs_certificate.issuer {
@@ -473,9 +575,10 @@ fn verify_certificate_chain_recursive<'a>(
                 visited.push(candidate);
                 match verify_certificate_chain_recursive(
                     candidate,
-                    token_certs,
-                    tsa_root_certs,
+                    untrusted_intermediates,
+                    trust_anchors,
                     validation_time,
+                    required_eku,
                     next_intermediates,
                     visited,
                     remaining_verifications,
@@ -509,11 +612,12 @@ fn verify_issuer(
     subject: &Certificate,
     issuer: &Certificate,
     validation_time: Instant,
+    required_eku: Option<ObjectIdentifier>,
     intermediates_below: usize,
 ) -> Result<(), X509Error> {
     verify_certificate_signature(subject, issuer)?;
     verify_cert_validity_contains(issuer, validation_time)?;
-    verify_ca_constraints(issuer, intermediates_below)
+    verify_ca_constraints(issuer, intermediates_below, required_eku)
 }
 
 /// Verifies that `cert`'s validity period (`not_before..=not_after`) contains
@@ -545,11 +649,9 @@ pub(crate) fn verify_cert_validity_contains(
 fn verify_ca_constraints(
     ca_cert: &Certificate,
     intermediates_below: usize,
+    required_eku: Option<ObjectIdentifier>,
 ) -> Result<(), X509Error> {
-    verify_v3_and_critical_extensions(
-        ca_cert,
-        &[ID_CE_BASIC_CONSTRAINTS, ID_CE_KEY_USAGE, ID_CE_EXT_KEY_USAGE],
-    )?;
+    verify_v3_and_critical_extensions(ca_cert, ALLOWED_CA_CRITICAL_OIDS)?;
 
     let Some((_critical, basic_constraints)) = ca_cert.tbs_certificate.get::<BasicConstraints>()?
     else {
@@ -571,12 +673,15 @@ fn verify_ca_constraints(
         return Err(X509Error::MissingKeyUsage(KeyUsages::KeyCertSign.into()));
     }
 
-    if let Some((_critical, ExtendedKeyUsage(oids))) =
-        ca_cert.tbs_certificate.get::<ExtendedKeyUsage>()?
-        && !oids.contains(&ID_KP_TIME_STAMPING)
-        && !oids.contains(&ANY_EXTENDED_KEY_USAGE)
-    {
-        return Err(X509Error::MissingExtendedKeyUsage(ID_KP_TIME_STAMPING));
+    if let Some(ExtendedKeyUsage(cert_eku_oids)) = parse_eku(ca_cert)? {
+        let permitted = cert_eku_oids.contains(&ANY_EXTENDED_KEY_USAGE)
+            || required_eku
+                .is_some_and(|required_eku_oid| cert_eku_oids.contains(&required_eku_oid));
+        if !permitted {
+            return Err(X509Error::MissingExtendedKeyUsage(
+                required_eku.unwrap_or(ANY_EXTENDED_KEY_USAGE),
+            ));
+        }
     }
 
     Ok(())

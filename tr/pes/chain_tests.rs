@@ -19,8 +19,8 @@ use const_oid::{
     db::{
         rfc5280::{
             ANY_EXTENDED_KEY_USAGE, ID_CE_BASIC_CONSTRAINTS, ID_CE_EXT_KEY_USAGE,
-            ID_CE_INHIBIT_ANY_POLICY, ID_CE_NAME_CONSTRAINTS, ID_KP_CODE_SIGNING,
-            ID_KP_SERVER_AUTH, ID_KP_TIME_STAMPING,
+            ID_CE_INHIBIT_ANY_POLICY, ID_CE_NAME_CONSTRAINTS, ID_CE_SUBJECT_ALT_NAME,
+            ID_KP_CODE_SIGNING, ID_KP_SERVER_AUTH, ID_KP_TIME_STAMPING,
         },
         rfc5912::ECDSA_WITH_SHA_256,
     },
@@ -31,12 +31,15 @@ use x509_cert::{
     Certificate, TbsCertificate, Version,
     der::{
         DateTime as DerDateTime, Decode, Encode,
-        asn1::{BitString, GeneralizedTime, OctetString},
+        asn1::{BitString, GeneralizedTime, Ia5String, OctetString},
         flagset::FlagSet,
     },
     ext::{
         Extension,
-        pkix::{BasicConstraints, ExtendedKeyUsage, KeyUsage, KeyUsages, SubjectKeyIdentifier},
+        pkix::{
+            BasicConstraints, ExtendedKeyUsage, KeyUsage, KeyUsages, SubjectAltName,
+            SubjectKeyIdentifier, name::GeneralName,
+        },
     },
     serial_number::SerialNumber,
     spki::{AlgorithmIdentifierOwned, SubjectPublicKeyInfoOwned},
@@ -45,9 +48,8 @@ use x509_cert::{
 
 use super::{
     MAX_CHAIN_DEPTH, X509Error, verify_ca_constraints, verify_cert_validity_contains,
-    verify_certificate_chain,
+    verify_certificate_chain, verify_leaf_constraints,
 };
-use crate::time_stamp_token::{TimeStampTokenError, verify_signer_cert_extensions};
 
 pub(crate) struct CertSpec<'a> {
     pub(crate) version: Version,
@@ -129,18 +131,20 @@ pub(crate) fn default_signer_extensions() -> Vec<Extension> {
 }
 
 #[test]
-fn test_verify_signer_cert_extensions() {
+fn test_verify_leaf_constraints() {
     let root_key = p256_key(0x11);
-    let signer_key = p256_key(0x22);
-    let make_signer = |version: Version, extensions: Vec<Extension>| {
+    let leaf_key = p256_key(0x22);
+    let sig_or_nr = KeyUsages::DigitalSignature | KeyUsages::NonRepudiation;
+    let dig_sig_only = FlagSet::<KeyUsages>::from(KeyUsages::DigitalSignature);
+    let make_leaf = |version: Version, extensions: Vec<Extension>| {
         build_cert(&CertSpec {
             version,
             serial: 3,
-            issuer_cn: "Test TSA CA",
-            subject_cn: "Test TSA Signer",
+            issuer_cn: "Test CA",
+            subject_cn: "Test Leaf",
             not_before: make_instant!("2026-01-01T00:00:00Z"),
             not_after: make_instant!("2028-01-01T00:00:00Z"),
-            subject_key: &signer_key,
+            subject_key: &leaf_key,
             issuer_key: &root_key,
             extensions,
         })
@@ -150,111 +154,254 @@ fn test_verify_signer_cert_extensions() {
     // KeyUsage / BasicConstraints, and with non-critical informational
     // extensions.
     assert_eq!(
-        verify_signer_cert_extensions(&make_signer(Version::V3, default_signer_extensions())),
+        verify_leaf_constraints(
+            &make_leaf(Version::V3, default_signer_extensions()),
+            sig_or_nr,
+            Some(ID_KP_TIME_STAMPING),
+        ),
         Ok(())
     );
-
-    let non_repudiation_exts = vec![
-        make_ext(false, &KeyUsage(KeyUsages::NonRepudiation.into())),
-        make_ext(true, &ExtendedKeyUsage(vec![ID_KP_TIME_STAMPING])),
-        raw_ext(ID_CE_INHIBIT_ANY_POLICY, false, &[0x02, 0x01, 0x00]),
-    ];
     assert_eq!(
-        verify_signer_cert_extensions(&make_signer(Version::V3, non_repudiation_exts)),
+        verify_leaf_constraints(
+            &make_leaf(
+                Version::V3,
+                vec![
+                    make_ext(false, &KeyUsage(KeyUsages::NonRepudiation.into())),
+                    make_ext(true, &ExtendedKeyUsage(vec![ID_KP_TIME_STAMPING])),
+                    raw_ext(ID_CE_INHIBIT_ANY_POLICY, false, &[0x02, 0x01, 0x00]),
+                ],
+            ),
+            sig_or_nr,
+            Some(ID_KP_TIME_STAMPING),
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        verify_leaf_constraints(
+            &make_leaf(
+                Version::V3,
+                vec![make_ext(true, &ExtendedKeyUsage(vec![ID_KP_TIME_STAMPING]))]
+            ),
+            sig_or_nr,
+            Some(ID_KP_TIME_STAMPING),
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        verify_leaf_constraints(
+            &make_leaf(
+                Version::V3,
+                vec![
+                    make_ext(true, &BasicConstraints { ca: true, path_len_constraint: None }),
+                    make_ext(true, &KeyUsage(KeyUsages::DigitalSignature | KeyUsages::KeyCertSign)),
+                ],
+            ),
+            dig_sig_only,
+            None,
+        ),
         Ok(())
     );
 
-    let minimal_exts = vec![make_ext(true, &ExtendedKeyUsage(vec![ID_KP_TIME_STAMPING]))];
-    assert_eq!(verify_signer_cert_extensions(&make_signer(Version::V3, minimal_exts)), Ok(()));
+    // RFC 5280 Section 4.2.1.12 accepts non-critical and multi-OID
+    // leaf ExtendedKeyUsage containing the required OID.
+    for exts in [
+        vec![make_ext(false, &ExtendedKeyUsage(vec![ID_KP_TIME_STAMPING]))],
+        vec![make_ext(true, &ExtendedKeyUsage(vec![ID_KP_TIME_STAMPING, ID_KP_CODE_SIGNING]))],
+    ] {
+        assert_eq!(
+            verify_leaf_constraints(
+                &make_leaf(Version::V3, exts),
+                sig_or_nr,
+                Some(ID_KP_TIME_STAMPING),
+            ),
+            Ok(())
+        );
+    }
+
+    // Missing, mismatched, or anyExtendedKeyUsage-only leaf EKU fails with
+    // MissingExtendedKeyUsage(required_oid).
+    for bad_exts in [
+        vec![],
+        vec![make_ext(true, &ExtendedKeyUsage(vec![ID_KP_CODE_SIGNING]))],
+        vec![make_ext(false, &ExtendedKeyUsage(vec![ANY_EXTENDED_KEY_USAGE]))],
+    ] {
+        assert_eq!(
+            verify_leaf_constraints(
+                &make_leaf(Version::V3, bad_exts),
+                sig_or_nr,
+                Some(ID_KP_TIME_STAMPING),
+            ),
+            Err(X509Error::MissingExtendedKeyUsage(ID_KP_TIME_STAMPING))
+        );
+    }
+
+    // With required_eku: None, absent EKU or EKU containing anyExtendedKeyUsage
+    // (critical or non-critical) is accepted, while purpose-restricted EKU
+    // (critical or non-critical) fails per RFC 5280 Section 4.2.1.12.
+    for exts in [
+        vec![],
+        vec![make_ext(false, &ExtendedKeyUsage(vec![ANY_EXTENDED_KEY_USAGE]))],
+        vec![make_ext(true, &ExtendedKeyUsage(vec![ANY_EXTENDED_KEY_USAGE]))],
+        vec![make_ext(false, &ExtendedKeyUsage(vec![ID_KP_SERVER_AUTH, ANY_EXTENDED_KEY_USAGE]))],
+    ] {
+        assert_eq!(
+            verify_leaf_constraints(&make_leaf(Version::V3, exts), dig_sig_only, None),
+            Ok(())
+        );
+    }
+    for critical in [false, true] {
+        assert_eq!(
+            verify_leaf_constraints(
+                &make_leaf(
+                    Version::V3,
+                    vec![make_ext(critical, &ExtendedKeyUsage(vec![ID_KP_SERVER_AUTH]))],
+                ),
+                dig_sig_only,
+                None,
+            ),
+            Err(X509Error::MissingExtendedKeyUsage(ANY_EXTENDED_KEY_USAGE))
+        );
+    }
 
     // Non-v3 certificates are rejected.
     for bad_version in [Version::V1, Version::V2] {
         assert_eq!(
-            verify_signer_cert_extensions(&make_signer(bad_version, default_signer_extensions())),
-            Err(TimeStampTokenError::X509(X509Error::UnsupportedCertificateVersion))
+            verify_leaf_constraints(
+                &make_leaf(bad_version, default_signer_extensions()),
+                sig_or_nr,
+                Some(ID_KP_TIME_STAMPING),
+            ),
+            Err(X509Error::UnsupportedCertificateVersion)
         );
     }
 
-    // Missing, non-critical, or multi-purpose ExtendedKeyUsage is rejected per
-    // RFC 3161 Section 2.3.
-    assert_eq!(
-        verify_signer_cert_extensions(&make_signer(Version::V3, vec![])),
-        Err(TimeStampTokenError::MissingTimeStampingExtendedKeyUsage)
-    );
-    assert_eq!(
-        verify_signer_cert_extensions(&make_signer(
-            Version::V3,
-            vec![make_ext(false, &ExtendedKeyUsage(vec![ID_KP_TIME_STAMPING]))]
-        )),
-        Err(TimeStampTokenError::MissingTimeStampingExtendedKeyUsage)
-    );
-    assert_eq!(
-        verify_signer_cert_extensions(&make_signer(
-            Version::V3,
-            vec![make_ext(true, &ExtendedKeyUsage(vec![ID_KP_TIME_STAMPING, ID_KP_CODE_SIGNING]))]
-        )),
-        Err(TimeStampTokenError::MissingTimeStampingExtendedKeyUsage)
-    );
-
-    // Corrupt ExtendedKeyUsage DER propagates TimeStampTokenError::Der rather
-    // than masking as MissingTimeStampingExtendedKeyUsage.
+    // Corrupt or empty EKU (critical or non-critical) and corrupt
+    // BasicConstraints DER propagate X509Error::Der regardless of required_eku.
+    for (required_eku, critical, raw) in [
+        (Some(ID_KP_TIME_STAMPING), true, &[0x30u8, 0x80][..]),
+        (Some(ID_KP_TIME_STAMPING), true, &[0x30u8, 0x00][..]),
+        (None, false, &[0x30u8, 0x80][..]),
+        (None, false, &[0x30u8, 0x00][..]),
+    ] {
+        assert!(matches!(
+            verify_leaf_constraints(
+                &make_leaf(Version::V3, vec![raw_ext(ID_CE_EXT_KEY_USAGE, critical, raw)]),
+                sig_or_nr,
+                required_eku,
+            ),
+            Err(X509Error::Der(_))
+        ));
+    }
     assert!(matches!(
-        verify_signer_cert_extensions(&make_signer(
-            Version::V3,
-            vec![raw_ext(ID_CE_EXT_KEY_USAGE, true, &[0x30, 0x80])]
-        )),
-        Err(TimeStampTokenError::Der(_))
+        verify_leaf_constraints(
+            &make_leaf(Version::V3, vec![raw_ext(ID_CE_BASIC_CONSTRAINTS, false, &[0x30, 0x80])]),
+            dig_sig_only,
+            None,
+        ),
+        Err(X509Error::Der(_))
     ));
 
     // Duplicate extension OIDs are rejected per RFC 5280 Section 4.2.
     assert!(matches!(
-        verify_signer_cert_extensions(&make_signer(
-            Version::V3,
-            vec![
-                make_ext(true, &ExtendedKeyUsage(vec![ID_KP_TIME_STAMPING])),
-                make_ext(false, &SubjectKeyIdentifier(OctetString::new([1, 2]).unwrap())),
-                make_ext(false, &SubjectKeyIdentifier(OctetString::new([3, 4]).unwrap())),
-            ]
-        )),
-        Err(TimeStampTokenError::X509(X509Error::Der(_)))
+        verify_leaf_constraints(
+            &make_leaf(
+                Version::V3,
+                vec![
+                    make_ext(false, &SubjectKeyIdentifier(OctetString::new([1, 2]).unwrap())),
+                    make_ext(false, &SubjectKeyIdentifier(OctetString::new([3, 4]).unwrap())),
+                ],
+            ),
+            dig_sig_only,
+            None,
+        ),
+        Err(X509Error::Der(_))
     ));
 
     // Unrecognized critical extensions on the leaf certificate are rejected.
     let mut unhandled_crit_exts = default_signer_extensions();
     unhandled_crit_exts.push(raw_ext(ID_CE_INHIBIT_ANY_POLICY, true, &[0x02, 0x01, 0x00]));
     assert_eq!(
-        verify_signer_cert_extensions(&make_signer(Version::V3, unhandled_crit_exts)),
-        Err(TimeStampTokenError::X509(X509Error::UnhandledCriticalExtension(
-            ID_CE_INHIBIT_ANY_POLICY
-        )))
+        verify_leaf_constraints(
+            &make_leaf(Version::V3, unhandled_crit_exts),
+            sig_or_nr,
+            Some(ID_KP_TIME_STAMPING),
+        ),
+        Err(X509Error::UnhandledCriticalExtension(ID_CE_INHIBIT_ANY_POLICY))
     );
 
-    // BasicConstraints cA=true on leaf signer is rejected.
-    assert_eq!(
-        verify_signer_cert_extensions(&make_signer(
-            Version::V3,
-            vec![
-                make_ext(true, &ExtendedKeyUsage(vec![ID_KP_TIME_STAMPING])),
-                make_ext(true, &BasicConstraints { ca: true, path_len_constraint: None }),
-            ]
-        )),
-        Err(TimeStampTokenError::SignerCertificateIsCa)
-    );
-
-    // KeyUsage without digitalSignature or nonRepudiation is rejected.
+    // KeyUsage intersection: KeyEncipherment fails
+    // DigitalSignature|NonRepudiation, and NonRepudiation-only fails
+    // DigitalSignature-only.
     let no_sig_ku = FlagSet::<KeyUsages>::from(KeyUsages::KeyEncipherment);
     assert_eq!(
-        verify_signer_cert_extensions(&make_signer(
-            Version::V3,
-            vec![
-                make_ext(true, &ExtendedKeyUsage(vec![ID_KP_TIME_STAMPING])),
-                make_ext(true, &KeyUsage(no_sig_ku)),
-            ]
-        )),
-        Err(TimeStampTokenError::X509(X509Error::MissingKeyUsage(
-            KeyUsages::DigitalSignature | KeyUsages::NonRepudiation
-        )))
+        verify_leaf_constraints(
+            &make_leaf(
+                Version::V3,
+                vec![
+                    make_ext(true, &ExtendedKeyUsage(vec![ID_KP_TIME_STAMPING])),
+                    make_ext(true, &KeyUsage(no_sig_ku)),
+                ],
+            ),
+            sig_or_nr,
+            Some(ID_KP_TIME_STAMPING),
+        ),
+        Err(X509Error::MissingKeyUsage(sig_or_nr))
     );
+    assert_eq!(
+        verify_leaf_constraints(
+            &make_leaf(
+                Version::V3,
+                vec![make_ext(true, &KeyUsage(KeyUsages::NonRepudiation.into()))]
+            ),
+            dig_sig_only,
+            None,
+        ),
+        Err(X509Error::MissingKeyUsage(dig_sig_only))
+    );
+
+    // Unconditional SubjectAltName validation (RFC 5280 Section 4.2.1.6): valid
+    // non-empty SAN succeeds (critical or non-critical), while empty or corrupt
+    // SAN DER is rejected regardless of required_eku.
+    let valid_san =
+        SubjectAltName(vec![GeneralName::DnsName(Ia5String::new("leaf.example.com").unwrap())]);
+    for (eku_req, base_exts) in [
+        (None, vec![]),
+        (
+            Some(ID_KP_TIME_STAMPING),
+            vec![make_ext(true, &ExtendedKeyUsage(vec![ID_KP_TIME_STAMPING]))],
+        ),
+    ] {
+        for critical in [false, true] {
+            let mut ok_exts = base_exts.clone();
+            ok_exts.push(make_ext(critical, &valid_san));
+            assert_eq!(
+                verify_leaf_constraints(&make_leaf(Version::V3, ok_exts), dig_sig_only, eku_req),
+                Ok(())
+            );
+
+            let mut empty_san_exts = base_exts.clone();
+            empty_san_exts.push(raw_ext(ID_CE_SUBJECT_ALT_NAME, critical, &[0x30, 0x00]));
+            assert!(matches!(
+                verify_leaf_constraints(
+                    &make_leaf(Version::V3, empty_san_exts),
+                    dig_sig_only,
+                    eku_req,
+                ),
+                Err(X509Error::Der(_))
+            ));
+        }
+
+        let mut corrupt_san_exts = base_exts;
+        corrupt_san_exts.push(raw_ext(ID_CE_SUBJECT_ALT_NAME, false, &[0x30, 0x80]));
+        assert!(matches!(
+            verify_leaf_constraints(
+                &make_leaf(Version::V3, corrupt_san_exts),
+                dig_sig_only,
+                eku_req,
+            ),
+            Err(X509Error::Der(_))
+        ));
+    }
 }
 
 #[test]
@@ -277,20 +424,27 @@ fn test_verify_ca_constraints() {
     // Valid CA with pathLenConstraint = 1 allows 0 or 1 intermediates below and
     // rejects 2.
     let ca_pathlen_1 = make_ca(Version::V3, default_ca_extensions(Some(1)));
-    assert_eq!(verify_ca_constraints(&ca_pathlen_1, 0), Ok(()));
-    assert_eq!(verify_ca_constraints(&ca_pathlen_1, 1), Ok(()));
-    assert_eq!(verify_ca_constraints(&ca_pathlen_1, 2), Err(X509Error::PathLenConstraintExceeded));
+    assert_eq!(verify_ca_constraints(&ca_pathlen_1, 0, Some(ID_KP_TIME_STAMPING)), Ok(()));
+    assert_eq!(verify_ca_constraints(&ca_pathlen_1, 1, Some(ID_KP_TIME_STAMPING)), Ok(()));
+    assert_eq!(
+        verify_ca_constraints(&ca_pathlen_1, 2, Some(ID_KP_TIME_STAMPING)),
+        Err(X509Error::PathLenConstraintExceeded)
+    );
 
     // Non-v3 CA certificate is rejected.
     assert_eq!(
-        verify_ca_constraints(&make_ca(Version::V1, default_ca_extensions(None)), 0),
+        verify_ca_constraints(
+            &make_ca(Version::V1, default_ca_extensions(None)),
+            0,
+            Some(ID_KP_TIME_STAMPING),
+        ),
         Err(X509Error::UnsupportedCertificateVersion)
     );
 
     // Missing or cA=false BasicConstraints is rejected; corrupt DER (or u8
     // overflow on pathLenConstraint = 256) propagates X509Error::Der.
     assert_eq!(
-        verify_ca_constraints(&make_ca(Version::V3, vec![]), 0),
+        verify_ca_constraints(&make_ca(Version::V3, vec![]), 0, Some(ID_KP_TIME_STAMPING)),
         Err(X509Error::MissingCaBasicConstraints)
     );
     assert_eq!(
@@ -299,7 +453,8 @@ fn test_verify_ca_constraints() {
                 Version::V3,
                 vec![make_ext(true, &BasicConstraints { ca: false, path_len_constraint: None })]
             ),
-            0
+            0,
+            Some(ID_KP_TIME_STAMPING),
         ),
         Err(X509Error::MissingCaBasicConstraints)
     );
@@ -314,7 +469,8 @@ fn test_verify_ca_constraints() {
                     &[0x30, 0x07, 0x01, 0x01, 0xFF, 0x02, 0x02, 0x01, 0x00]
                 )]
             ),
-            0
+            0,
+            Some(ID_KP_TIME_STAMPING),
         ),
         Err(X509Error::Der(_))
     ));
@@ -329,36 +485,70 @@ fn test_verify_ca_constraints() {
                     make_ext(true, &KeyUsage(KeyUsages::DigitalSignature.into())),
                 ]
             ),
-            0
+            0,
+            Some(ID_KP_TIME_STAMPING),
         ),
         Err(X509Error::MissingKeyUsage(KeyUsages::KeyCertSign.into()))
     );
 
-    // CA ExtendedKeyUsage permits id-kp-timeStamping or anyExtendedKeyUsage
-    // (critical or non-critical) and rejects unrelated purposes such as
-    // id-kp-serverAuth.
+    // CA ExtendedKeyUsage with required_eku: Some(oid) permits `oid` or
+    // anyExtendedKeyUsage (critical or non-critical) and rejects unrelated
+    // purposes such as id-kp-serverAuth.
     for (critical, allowed_oid) in
         [(false, ID_KP_TIME_STAMPING), (true, ID_KP_TIME_STAMPING), (false, ANY_EXTENDED_KEY_USAGE)]
     {
         let mut exts = default_ca_extensions(None);
         exts.push(make_ext(critical, &ExtendedKeyUsage(vec![allowed_oid])));
-        assert_eq!(verify_ca_constraints(&make_ca(Version::V3, exts), 0), Ok(()));
+        assert_eq!(
+            verify_ca_constraints(&make_ca(Version::V3, exts), 0, Some(ID_KP_TIME_STAMPING)),
+            Ok(())
+        );
     }
 
     for critical in [false, true] {
         let mut tls_only_ca_exts = default_ca_extensions(None);
         tls_only_ca_exts.push(make_ext(critical, &ExtendedKeyUsage(vec![ID_KP_SERVER_AUTH])));
         assert_eq!(
-            verify_ca_constraints(&make_ca(Version::V3, tls_only_ca_exts), 0),
+            verify_ca_constraints(
+                &make_ca(Version::V3, tls_only_ca_exts),
+                0,
+                Some(ID_KP_TIME_STAMPING),
+            ),
             Err(X509Error::MissingExtendedKeyUsage(ID_KP_TIME_STAMPING))
         );
     }
+
+    // With required_eku: None, CA EKU must permit anyExtendedKeyUsage
+    // (critical or non-critical); unrelated EKUs fail per RFC 5280 Section
+    // 4.2.1.12, and empty EKU (`SEQUENCE {}`) fails DER validation.
+    for critical in [false, true] {
+        let mut any_eku_ca_exts = default_ca_extensions(None);
+        any_eku_ca_exts.push(make_ext(critical, &ExtendedKeyUsage(vec![ANY_EXTENDED_KEY_USAGE])));
+        assert_eq!(verify_ca_constraints(&make_ca(Version::V3, any_eku_ca_exts), 0, None), Ok(()));
+
+        let mut tls_ca_exts = default_ca_extensions(None);
+        tls_ca_exts.push(make_ext(critical, &ExtendedKeyUsage(vec![ID_KP_SERVER_AUTH])));
+        assert_eq!(
+            verify_ca_constraints(&make_ca(Version::V3, tls_ca_exts), 0, None),
+            Err(X509Error::MissingExtendedKeyUsage(ANY_EXTENDED_KEY_USAGE))
+        );
+    }
+    let mut empty_eku_ca_exts = default_ca_extensions(None);
+    empty_eku_ca_exts.push(raw_ext(ID_CE_EXT_KEY_USAGE, false, &[0x30, 0x00]));
+    assert!(matches!(
+        verify_ca_constraints(&make_ca(Version::V3, empty_eku_ca_exts), 0, None),
+        Err(X509Error::Der(_))
+    ));
 
     // Critical NameConstraints on a CA certificate is rejected as unhandled.
     let mut name_constrained_exts = default_ca_extensions(None);
     name_constrained_exts.push(raw_ext(ID_CE_NAME_CONSTRAINTS, true, &[0x30, 0x00]));
     assert_eq!(
-        verify_ca_constraints(&make_ca(Version::V3, name_constrained_exts), 0),
+        verify_ca_constraints(
+            &make_ca(Version::V3, name_constrained_exts),
+            0,
+            Some(ID_KP_TIME_STAMPING),
+        ),
         Err(X509Error::UnhandledCriticalExtension(ID_CE_NAME_CONSTRAINTS))
     );
 }
@@ -423,9 +613,18 @@ fn test_verify_certificate_chain_validity_and_self_issued_path_len() {
         Err(X509Error::CertificateValidityPeriod)
     );
 
+    let sig_or_nr = KeyUsages::DigitalSignature | KeyUsages::NonRepudiation;
+
     // Empty trusted roots fails immediately.
     assert_eq!(
-        verify_certificate_chain(&leaf_under_rollover, &[], &[], not_before),
+        verify_certificate_chain(
+            &leaf_under_rollover,
+            &[],
+            &[],
+            not_before,
+            sig_or_nr,
+            Some(ID_KP_TIME_STAMPING),
+        ),
         Err(X509Error::EmptyTrustedRoots)
     );
 
@@ -436,6 +635,8 @@ fn test_verify_certificate_chain_validity_and_self_issued_path_len() {
             &[],
             core::slice::from_ref(&leaf_under_rollover),
             not_before,
+            sig_or_nr,
+            Some(ID_KP_TIME_STAMPING),
         ),
         Ok(())
     );
@@ -447,6 +648,8 @@ fn test_verify_certificate_chain_validity_and_self_issued_path_len() {
             &[leaf_under_rollover.clone(), self_issued_rollover],
             core::slice::from_ref(&root_pathlen_0),
             not_before,
+            sig_or_nr,
+            Some(ID_KP_TIME_STAMPING),
         ),
         Ok(())
     );
@@ -481,8 +684,100 @@ fn test_verify_certificate_chain_validity_and_self_issued_path_len() {
             &[leaf_under_sub_ca.clone(), non_self_issued_sub_ca],
             core::slice::from_ref(&root_pathlen_0),
             not_before,
+            sig_or_nr,
+            Some(ID_KP_TIME_STAMPING),
         ),
         Err(X509Error::PathLenConstraintExceeded)
+    );
+
+    // Valid leaf signed by an expired issuer fails with
+    // CertificateValidityPeriod in verify_issuer.
+    let expired_issuer = build_cert(&CertSpec {
+        version: Version::V3,
+        serial: 6,
+        issuer_cn: "Test TSA Sub CA",
+        subject_cn: "Test TSA Sub CA",
+        not_before: make_instant!("2024-01-01T00:00:00Z"),
+        not_after: make_instant!("2025-01-01T00:00:00Z"),
+        subject_key: &sub_ca_key,
+        issuer_key: &sub_ca_key,
+        extensions: default_ca_extensions(None),
+    });
+    assert_eq!(
+        verify_certificate_chain(
+            &leaf_under_sub_ca,
+            &[],
+            core::slice::from_ref(&expired_issuer),
+            not_before,
+            sig_or_nr,
+            Some(ID_KP_TIME_STAMPING),
+        ),
+        Err(X509Error::CertificateValidityPeriod)
+    );
+
+    // Direct trust-anchor leaf still runs verify_leaf_constraints before
+    // returning Ok (keyCertSign-only root fails DigitalSignature check).
+    let dig_sig = FlagSet::<KeyUsages>::from(KeyUsages::DigitalSignature);
+    assert_eq!(
+        verify_certificate_chain(
+            &root_pathlen_0,
+            &[],
+            core::slice::from_ref(&root_pathlen_0),
+            not_before,
+            dig_sig,
+            None,
+        ),
+        Err(X509Error::MissingKeyUsage(dig_sig))
+    );
+
+    // verify_certificate_chain threads required_eku into verify_issuer: an
+    // issuer constrained to id-kp-timeStamping passes when required_eku is
+    // Some(ID_KP_TIME_STAMPING) and fails when required_eku is None.
+    let mut tsa_issuer_exts = default_ca_extensions(None);
+    tsa_issuer_exts.push(make_ext(false, &ExtendedKeyUsage(vec![ID_KP_TIME_STAMPING])));
+    let tsa_issuer = build_cert(&CertSpec {
+        version: Version::V3,
+        serial: 7,
+        issuer_cn: "Test TSA Sub CA",
+        subject_cn: "Test TSA Sub CA",
+        not_before,
+        not_after,
+        subject_key: &sub_ca_key,
+        issuer_key: &sub_ca_key,
+        extensions: tsa_issuer_exts,
+    });
+    assert_eq!(
+        verify_certificate_chain(
+            &leaf_under_sub_ca,
+            &[],
+            core::slice::from_ref(&tsa_issuer),
+            not_before,
+            sig_or_nr,
+            Some(ID_KP_TIME_STAMPING),
+        ),
+        Ok(())
+    );
+    let leaf_no_eku = build_cert(&CertSpec {
+        version: Version::V3,
+        serial: 8,
+        issuer_cn: "Test TSA Sub CA",
+        subject_cn: "Test Leaf",
+        not_before,
+        not_after,
+        subject_key: &signer_key,
+        issuer_key: &sub_ca_key,
+        extensions: vec![make_ext(true, &KeyUsage(dig_sig))],
+    });
+    assert_eq!(
+        verify_certificate_chain(
+            &leaf_no_eku,
+            &[],
+            core::slice::from_ref(&tsa_issuer),
+            not_before,
+            dig_sig,
+            None,
+        ),
+        Err(X509Error::MissingExtendedKeyUsage(ANY_EXTENDED_KEY_USAGE))
     );
 }
 
@@ -555,13 +850,17 @@ fn test_verify_certificate_chain_max_depth_error_precedence_and_dos_bound() {
         (leaf, token_certs, root)
     };
 
+    let sig_or_nr = KeyUsages::DigitalSignature | KeyUsages::NonRepudiation;
+
     let (leaf_ok, certs_ok, root_ok) = build_chain_of_len(MAX_CHAIN_DEPTH);
     assert_eq!(
         verify_certificate_chain(
             &leaf_ok,
             &certs_ok,
             core::slice::from_ref(&root_ok),
-            validation_time
+            validation_time,
+            sig_or_nr,
+            Some(ID_KP_TIME_STAMPING),
         ),
         Ok(())
     );
@@ -572,7 +871,9 @@ fn test_verify_certificate_chain_max_depth_error_precedence_and_dos_bound() {
             &leaf_too_deep,
             &certs_too_deep,
             core::slice::from_ref(&root_too_deep),
-            validation_time
+            validation_time,
+            sig_or_nr,
+            Some(ID_KP_TIME_STAMPING),
         ),
         Err(X509Error::UntrustedCertificateChain)
     );
@@ -642,7 +943,14 @@ fn test_verify_certificate_chain_max_depth_error_precedence_and_dos_bound() {
             vec![leaf.clone(), interm_old_wrong_key.clone(), interm_new.clone()],
         ] {
             assert_eq!(
-                verify_certificate_chain(&leaf, &bundle, &roots, validation_time),
+                verify_certificate_chain(
+                    &leaf,
+                    &bundle,
+                    &roots,
+                    validation_time,
+                    sig_or_nr,
+                    Some(ID_KP_TIME_STAMPING),
+                ),
                 Err(X509Error::UntrustedCertificateChain)
             );
         }
@@ -686,6 +994,8 @@ fn test_verify_certificate_chain_max_depth_error_precedence_and_dos_bound() {
             &adversarial_bundle,
             core::slice::from_ref(&unrelated_trusted_root),
             validation_time,
+            sig_or_nr,
+            Some(ID_KP_TIME_STAMPING),
         ),
         Err(X509Error::UntrustedCertificateChain)
     );
