@@ -70,8 +70,11 @@ pub fn pvalidate(
     let validated = validated as u32;
     let result: u32;
     let carry: u8;
-    // Safety: this call does not modify the guest memory contents, so does not
-    // violate memory safety.
+    // SAFETY: `PVALIDATE` updates the RMP entry for the page backing the linear
+    // address in `RAX` and does not modify guest RAM contents. It walks the
+    // guest page tables (and may set ACCESSED bits), so `nomem` must not be
+    // specified — otherwise the compiler may reorder page-table writes across
+    // this instruction or eliminate them as dead stores.
     unsafe {
         asm!(
             "pvalidate",
@@ -81,7 +84,7 @@ pub fn pvalidate(
             in("edx") validated,
             lateout("eax") result,
             lateout("dl") carry,
-            options(nomem, nostack)
+            options(nostack)
         );
     }
     if result == 0 {
