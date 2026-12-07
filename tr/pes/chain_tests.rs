@@ -19,8 +19,8 @@ use const_oid::{
     db::{
         rfc5280::{
             ANY_EXTENDED_KEY_USAGE, ID_CE_BASIC_CONSTRAINTS, ID_CE_EXT_KEY_USAGE,
-            ID_CE_INHIBIT_ANY_POLICY, ID_CE_NAME_CONSTRAINTS, ID_CE_SUBJECT_KEY_IDENTIFIER,
-            ID_KP_CODE_SIGNING, ID_KP_SERVER_AUTH, ID_KP_TIME_STAMPING,
+            ID_CE_INHIBIT_ANY_POLICY, ID_CE_NAME_CONSTRAINTS, ID_KP_CODE_SIGNING,
+            ID_KP_SERVER_AUTH, ID_KP_TIME_STAMPING,
         },
         rfc5912::ECDSA_WITH_SHA_256,
     },
@@ -44,8 +44,7 @@ use x509_cert::{
 };
 
 use super::{
-    IssuerAndSerialNumber, MAX_CHAIN_DEPTH, SignerIdentifier, TimeStampTokenError,
-    find_signer_certificates, verify_ca_constraints, verify_cert_validity_contains,
+    MAX_CHAIN_DEPTH, TimeStampTokenError, verify_ca_constraints, verify_cert_validity_contains,
     verify_certificate_chain, verify_signer_cert_extensions,
 };
 
@@ -79,7 +78,7 @@ pub(crate) fn make_ext<T: AssociatedOid + Encode>(critical: bool, value: &T) -> 
     }
 }
 
-fn raw_ext(extn_id: ObjectIdentifier, critical: bool, raw_der: &[u8]) -> Extension {
+pub(crate) fn raw_ext(extn_id: ObjectIdentifier, critical: bool, raw_der: &[u8]) -> Extension {
     Extension { extn_id, critical, extn_value: OctetString::new(raw_der).unwrap() }
 }
 
@@ -126,110 +125,6 @@ pub(crate) fn default_signer_extensions() -> Vec<Extension> {
         make_ext(true, &KeyUsage(KeyUsages::DigitalSignature.into())),
         make_ext(true, &ExtendedKeyUsage(vec![ID_KP_TIME_STAMPING])),
     ]
-}
-
-#[test]
-fn test_find_signer_certificates_by_issuer_serial_and_ski() {
-    let root_key = p256_key(0x11);
-    let signer_key = p256_key(0x22);
-    let other_key = p256_key(0x33);
-    let shared_ski = b"shared-tsa-key-id";
-
-    let mut exts_with_ski = default_signer_extensions();
-    exts_with_ski.push(make_ext(
-        false,
-        &SubjectKeyIdentifier(OctetString::new(shared_ski.as_slice()).unwrap()),
-    ));
-
-    let older_signer = build_cert(&CertSpec {
-        version: Version::V3,
-        serial: 10,
-        issuer_cn: "Test TSA CA",
-        subject_cn: "Test TSA Signer",
-        not_before: make_instant!("2024-01-01T00:00:00Z"),
-        not_after: make_instant!("2025-01-01T00:00:00Z"),
-        subject_key: &signer_key,
-        issuer_key: &root_key,
-        extensions: exts_with_ski.clone(),
-    });
-    let renewed_signer = build_cert(&CertSpec {
-        version: Version::V3,
-        serial: 11,
-        issuer_cn: "Test TSA CA",
-        subject_cn: "Test TSA Signer",
-        not_before: make_instant!("2025-01-01T00:00:00Z"),
-        not_after: make_instant!("2028-01-01T00:00:00Z"),
-        subject_key: &signer_key,
-        issuer_key: &root_key,
-        extensions: exts_with_ski,
-    });
-    let unrelated_cert = build_cert(&CertSpec {
-        version: Version::V3,
-        serial: 99,
-        issuer_cn: "Other CA",
-        subject_cn: "Other Cert",
-        not_before: make_instant!("2025-01-01T00:00:00Z"),
-        not_after: make_instant!("2028-01-01T00:00:00Z"),
-        subject_key: &other_key,
-        issuer_key: &root_key,
-        extensions: default_signer_extensions(),
-    });
-
-    let bundle = [older_signer.clone(), unrelated_cert, renewed_signer.clone()];
-
-    // IssuerAndSerialNumber selects only the exact certificate.
-    let iasn_sid = SignerIdentifier::IssuerAndSerialNumber(IssuerAndSerialNumber {
-        issuer: "CN=Test TSA CA".parse().unwrap(),
-        serial_number: SerialNumber::from(11u32),
-    });
-    assert_eq!(find_signer_certificates(&bundle, &iasn_sid), Ok(vec![&renewed_signer]));
-
-    let missing_iasn = SignerIdentifier::IssuerAndSerialNumber(IssuerAndSerialNumber {
-        issuer: "CN=Test TSA CA".parse().unwrap(),
-        serial_number: SerialNumber::from(42u32),
-    });
-    assert_eq!(
-        find_signer_certificates(&bundle, &missing_iasn),
-        Err(TimeStampTokenError::SignerCertificateNotFound)
-    );
-    assert_eq!(
-        find_signer_certificates(&[], &iasn_sid),
-        Err(TimeStampTokenError::SignerCertificateNotFound)
-    );
-
-    // SubjectKeyIdentifier returns all matching certificates in wire order so
-    // callers can disambiguate renewed certificates sharing a keypair.
-    let ski_sid =
-        SignerIdentifier::SubjectKeyIdentifier(OctetString::new(shared_ski.as_slice()).unwrap());
-    assert_eq!(
-        find_signer_certificates(&bundle, &ski_sid),
-        Ok(vec![&older_signer, &renewed_signer])
-    );
-
-    let unknown_ski = SignerIdentifier::SubjectKeyIdentifier(
-        OctetString::new(b"unknown-ski".as_slice()).unwrap(),
-    );
-    assert_eq!(
-        find_signer_certificates(&bundle, &unknown_ski),
-        Err(TimeStampTokenError::SignerCertificateNotFound)
-    );
-
-    // Malformed SKI DER propagates TimeStampTokenError::Der.
-    let malformed_ski_cert = build_cert(&CertSpec {
-        version: Version::V3,
-        serial: 12,
-        issuer_cn: "Test TSA CA",
-        subject_cn: "Malformed SKI",
-        not_before: make_instant!("2025-01-01T00:00:00Z"),
-        not_after: make_instant!("2028-01-01T00:00:00Z"),
-        subject_key: &signer_key,
-        issuer_key: &root_key,
-        extensions: vec![raw_ext(ID_CE_SUBJECT_KEY_IDENTIFIER, false, &[0xFF, 0x00])],
-    });
-    assert!(matches!(
-        find_signer_certificates(&[malformed_ski_cert], &ski_sid),
-        Err(TimeStampTokenError::Der(_))
-    ));
 }
 
 #[test]

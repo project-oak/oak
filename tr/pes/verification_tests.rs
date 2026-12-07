@@ -15,13 +15,26 @@
 use alloc::{vec, vec::Vec};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use const_oid::db::{
+    rfc5280::ID_CE_SUBJECT_KEY_IDENTIFIER,
+    rfc5912::{
+        ECDSA_WITH_SHA_384, ECDSA_WITH_SHA_512, ID_EC_PUBLIC_KEY, ID_SHA_1, ID_SHA_256, ID_SHA_384,
+        ID_SHA_512, RSA_ENCRYPTION, SECP_256_R_1, SHA_1_WITH_RSA_ENCRYPTION,
+        SHA_256_WITH_RSA_ENCRYPTION, SHA_384_WITH_RSA_ENCRYPTION,
+    },
+};
+use oak_time::make_instant;
 use x509_cert::{
+    Version,
     attr::Attribute,
-    der::Any,
+    der::{Any, Tag},
     ext::{Extension, Extensions},
 };
 
-use super::*;
+use super::{
+    chain_tests::{CertSpec, build_cert, default_signer_extensions, make_ext, p256_key, raw_ext},
+    *,
+};
 
 pub(crate) fn load_globalsign_token_der() -> Vec<u8> {
     let token_b64 = include_str!("testdata/globalsign_token.b64").trim();
@@ -823,4 +836,272 @@ fn test_verify_time_stamp_token_structural_and_candidate_precedence_errors() {
             Err(TimeStampTokenError::UntrustedCertificateChain)
         );
     }
+}
+
+fn alg_id(oid: ObjectIdentifier, parameters: Option<Any>) -> AlgorithmIdentifierOwned {
+    AlgorithmIdentifierOwned { oid, parameters }
+}
+
+fn malformed_non_empty_null() -> Any {
+    Any::new(Tag::Null, [0xDE, 0xAD]).expect("should construct raw Any with Tag::Null")
+}
+
+#[test]
+fn test_signature_algorithm_from_cms_algorithms() {
+    // Invalid `digest_alg_id` errors must propagate and take precedence over
+    // `sig_alg`.
+    assert_eq!(
+        SignatureAlgorithm::from_cms_algorithms(
+            &alg_id(ID_SHA_1, None),
+            &alg_id(SHA_1_WITH_RSA_ENCRYPTION, None)
+        ),
+        Err(TimeStampTokenError::UnsupportedDigestAlgorithm(ID_SHA_1))
+    );
+    let bad_digest_param = Any::encode_from(&ID_SHA_256).unwrap();
+    assert_eq!(
+        SignatureAlgorithm::from_cms_algorithms(
+            &alg_id(ID_SHA_256, Some(bad_digest_param)),
+            &alg_id(RSA_ENCRYPTION, None)
+        ),
+        Err(TimeStampTokenError::InvalidDigestAlgorithmParameters(ID_SHA_256))
+    );
+    assert_eq!(
+        SignatureAlgorithm::from_cms_algorithms(
+            &alg_id(ID_SHA_256, Some(malformed_non_empty_null())),
+            &alg_id(RSA_ENCRYPTION, None)
+        ),
+        Err(TimeStampTokenError::InvalidDigestAlgorithmParameters(ID_SHA_256))
+    );
+
+    for (digest_oid, digest_alg) in [
+        (ID_SHA_256, DigestAlgorithm::Sha256),
+        (ID_SHA_384, DigestAlgorithm::Sha384),
+        (ID_SHA_512, DigestAlgorithm::Sha512),
+    ] {
+        let digest_id = alg_id(digest_oid, None);
+
+        // RSA_ENCRYPTION in SignerInfo.signatureAlgorithm (None or NULL
+        // params).
+        assert_eq!(
+            SignatureAlgorithm::from_cms_algorithms(&digest_id, &alg_id(RSA_ENCRYPTION, None)),
+            Ok(SignatureAlgorithm::RsaPkcs1v15(digest_alg))
+        );
+        assert_eq!(
+            SignatureAlgorithm::from_cms_algorithms(
+                &digest_id,
+                &alg_id(RSA_ENCRYPTION, Some(Any::null()))
+            ),
+            Ok(SignatureAlgorithm::RsaPkcs1v15(digest_alg))
+        );
+        let non_null_rsa_param = Any::encode_from(&ID_SHA_256).unwrap();
+        assert_eq!(
+            SignatureAlgorithm::from_cms_algorithms(
+                &digest_id,
+                &alg_id(RSA_ENCRYPTION, Some(non_null_rsa_param))
+            ),
+            Err(TimeStampTokenError::InvalidSignatureAlgorithmParameters(RSA_ENCRYPTION))
+        );
+        assert_eq!(
+            SignatureAlgorithm::from_cms_algorithms(
+                &digest_id,
+                &alg_id(RSA_ENCRYPTION, Some(malformed_non_empty_null()))
+            ),
+            Err(TimeStampTokenError::InvalidSignatureAlgorithmParameters(RSA_ENCRYPTION))
+        );
+
+        // Legacy fallback: ID_EC_PUBLIC_KEY in SignerInfo.signatureAlgorithm
+        // (None or NULL params).
+        assert_eq!(
+            SignatureAlgorithm::from_cms_algorithms(&digest_id, &alg_id(ID_EC_PUBLIC_KEY, None)),
+            Ok(SignatureAlgorithm::Ecdsa(digest_alg))
+        );
+        assert_eq!(
+            SignatureAlgorithm::from_cms_algorithms(
+                &digest_id,
+                &alg_id(ID_EC_PUBLIC_KEY, Some(Any::null()))
+            ),
+            Ok(SignatureAlgorithm::Ecdsa(digest_alg))
+        );
+        let curve_param = Any::encode_from(&SECP_256_R_1).unwrap();
+        assert_eq!(
+            SignatureAlgorithm::from_cms_algorithms(
+                &digest_id,
+                &alg_id(ID_EC_PUBLIC_KEY, Some(curve_param))
+            ),
+            Err(TimeStampTokenError::InvalidSignatureAlgorithmParameters(ID_EC_PUBLIC_KEY))
+        );
+        assert_eq!(
+            SignatureAlgorithm::from_cms_algorithms(
+                &digest_id,
+                &alg_id(ID_EC_PUBLIC_KEY, Some(malformed_non_empty_null()))
+            ),
+            Err(TimeStampTokenError::InvalidSignatureAlgorithmParameters(ID_EC_PUBLIC_KEY))
+        );
+    }
+
+    // Combined signature OIDs: matching (both RSA and ECDSA), invalid params,
+    // and incompatible digest algorithms.
+    for rsa_params in [None, Some(Any::null())] {
+        assert_eq!(
+            SignatureAlgorithm::from_cms_algorithms(
+                &alg_id(ID_SHA_384, None),
+                &alg_id(SHA_384_WITH_RSA_ENCRYPTION, rsa_params)
+            ),
+            Ok(SignatureAlgorithm::RsaPkcs1v15(DigestAlgorithm::Sha384))
+        );
+    }
+    assert_eq!(
+        SignatureAlgorithm::from_cms_algorithms(
+            &alg_id(ID_SHA_256, None),
+            &alg_id(SHA_256_WITH_RSA_ENCRYPTION, Some(malformed_non_empty_null()))
+        ),
+        Err(TimeStampTokenError::InvalidSignatureAlgorithmParameters(SHA_256_WITH_RSA_ENCRYPTION))
+    );
+    assert_eq!(
+        SignatureAlgorithm::from_cms_algorithms(
+            &alg_id(ID_SHA_512, None),
+            &alg_id(ECDSA_WITH_SHA_512, None)
+        ),
+        Ok(SignatureAlgorithm::Ecdsa(DigestAlgorithm::Sha512))
+    );
+    assert_eq!(
+        SignatureAlgorithm::from_cms_algorithms(
+            &alg_id(ID_SHA_256, None),
+            &alg_id(ECDSA_WITH_SHA_384, Some(Any::null()))
+        ),
+        Err(TimeStampTokenError::InvalidSignatureAlgorithmParameters(ECDSA_WITH_SHA_384))
+    );
+    assert_eq!(
+        SignatureAlgorithm::from_cms_algorithms(
+            &alg_id(ID_SHA_256, None),
+            &alg_id(ECDSA_WITH_SHA_384, None)
+        ),
+        Err(TimeStampTokenError::IncompatibleDigestAndSignatureAlgorithms {
+            digest_alg: ID_SHA_256,
+            sig_alg: ECDSA_WITH_SHA_384,
+        })
+    );
+    assert_eq!(
+        SignatureAlgorithm::from_cms_algorithms(
+            &alg_id(ID_SHA_512, None),
+            &alg_id(SHA_256_WITH_RSA_ENCRYPTION, Some(Any::null()))
+        ),
+        Err(TimeStampTokenError::IncompatibleDigestAndSignatureAlgorithms {
+            digest_alg: ID_SHA_512,
+            sig_alg: SHA_256_WITH_RSA_ENCRYPTION,
+        })
+    );
+
+    // Unsupported signature OID.
+    assert_eq!(
+        SignatureAlgorithm::from_cms_algorithms(
+            &alg_id(ID_SHA_256, None),
+            &alg_id(SHA_1_WITH_RSA_ENCRYPTION, None)
+        ),
+        Err(TimeStampTokenError::UnsupportedSignatureAlgorithm(SHA_1_WITH_RSA_ENCRYPTION))
+    );
+}
+
+#[test]
+fn test_find_signer_certificates_by_issuer_serial_and_ski() {
+    let root_key = p256_key(0x11);
+    let signer_key = p256_key(0x22);
+    let other_key = p256_key(0x33);
+    let shared_ski = b"shared-tsa-key-id";
+
+    let mut exts_with_ski = default_signer_extensions();
+    exts_with_ski.push(make_ext(
+        false,
+        &SubjectKeyIdentifier(OctetString::new(shared_ski.as_slice()).unwrap()),
+    ));
+
+    let older_signer = build_cert(&CertSpec {
+        version: Version::V3,
+        serial: 10,
+        issuer_cn: "Test TSA CA",
+        subject_cn: "Test TSA Signer",
+        not_before: make_instant!("2024-01-01T00:00:00Z"),
+        not_after: make_instant!("2025-01-01T00:00:00Z"),
+        subject_key: &signer_key,
+        issuer_key: &root_key,
+        extensions: exts_with_ski.clone(),
+    });
+    let renewed_signer = build_cert(&CertSpec {
+        version: Version::V3,
+        serial: 11,
+        issuer_cn: "Test TSA CA",
+        subject_cn: "Test TSA Signer",
+        not_before: make_instant!("2025-01-01T00:00:00Z"),
+        not_after: make_instant!("2028-01-01T00:00:00Z"),
+        subject_key: &signer_key,
+        issuer_key: &root_key,
+        extensions: exts_with_ski,
+    });
+    let unrelated_cert = build_cert(&CertSpec {
+        version: Version::V3,
+        serial: 99,
+        issuer_cn: "Other CA",
+        subject_cn: "Other Cert",
+        not_before: make_instant!("2025-01-01T00:00:00Z"),
+        not_after: make_instant!("2028-01-01T00:00:00Z"),
+        subject_key: &other_key,
+        issuer_key: &root_key,
+        extensions: default_signer_extensions(),
+    });
+
+    let bundle = [older_signer.clone(), unrelated_cert, renewed_signer.clone()];
+
+    // IssuerAndSerialNumber selects only the exact certificate.
+    let iasn_sid = SignerIdentifier::IssuerAndSerialNumber(IssuerAndSerialNumber {
+        issuer: "CN=Test TSA CA".parse().unwrap(),
+        serial_number: SerialNumber::from(11u32),
+    });
+    assert_eq!(find_signer_certificates(&bundle, &iasn_sid), Ok(vec![&renewed_signer]));
+
+    let missing_iasn = SignerIdentifier::IssuerAndSerialNumber(IssuerAndSerialNumber {
+        issuer: "CN=Test TSA CA".parse().unwrap(),
+        serial_number: SerialNumber::from(42u32),
+    });
+    assert_eq!(
+        find_signer_certificates(&bundle, &missing_iasn),
+        Err(TimeStampTokenError::SignerCertificateNotFound)
+    );
+    assert_eq!(
+        find_signer_certificates(&[], &iasn_sid),
+        Err(TimeStampTokenError::SignerCertificateNotFound)
+    );
+
+    // SubjectKeyIdentifier returns all matching certificates in wire order so
+    // callers can disambiguate renewed certificates sharing a keypair.
+    let ski_sid =
+        SignerIdentifier::SubjectKeyIdentifier(OctetString::new(shared_ski.as_slice()).unwrap());
+    assert_eq!(
+        find_signer_certificates(&bundle, &ski_sid),
+        Ok(vec![&older_signer, &renewed_signer])
+    );
+
+    let unknown_ski = SignerIdentifier::SubjectKeyIdentifier(
+        OctetString::new(b"unknown-ski".as_slice()).unwrap(),
+    );
+    assert_eq!(
+        find_signer_certificates(&bundle, &unknown_ski),
+        Err(TimeStampTokenError::SignerCertificateNotFound)
+    );
+
+    // Malformed SKI DER propagates TimeStampTokenError::Der.
+    let malformed_ski_cert = build_cert(&CertSpec {
+        version: Version::V3,
+        serial: 12,
+        issuer_cn: "Test TSA CA",
+        subject_cn: "Malformed SKI",
+        not_before: make_instant!("2025-01-01T00:00:00Z"),
+        not_after: make_instant!("2028-01-01T00:00:00Z"),
+        subject_key: &signer_key,
+        issuer_key: &root_key,
+        extensions: vec![raw_ext(ID_CE_SUBJECT_KEY_IDENTIFIER, false, &[0xFF, 0x00])],
+    });
+    assert!(matches!(
+        find_signer_certificates(&[malformed_ski_cert], &ski_sid),
+        Err(TimeStampTokenError::Der(_))
+    ));
 }
