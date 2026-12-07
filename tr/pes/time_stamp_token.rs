@@ -65,7 +65,8 @@ use x509_cert::{
     ext::{
         Extensions,
         pkix::{
-            BasicConstraints, ExtendedKeyUsage, KeyUsage, SubjectAltName, SubjectKeyIdentifier,
+            BasicConstraints, ExtendedKeyUsage, KeyUsage, KeyUsages, SubjectAltName,
+            SubjectKeyIdentifier,
             certpolicy::PolicyInformation,
             name::{GeneralName, GeneralNames},
         },
@@ -76,8 +77,9 @@ use x509_cert::{
 };
 
 use crate::x509::{
-    DigestAlgorithm, SignatureAlgorithm, has_absent_or_null_params, verify_cert_validity_contains,
-    verify_certificate_chain, verify_spki_signature, verify_v3_and_critical_extensions,
+    DigestAlgorithm, SignatureAlgorithm, X509Error, has_absent_or_null_params,
+    verify_cert_validity_contains, verify_certificate_chain, verify_spki_signature,
+    verify_v3_and_critical_extensions,
 };
 
 #[cfg(test)]
@@ -111,8 +113,8 @@ pub enum TimeStampTokenError {
     #[error("decoding ASN.1 DER: {0}")]
     Der(x509_cert::der::Error),
 
-    #[error("empty trusted TSA root certificate list")]
-    EmptyTrustedRoots,
+    #[error(transparent)]
+    X509(X509Error),
 
     #[error("missing TimeStampToken in PES signature")]
     MissingTimeStampToken,
@@ -140,12 +142,6 @@ pub enum TimeStampTokenError {
 
     #[error("tsa name in TSTInfo does not match TSA signer certificate subject")]
     TsaNameMismatch,
-
-    #[error("unsupported X.509 certificate version, expected v3")]
-    UnsupportedCertificateVersion,
-
-    #[error("unrecognized critical extension {0} in certificate")]
-    UnhandledCriticalCertificateExtension(ObjectIdentifier),
 
     #[error("missing SignerInfo in SignedData")]
     MissingSignerInfo,
@@ -183,18 +179,6 @@ pub enum TimeStampTokenError {
     #[error("messageImprint digest in TSTInfo does not match PES signature digest")]
     MessageImprintMismatch,
 
-    #[error("unsupported digest algorithm {0}")]
-    UnsupportedDigestAlgorithm(ObjectIdentifier),
-
-    #[error("invalid parameters for digest algorithm {0}, expected absent or NULL")]
-    InvalidDigestAlgorithmParameters(ObjectIdentifier),
-
-    #[error("unsupported signature algorithm {0}")]
-    UnsupportedSignatureAlgorithm(ObjectIdentifier),
-
-    #[error("invalid parameters for signature algorithm {0}")]
-    InvalidSignatureAlgorithmParameters(ObjectIdentifier),
-
     #[error("digest algorithm {digest_alg} is incompatible with signature algorithm {sig_alg}")]
     IncompatibleDigestAndSignatureAlgorithms {
         digest_alg: ObjectIdentifier,
@@ -210,32 +194,8 @@ pub enum TimeStampTokenError {
     #[error("signer certificate must not be a CA certificate")]
     SignerCertificateIsCa,
 
-    #[error("signer certificate KeyUsage does not permit digitalSignature")]
-    MissingSignerDigitalSignatureKeyUsage,
-
-    #[error("invalid cryptographic signature: {0}")]
-    SignatureVerification(String),
-
-    #[error("certificate is not valid at timestamp generation time")]
-    CertificateValidityPeriod,
-
     #[error("timestamp generation time is outside PES certificate validity period")]
     IssuanceTimeOutsidePesCertValidity,
-
-    #[error("issuer certificate missing BasicConstraints with cA=true")]
-    MissingCaBasicConstraints,
-
-    #[error("issuer certificate pathLenConstraint exceeded")]
-    PathLenConstraintExceeded,
-
-    #[error("issuer certificate KeyUsage does not permit keyCertSign")]
-    MissingKeyCertSignKeyUsage,
-
-    #[error("issuer certificate ExtendedKeyUsage does not permit id-kp-timeStamping")]
-    InvalidCaExtendedKeyUsage,
-
-    #[error("no valid certificate chain from TSA signer certificate to a trusted TSA root")]
-    UntrustedCertificateChain,
 }
 
 // `#[from]` cannot be used on `TimeStampTokenError::Der` because `#[from]`
@@ -245,6 +205,12 @@ pub enum TimeStampTokenError {
 impl From<x509_cert::der::Error> for TimeStampTokenError {
     fn from(err: x509_cert::der::Error) -> Self {
         Self::Der(err)
+    }
+}
+
+impl From<X509Error> for TimeStampTokenError {
+    fn from(err: X509Error) -> Self {
+        Self::X509(err)
     }
 }
 
@@ -1091,14 +1057,12 @@ impl SignatureAlgorithm {
     ) -> Result<Self, TimeStampTokenError> {
         let digest_alg = DigestAlgorithm::from_algorithm(digest_alg_id)?;
         match sig_alg.oid {
-            RSA_ENCRYPTION => Self::rsa_from_params(digest_alg, sig_alg),
+            RSA_ENCRYPTION => Ok(Self::rsa_from_params(digest_alg, sig_alg)?),
             // Non-RFC legacy PKCS#7/CMS compatibility fallback (not permitted
             // by RFC 5753 Section 2.1.1, which requires `ecdsa-with-SHA*`).
             ID_EC_PUBLIC_KEY => {
                 if !has_absent_or_null_params(sig_alg) {
-                    return Err(TimeStampTokenError::InvalidSignatureAlgorithmParameters(
-                        sig_alg.oid,
-                    ));
+                    return Err(X509Error::InvalidSignatureAlgorithmParameters(sig_alg.oid).into());
                 }
                 Ok(Self::Ecdsa(digest_alg))
             }
@@ -1174,7 +1138,7 @@ pub fn verify_time_stamp_token(
     tsa_root_certs: &[Certificate],
 ) -> Result<(), TimeStampTokenError> {
     if tsa_root_certs.is_empty() {
-        return Err(TimeStampTokenError::EmptyTrustedRoots);
+        return Err(X509Error::EmptyTrustedRoots.into());
     }
 
     // 1. Parse CMS ContentInfo -> SignedData -> TSTInfo per RFC 3161 Section
@@ -1608,7 +1572,10 @@ pub(crate) fn verify_signer_cert_extensions(cert: &Certificate) -> Result<(), Ti
         && !key_usage.digital_signature()
         && !key_usage.non_repudiation()
     {
-        return Err(TimeStampTokenError::MissingSignerDigitalSignatureKeyUsage);
+        return Err(X509Error::MissingKeyUsage(
+            KeyUsages::DigitalSignature | KeyUsages::NonRepudiation,
+        )
+        .into());
     }
 
     Ok(())

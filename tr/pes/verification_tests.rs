@@ -534,7 +534,7 @@ fn test_verify_time_stamp_token_structural_and_candidate_precedence_errors() {
     // Empty trusted roots.
     assert_eq!(
         verify_time_stamp_token(&token_der, dummy_sig, pes_cert, &[]),
-        Err(TimeStampTokenError::EmptyTrustedRoots)
+        Err(TimeStampTokenError::X509(X509Error::EmptyTrustedRoots))
     );
 
     // Unexpected outer ContentInfo contentType.
@@ -699,7 +699,7 @@ fn test_verify_time_stamp_token_structural_and_candidate_precedence_errors() {
     bad_param_sd.signer_infos = SetOfVec::try_from(vec![si_bad_param]).unwrap();
     assert_eq!(
         verify_time_stamp_token(&encode_signed_data(&bad_param_sd), dummy_sig, pes_cert, roots),
-        Err(TimeStampTokenError::InvalidDigestAlgorithmParameters(ID_SHA_256))
+        Err(TimeStampTokenError::X509(X509Error::InvalidDigestAlgorithmParameters(ID_SHA_256)))
     );
 
     let mut missing_da_sd = signed_data.clone();
@@ -834,7 +834,7 @@ fn test_verify_time_stamp_token_structural_and_candidate_precedence_errors() {
         dup_sid_sd.certificates = Some(candidate_pair);
         assert_eq!(
             verify_time_stamp_token(&encode_signed_data(&dup_sid_sd), dummy_sig, pes_cert, roots),
-            Err(TimeStampTokenError::UntrustedCertificateChain)
+            Err(TimeStampTokenError::X509(X509Error::UntrustedCertificateChain))
         );
     }
 }
@@ -856,7 +856,7 @@ fn test_signature_algorithm_from_cms_algorithms() {
             &alg_id(ID_SHA_1, None),
             &alg_id(SHA_1_WITH_RSA_ENCRYPTION, None)
         ),
-        Err(TimeStampTokenError::UnsupportedDigestAlgorithm(ID_SHA_1))
+        Err(TimeStampTokenError::X509(X509Error::UnsupportedDigestAlgorithm(ID_SHA_1)))
     );
     let bad_digest_param = Any::encode_from(&ID_SHA_256).unwrap();
     assert_eq!(
@@ -864,14 +864,14 @@ fn test_signature_algorithm_from_cms_algorithms() {
             &alg_id(ID_SHA_256, Some(bad_digest_param)),
             &alg_id(RSA_ENCRYPTION, None)
         ),
-        Err(TimeStampTokenError::InvalidDigestAlgorithmParameters(ID_SHA_256))
+        Err(TimeStampTokenError::X509(X509Error::InvalidDigestAlgorithmParameters(ID_SHA_256)))
     );
     assert_eq!(
         SignatureAlgorithm::from_cms_algorithms(
             &alg_id(ID_SHA_256, Some(malformed_non_empty_null())),
             &alg_id(RSA_ENCRYPTION, None)
         ),
-        Err(TimeStampTokenError::InvalidDigestAlgorithmParameters(ID_SHA_256))
+        Err(TimeStampTokenError::X509(X509Error::InvalidDigestAlgorithmParameters(ID_SHA_256)))
     );
 
     for (digest_oid, digest_alg) in [
@@ -900,14 +900,18 @@ fn test_signature_algorithm_from_cms_algorithms() {
                 &digest_id,
                 &alg_id(RSA_ENCRYPTION, Some(non_null_rsa_param))
             ),
-            Err(TimeStampTokenError::InvalidSignatureAlgorithmParameters(RSA_ENCRYPTION))
+            Err(TimeStampTokenError::X509(X509Error::InvalidSignatureAlgorithmParameters(
+                RSA_ENCRYPTION
+            )))
         );
         assert_eq!(
             SignatureAlgorithm::from_cms_algorithms(
                 &digest_id,
                 &alg_id(RSA_ENCRYPTION, Some(malformed_non_empty_null()))
             ),
-            Err(TimeStampTokenError::InvalidSignatureAlgorithmParameters(RSA_ENCRYPTION))
+            Err(TimeStampTokenError::X509(X509Error::InvalidSignatureAlgorithmParameters(
+                RSA_ENCRYPTION
+            )))
         );
 
         // Legacy fallback: ID_EC_PUBLIC_KEY in SignerInfo.signatureAlgorithm
@@ -929,14 +933,18 @@ fn test_signature_algorithm_from_cms_algorithms() {
                 &digest_id,
                 &alg_id(ID_EC_PUBLIC_KEY, Some(curve_param))
             ),
-            Err(TimeStampTokenError::InvalidSignatureAlgorithmParameters(ID_EC_PUBLIC_KEY))
+            Err(TimeStampTokenError::X509(X509Error::InvalidSignatureAlgorithmParameters(
+                ID_EC_PUBLIC_KEY
+            )))
         );
         assert_eq!(
             SignatureAlgorithm::from_cms_algorithms(
                 &digest_id,
                 &alg_id(ID_EC_PUBLIC_KEY, Some(malformed_non_empty_null()))
             ),
-            Err(TimeStampTokenError::InvalidSignatureAlgorithmParameters(ID_EC_PUBLIC_KEY))
+            Err(TimeStampTokenError::X509(X509Error::InvalidSignatureAlgorithmParameters(
+                ID_EC_PUBLIC_KEY
+            )))
         );
     }
 
@@ -956,7 +964,9 @@ fn test_signature_algorithm_from_cms_algorithms() {
             &alg_id(ID_SHA_256, None),
             &alg_id(SHA_256_WITH_RSA_ENCRYPTION, Some(malformed_non_empty_null()))
         ),
-        Err(TimeStampTokenError::InvalidSignatureAlgorithmParameters(SHA_256_WITH_RSA_ENCRYPTION))
+        Err(TimeStampTokenError::X509(X509Error::InvalidSignatureAlgorithmParameters(
+            SHA_256_WITH_RSA_ENCRYPTION
+        )))
     );
     assert_eq!(
         SignatureAlgorithm::from_cms_algorithms(
@@ -970,7 +980,9 @@ fn test_signature_algorithm_from_cms_algorithms() {
             &alg_id(ID_SHA_256, None),
             &alg_id(ECDSA_WITH_SHA_384, Some(Any::null()))
         ),
-        Err(TimeStampTokenError::InvalidSignatureAlgorithmParameters(ECDSA_WITH_SHA_384))
+        Err(TimeStampTokenError::X509(X509Error::InvalidSignatureAlgorithmParameters(
+            ECDSA_WITH_SHA_384
+        )))
     );
     assert_eq!(
         SignatureAlgorithm::from_cms_algorithms(
@@ -999,7 +1011,9 @@ fn test_signature_algorithm_from_cms_algorithms() {
             &alg_id(ID_SHA_256, None),
             &alg_id(SHA_1_WITH_RSA_ENCRYPTION, None)
         ),
-        Err(TimeStampTokenError::UnsupportedSignatureAlgorithm(SHA_1_WITH_RSA_ENCRYPTION))
+        Err(TimeStampTokenError::X509(X509Error::UnsupportedSignatureAlgorithm(
+            SHA_1_WITH_RSA_ENCRYPTION
+        )))
     );
 }
 

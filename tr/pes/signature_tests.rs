@@ -38,12 +38,12 @@ use x509_cert::{
 };
 
 use super::{
-    DigestAlgorithm, MIN_RSA_MODULUS_BITS, SignatureAlgorithm, verify_certificate_signature,
-    verify_spki_signature,
+    DigestAlgorithm, MIN_RSA_MODULUS_BITS, SignatureAlgorithm, X509Error,
+    verify_certificate_signature, verify_spki_signature,
 };
 use crate::{
     tests::TEST_RSA_2048_PKCS8_DER_B64,
-    time_stamp_token::{ContentInfo, SignedData, TimeStampTokenError},
+    time_stamp_token::{ContentInfo, SignedData},
 };
 
 fn alg_id(oid: ObjectIdentifier, parameters: Option<Any>) -> AlgorithmIdentifierOwned {
@@ -113,7 +113,7 @@ fn test_digest_algorithm_from_algorithm_and_digest() {
     // Unsupported digest OID (e.g. SHA-1).
     assert_eq!(
         DigestAlgorithm::from_algorithm(&alg_id(ID_SHA_1, None)),
-        Err(TimeStampTokenError::UnsupportedDigestAlgorithm(ID_SHA_1))
+        Err(X509Error::UnsupportedDigestAlgorithm(ID_SHA_1))
     );
 
     // Non-NULL parameters and malformed non-empty NULL parameters must be
@@ -121,11 +121,11 @@ fn test_digest_algorithm_from_algorithm_and_digest() {
     let oid_param = Any::encode_from(&ID_SHA_256).unwrap();
     assert_eq!(
         DigestAlgorithm::from_algorithm(&alg_id(ID_SHA_256, Some(oid_param))),
-        Err(TimeStampTokenError::InvalidDigestAlgorithmParameters(ID_SHA_256))
+        Err(X509Error::InvalidDigestAlgorithmParameters(ID_SHA_256))
     );
     assert_eq!(
         DigestAlgorithm::from_algorithm(&alg_id(ID_SHA_512, Some(malformed_non_empty_null()))),
-        Err(TimeStampTokenError::InvalidDigestAlgorithmParameters(ID_SHA_512))
+        Err(X509Error::InvalidDigestAlgorithmParameters(ID_SHA_512))
     );
 }
 
@@ -147,11 +147,11 @@ fn test_signature_algorithm_from_x509_algorithm() {
         let non_null = Any::encode_from(&ID_SHA_256).unwrap();
         assert_eq!(
             SignatureAlgorithm::from_x509_algorithm(&alg_id(oid, Some(non_null))),
-            Err(TimeStampTokenError::InvalidSignatureAlgorithmParameters(oid))
+            Err(X509Error::InvalidSignatureAlgorithmParameters(oid))
         );
         assert_eq!(
             SignatureAlgorithm::from_x509_algorithm(&alg_id(oid, Some(malformed_non_empty_null()))),
-            Err(TimeStampTokenError::InvalidSignatureAlgorithmParameters(oid))
+            Err(X509Error::InvalidSignatureAlgorithmParameters(oid))
         );
     }
 
@@ -168,19 +168,19 @@ fn test_signature_algorithm_from_x509_algorithm() {
         // be omitted (even NULL is forbidden).
         assert_eq!(
             SignatureAlgorithm::from_x509_algorithm(&alg_id(oid, Some(Any::null()))),
-            Err(TimeStampTokenError::InvalidSignatureAlgorithmParameters(oid))
+            Err(X509Error::InvalidSignatureAlgorithmParameters(oid))
         );
         let non_null = Any::encode_from(&SECP_256_R_1).unwrap();
         assert_eq!(
             SignatureAlgorithm::from_x509_algorithm(&alg_id(oid, Some(non_null))),
-            Err(TimeStampTokenError::InvalidSignatureAlgorithmParameters(oid))
+            Err(X509Error::InvalidSignatureAlgorithmParameters(oid))
         );
     }
 
     // Unsupported combined signature OID (sha1WithRSAEncryption).
     assert_eq!(
         SignatureAlgorithm::from_x509_algorithm(&alg_id(SHA_1_WITH_RSA_ENCRYPTION, None)),
-        Err(TimeStampTokenError::UnsupportedSignatureAlgorithm(SHA_1_WITH_RSA_ENCRYPTION))
+        Err(X509Error::UnsupportedSignatureAlgorithm(SHA_1_WITH_RSA_ENCRYPTION))
     );
 
     // Public-key OIDs (`rsaEncryption`, `id-ecPublicKey`) are only valid in CMS
@@ -189,11 +189,11 @@ fn test_signature_algorithm_from_x509_algorithm() {
     for params in [None, Some(Any::null())] {
         assert_eq!(
             SignatureAlgorithm::from_x509_algorithm(&alg_id(RSA_ENCRYPTION, params.clone())),
-            Err(TimeStampTokenError::UnsupportedSignatureAlgorithm(RSA_ENCRYPTION))
+            Err(X509Error::UnsupportedSignatureAlgorithm(RSA_ENCRYPTION))
         );
         assert_eq!(
             SignatureAlgorithm::from_x509_algorithm(&alg_id(ID_EC_PUBLIC_KEY, params)),
-            Err(TimeStampTokenError::UnsupportedSignatureAlgorithm(ID_EC_PUBLIC_KEY))
+            Err(X509Error::UnsupportedSignatureAlgorithm(ID_EC_PUBLIC_KEY))
         );
     }
 }
@@ -232,7 +232,7 @@ fn test_verify_spki_signature_ecdsa_hashes_and_errors() {
                 b"tampered message",
                 sig_der.as_bytes()
             ),
-            Err(TimeStampTokenError::SignatureVerification(_))
+            Err(X509Error::SignatureVerification(_))
         ));
         assert!(matches!(
             verify_spki_signature(
@@ -241,7 +241,7 @@ fn test_verify_spki_signature_ecdsa_hashes_and_errors() {
                 msg,
                 sig_der.as_bytes()
             ),
-            Err(TimeStampTokenError::SignatureVerification(_))
+            Err(X509Error::SignatureVerification(_))
         ));
         // Raw fixed-width IEEE P1363 `r || s` bytes must be rejected where
         // ASN.1 DER `ECDSA-Sig-Value` is required.
@@ -252,7 +252,7 @@ fn test_verify_spki_signature_ecdsa_hashes_and_errors() {
                 msg,
                 sig.to_bytes().as_slice()
             ),
-            Err(TimeStampTokenError::SignatureVerification(_))
+            Err(X509Error::SignatureVerification(_))
         ));
     }
 
@@ -264,7 +264,7 @@ fn test_verify_spki_signature_ecdsa_hashes_and_errors() {
             msg,
             b"not valid der"
         ),
-        Err(TimeStampTokenError::SignatureVerification(_))
+        Err(X509Error::SignatureVerification(_))
     ));
 
     // SPKI OID mismatch: RSA signature algorithm with EC SPKI.
@@ -275,7 +275,7 @@ fn test_verify_spki_signature_ecdsa_hashes_and_errors() {
             msg,
             b"unused"
         ),
-        Err(TimeStampTokenError::SignatureVerification(err)) if err.contains("rsaEncryption")
+        Err(X509Error::SignatureVerification(err)) if err.contains("rsaEncryption")
     ));
 
     // Missing EC curve parameters in SPKI.
@@ -288,7 +288,7 @@ fn test_verify_spki_signature_ecdsa_hashes_and_errors() {
             msg,
             b"unused"
         ),
-        Err(TimeStampTokenError::SignatureVerification(err)) if err.contains("missing EC curve")
+        Err(X509Error::SignatureVerification(err)) if err.contains("missing EC curve")
     ));
 
     // Non-OID EC parameters in SPKI (e.g. NULL `implicitCurve`, forbidden in
@@ -302,7 +302,7 @@ fn test_verify_spki_signature_ecdsa_hashes_and_errors() {
             msg,
             b"unused"
         ),
-        Err(TimeStampTokenError::SignatureVerification(_))
+        Err(X509Error::SignatureVerification(_))
     ));
 
     // Unsupported EC curve (secp384r1).
@@ -315,7 +315,7 @@ fn test_verify_spki_signature_ecdsa_hashes_and_errors() {
             msg,
             b"unused"
         ),
-        Err(TimeStampTokenError::SignatureVerification(err)) if err.contains("unsupported EC curve")
+        Err(X509Error::SignatureVerification(err)) if err.contains("unsupported EC curve")
     ));
 
     // Malformed SEC1 public key point bytes on a SECP_256_R_1 SPKI.
@@ -329,7 +329,7 @@ fn test_verify_spki_signature_ecdsa_hashes_and_errors() {
             msg,
             b"unused"
         ),
-        Err(TimeStampTokenError::SignatureVerification(_))
+        Err(X509Error::SignatureVerification(_))
     ));
 }
 
@@ -371,7 +371,7 @@ fn test_verify_spki_signature_rsa_hashes_and_errors() {
                 b"tampered message",
                 &sig
             ),
-            Err(TimeStampTokenError::SignatureVerification(_))
+            Err(X509Error::SignatureVerification(_))
         ));
         assert!(matches!(
             verify_spki_signature(
@@ -380,7 +380,7 @@ fn test_verify_spki_signature_rsa_hashes_and_errors() {
                 msg,
                 &sig
             ),
-            Err(TimeStampTokenError::SignatureVerification(_))
+            Err(X509Error::SignatureVerification(_))
         ));
     }
 
@@ -392,7 +392,7 @@ fn test_verify_spki_signature_rsa_hashes_and_errors() {
             msg,
             b"short sig"
         ),
-        Err(TimeStampTokenError::SignatureVerification(_))
+        Err(X509Error::SignatureVerification(_))
     ));
 
     // RSA modulus smaller than MIN_RSA_MODULUS_BITS (2048), including the exact
@@ -410,7 +410,7 @@ fn test_verify_spki_signature_rsa_hashes_and_errors() {
                 b"message",
                 &[0u8; 256]
             ),
-            Err(TimeStampTokenError::SignatureVerification(err)) if err.contains(&expected_err_substr)
+            Err(X509Error::SignatureVerification(err)) if err.contains(&expected_err_substr)
         ));
     }
 
@@ -422,7 +422,7 @@ fn test_verify_spki_signature_rsa_hashes_and_errors() {
             b"message",
             b"unused"
         ),
-        Err(TimeStampTokenError::SignatureVerification(err)) if err.contains("id-ecPublicKey")
+        Err(X509Error::SignatureVerification(err)) if err.contains("id-ecPublicKey")
     ));
 
     // RFC 3279 Section 2.3.1 requires NULL parameters in rsaEncryption SPKI.
@@ -435,7 +435,7 @@ fn test_verify_spki_signature_rsa_hashes_and_errors() {
             msg,
             &[0u8; 256]
         ),
-        Err(TimeStampTokenError::SignatureVerification(_))
+        Err(X509Error::SignatureVerification(_))
     ));
 
     let mut malformed_null_rsa_spki = rsa_spki;
@@ -447,7 +447,7 @@ fn test_verify_spki_signature_rsa_hashes_and_errors() {
             msg,
             &[0u8; 256]
         ),
-        Err(TimeStampTokenError::SignatureVerification(_))
+        Err(X509Error::SignatureVerification(_))
     ));
 }
 
@@ -472,7 +472,7 @@ fn test_verify_certificate_signature_valid_and_errors() {
         alg_id(SHA_256_WITH_RSA_ENCRYPTION, Some(Any::null()));
     assert!(matches!(
         verify_certificate_signature(&mismatched_oid_cert, issuer),
-        Err(TimeStampTokenError::SignatureVerification(err))
+        Err(X509Error::SignatureVerification(err))
             if err.contains("does not match signatureAlgorithm")
     ));
 
@@ -484,7 +484,7 @@ fn test_verify_certificate_signature_valid_and_errors() {
     mismatched_params_cert.signature_algorithm = alg_id(SHA_384_WITH_RSA_ENCRYPTION, None);
     assert!(matches!(
         verify_certificate_signature(&mismatched_params_cert, issuer),
-        Err(TimeStampTokenError::SignatureVerification(err))
+        Err(X509Error::SignatureVerification(err))
             if err.contains("does not match signatureAlgorithm")
     ));
 
@@ -495,7 +495,7 @@ fn test_verify_certificate_signature_valid_and_errors() {
     invalid_params_cert.signature_algorithm = bad_ecdsa_alg;
     assert_eq!(
         verify_certificate_signature(&invalid_params_cert, issuer),
-        Err(TimeStampTokenError::InvalidSignatureAlgorithmParameters(ECDSA_WITH_SHA_256))
+        Err(X509Error::InvalidSignatureAlgorithmParameters(ECDSA_WITH_SHA_256))
     );
 
     // Non-zero unused bits in Certificate.signature BIT STRING (with canonical
@@ -507,7 +507,7 @@ fn test_verify_certificate_signature_valid_and_errors() {
         BitString::new(1, sig_bytes).expect("valid BitString with 1 unused zero bit");
     assert!(matches!(
         verify_certificate_signature(&nonzero_unused_bits_cert, issuer),
-        Err(TimeStampTokenError::SignatureVerification(err)) if err.contains("unused bits")
+        Err(X509Error::SignatureVerification(err)) if err.contains("unused bits")
     ));
 
     // End-to-end cryptographic verification failures reaching
@@ -520,7 +520,7 @@ fn test_verify_certificate_signature_valid_and_errors() {
         BitString::new(0, corrupted_sig_bytes).expect("valid BitString with 0 unused bits");
     assert!(matches!(
         verify_certificate_signature(&corrupted_sig_cert, issuer),
-        Err(TimeStampTokenError::SignatureVerification(_))
+        Err(X509Error::SignatureVerification(_))
     ));
 
     // 2. Tampered `tbsCertificate` field without re-signing.
@@ -528,12 +528,12 @@ fn test_verify_certificate_signature_valid_and_errors() {
     tampered_tbs_cert.tbs_certificate.serial_number = SerialNumber::from(1u32);
     assert!(matches!(
         verify_certificate_signature(&tampered_tbs_cert, issuer),
-        Err(TimeStampTokenError::SignatureVerification(_))
+        Err(X509Error::SignatureVerification(_))
     ));
 
     // 3. Wrong issuer public key (`subject` did not self-sign itself).
     assert!(matches!(
         verify_certificate_signature(subject, subject),
-        Err(TimeStampTokenError::SignatureVerification(_))
+        Err(X509Error::SignatureVerification(_))
     ));
 }

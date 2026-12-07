@@ -82,14 +82,18 @@ fn extract_tsa_root_certs(tsa_ref_value: Option<&TsaReferenceValue>) -> anyhow::
             r#type: Some(tsa_reference_value::Type::TimeStampToken(chain_set)),
         }) => {
             if chain_set.reference_values.is_empty() {
-                return Err(time_stamp_token::TimeStampTokenError::EmptyTrustedRoots)
-                    .context("parsing trusted TSA root certificates");
+                return Err(time_stamp_token::TimeStampTokenError::X509(
+                    x509::X509Error::EmptyTrustedRoots,
+                ))
+                .context("parsing trusted TSA root certificates");
             }
             let mut certs = Vec::with_capacity(chain_set.reference_values.len());
             for chain_ref_value in &chain_set.reference_values {
                 if chain_ref_value.trusted_certificate_der.is_empty() {
-                    return Err(time_stamp_token::TimeStampTokenError::EmptyTrustedRoots)
-                        .context("parsing trusted TSA root certificates");
+                    return Err(time_stamp_token::TimeStampTokenError::X509(
+                        x509::X509Error::EmptyTrustedRoots,
+                    ))
+                    .context("parsing trusted TSA root certificates");
                 }
                 let roots = time_stamp_token::parse_tsa_root_certs(core::slice::from_ref(
                     &chain_ref_value.trusted_certificate_der,

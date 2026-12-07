@@ -1118,7 +1118,12 @@ fn test_verify_time_stamp_token_fails_gen_time_outside_tsa_cert_validity() {
             &pes_cert,
             core::slice::from_ref(&pki.root_cert),
         );
-        assert_eq!(res, Err(time_stamp_token::TimeStampTokenError::CertificateValidityPeriod));
+        assert_eq!(
+            res,
+            Err(time_stamp_token::TimeStampTokenError::X509(
+                x509::X509Error::CertificateValidityPeriod
+            ))
+        );
     }
 }
 
@@ -1183,7 +1188,10 @@ fn test_verify_time_stamp_token_fails_invalid_cms_signature() {
         &pes_cert,
         core::slice::from_ref(&pki.root_cert),
     );
-    assert!(matches!(res, Err(time_stamp_token::TimeStampTokenError::SignatureVerification(_))));
+    assert!(matches!(
+        res,
+        Err(time_stamp_token::TimeStampTokenError::X509(x509::X509Error::SignatureVerification(_)))
+    ));
 }
 
 #[test]
@@ -1343,7 +1351,12 @@ fn test_verify_time_stamp_token_fails_non_ca_intermediate() {
         &pes_cert,
         core::slice::from_ref(&pki.root_cert),
     );
-    assert_eq!(res, Err(time_stamp_token::TimeStampTokenError::MissingCaBasicConstraints));
+    assert_eq!(
+        res,
+        Err(time_stamp_token::TimeStampTokenError::X509(
+            x509::X509Error::MissingCaBasicConstraints
+        ))
+    );
 }
 
 #[test]
@@ -1437,7 +1450,9 @@ fn test_verify_time_stamp_token_backtracks_across_cross_signed_intermediate() {
             &pes_cert,
             core::slice::from_ref(&pki.root_cert),
         ),
-        Err(time_stamp_token::TimeStampTokenError::UntrustedCertificateChain)
+        Err(time_stamp_token::TimeStampTokenError::X509(
+            x509::X509Error::UntrustedCertificateChain
+        ))
     );
 
     // Place the dead-end cross-signed intermediate before the valid
@@ -1496,14 +1511,14 @@ fn test_extract_tsa_root_certs() {
     .expect_err("expected failure with empty TimeStampTokenReferenceValueSet");
     assert_eq!(
         empty_set_err.downcast_ref::<time_stamp_token::TimeStampTokenError>(),
-        Some(&time_stamp_token::TimeStampTokenError::EmptyTrustedRoots)
+        Some(&time_stamp_token::TimeStampTokenError::X509(x509::X509Error::EmptyTrustedRoots))
     );
 
     let empty_der_err = extract_tsa_root_certs(Some(&make_tsa_ref_value(vec![])))
         .expect_err("expected failure with empty trusted_certificate_der");
     assert_eq!(
         empty_der_err.downcast_ref::<time_stamp_token::TimeStampTokenError>(),
-        Some(&time_stamp_token::TimeStampTokenError::EmptyTrustedRoots)
+        Some(&time_stamp_token::TimeStampTokenError::X509(x509::X509Error::EmptyTrustedRoots))
     );
 
     // Malformed DER bytes fail with TimeStampTokenError::Der.
@@ -1547,7 +1562,7 @@ fn test_extract_tsa_root_certs() {
     .expect_err("expected failure when any entry has empty trusted_certificate_der");
     assert_eq!(
         trailing_empty_der_err.downcast_ref::<time_stamp_token::TimeStampTokenError>(),
-        Some(&time_stamp_token::TimeStampTokenError::EmptyTrustedRoots)
+        Some(&time_stamp_token::TimeStampTokenError::X509(x509::X509Error::EmptyTrustedRoots))
     );
 }
 
@@ -1872,7 +1887,9 @@ fn test_verify_pes_confirmation_tsa_verification() {
     .expect_err("expected failure when TSA root CA is untrusted");
     assert_eq!(
         untrusted_root_err.downcast_ref::<time_stamp_token::TimeStampTokenError>(),
-        Some(&time_stamp_token::TimeStampTokenError::UntrustedCertificateChain),
+        Some(&time_stamp_token::TimeStampTokenError::X509(
+            x509::X509Error::UntrustedCertificateChain
+        )),
         "unexpected error chain: {untrusted_root_err:#}"
     );
     let multi_root_ref = TsaReferenceValue {
@@ -1988,7 +2005,7 @@ fn test_verify_pes_confirmation_tsa_verification() {
     .expect_err("expected failure with empty trusted_certificate_der");
     assert_eq!(
         empty_roots_err.downcast_ref::<time_stamp_token::TimeStampTokenError>(),
-        Some(&time_stamp_token::TimeStampTokenError::EmptyTrustedRoots),
+        Some(&time_stamp_token::TimeStampTokenError::X509(x509::X509Error::EmptyTrustedRoots)),
         "unexpected error chain: {empty_roots_err:#}"
     );
 
@@ -2294,7 +2311,9 @@ fn test_verify_pes_endorsement_with_globalsign_token_fails_mismatched_signatures
     .expect_err("expected failure when GlobalSign root is not in trusted TSA roots");
     assert_eq!(
         untrusted_confirmation_err.downcast_ref::<time_stamp_token::TimeStampTokenError>(),
-        Some(&time_stamp_token::TimeStampTokenError::UntrustedCertificateChain),
+        Some(&time_stamp_token::TimeStampTokenError::X509(
+            x509::X509Error::UntrustedCertificateChain
+        )),
         "unexpected error chain: {untrusted_confirmation_err:#}"
     );
     let untrusted_endorsement_err = verify_pes_endorsement(
@@ -2306,7 +2325,9 @@ fn test_verify_pes_endorsement_with_globalsign_token_fails_mismatched_signatures
     .expect_err("expected endorsement failure when GlobalSign root is not in trusted TSA roots");
     assert_eq!(
         untrusted_endorsement_err.downcast_ref::<time_stamp_token::TimeStampTokenError>(),
-        Some(&time_stamp_token::TimeStampTokenError::UntrustedCertificateChain),
+        Some(&time_stamp_token::TimeStampTokenError::X509(
+            x509::X509Error::UntrustedCertificateChain
+        )),
         "unexpected error chain: {untrusted_endorsement_err:#}"
     );
 }

@@ -44,7 +44,8 @@ use x509_cert::{
 };
 
 use super::{
-    MAX_CHAIN_DEPTH, verify_ca_constraints, verify_cert_validity_contains, verify_certificate_chain,
+    MAX_CHAIN_DEPTH, X509Error, verify_ca_constraints, verify_cert_validity_contains,
+    verify_certificate_chain,
 };
 use crate::time_stamp_token::{TimeStampTokenError, verify_signer_cert_extensions};
 
@@ -170,7 +171,7 @@ fn test_verify_signer_cert_extensions() {
     for bad_version in [Version::V1, Version::V2] {
         assert_eq!(
             verify_signer_cert_extensions(&make_signer(bad_version, default_signer_extensions())),
-            Err(TimeStampTokenError::UnsupportedCertificateVersion)
+            Err(TimeStampTokenError::X509(X509Error::UnsupportedCertificateVersion))
         );
     }
 
@@ -215,7 +216,7 @@ fn test_verify_signer_cert_extensions() {
                 make_ext(false, &SubjectKeyIdentifier(OctetString::new([3, 4]).unwrap())),
             ]
         )),
-        Err(TimeStampTokenError::Der(_))
+        Err(TimeStampTokenError::X509(X509Error::Der(_)))
     ));
 
     // Unrecognized critical extensions on the leaf certificate are rejected.
@@ -223,7 +224,9 @@ fn test_verify_signer_cert_extensions() {
     unhandled_crit_exts.push(raw_ext(ID_CE_INHIBIT_ANY_POLICY, true, &[0x02, 0x01, 0x00]));
     assert_eq!(
         verify_signer_cert_extensions(&make_signer(Version::V3, unhandled_crit_exts)),
-        Err(TimeStampTokenError::UnhandledCriticalCertificateExtension(ID_CE_INHIBIT_ANY_POLICY))
+        Err(TimeStampTokenError::X509(X509Error::UnhandledCriticalExtension(
+            ID_CE_INHIBIT_ANY_POLICY
+        )))
     );
 
     // BasicConstraints cA=true on leaf signer is rejected.
@@ -248,7 +251,9 @@ fn test_verify_signer_cert_extensions() {
                 make_ext(true, &KeyUsage(no_sig_ku)),
             ]
         )),
-        Err(TimeStampTokenError::MissingSignerDigitalSignatureKeyUsage)
+        Err(TimeStampTokenError::X509(X509Error::MissingKeyUsage(
+            KeyUsages::DigitalSignature | KeyUsages::NonRepudiation
+        )))
     );
 }
 
@@ -274,22 +279,19 @@ fn test_verify_ca_constraints() {
     let ca_pathlen_1 = make_ca(Version::V3, default_ca_extensions(Some(1)));
     assert_eq!(verify_ca_constraints(&ca_pathlen_1, 0), Ok(()));
     assert_eq!(verify_ca_constraints(&ca_pathlen_1, 1), Ok(()));
-    assert_eq!(
-        verify_ca_constraints(&ca_pathlen_1, 2),
-        Err(TimeStampTokenError::PathLenConstraintExceeded)
-    );
+    assert_eq!(verify_ca_constraints(&ca_pathlen_1, 2), Err(X509Error::PathLenConstraintExceeded));
 
     // Non-v3 CA certificate is rejected.
     assert_eq!(
         verify_ca_constraints(&make_ca(Version::V1, default_ca_extensions(None)), 0),
-        Err(TimeStampTokenError::UnsupportedCertificateVersion)
+        Err(X509Error::UnsupportedCertificateVersion)
     );
 
     // Missing or cA=false BasicConstraints is rejected; corrupt DER (or u8
-    // overflow on pathLenConstraint = 256) propagates TimeStampTokenError::Der.
+    // overflow on pathLenConstraint = 256) propagates X509Error::Der.
     assert_eq!(
         verify_ca_constraints(&make_ca(Version::V3, vec![]), 0),
-        Err(TimeStampTokenError::MissingCaBasicConstraints)
+        Err(X509Error::MissingCaBasicConstraints)
     );
     assert_eq!(
         verify_ca_constraints(
@@ -299,7 +301,7 @@ fn test_verify_ca_constraints() {
             ),
             0
         ),
-        Err(TimeStampTokenError::MissingCaBasicConstraints)
+        Err(X509Error::MissingCaBasicConstraints)
     );
     // SEQUENCE { BOOLEAN TRUE, INTEGER 256 } -> 30 07 01 01 ff 02 02 01 00
     assert!(matches!(
@@ -314,7 +316,7 @@ fn test_verify_ca_constraints() {
             ),
             0
         ),
-        Err(TimeStampTokenError::Der(_))
+        Err(X509Error::Der(_))
     ));
 
     // KeyUsage without keyCertSign is rejected.
@@ -329,7 +331,7 @@ fn test_verify_ca_constraints() {
             ),
             0
         ),
-        Err(TimeStampTokenError::MissingKeyCertSignKeyUsage)
+        Err(X509Error::MissingKeyUsage(KeyUsages::KeyCertSign.into()))
     );
 
     // CA ExtendedKeyUsage permits id-kp-timeStamping or anyExtendedKeyUsage
@@ -348,7 +350,7 @@ fn test_verify_ca_constraints() {
         tls_only_ca_exts.push(make_ext(critical, &ExtendedKeyUsage(vec![ID_KP_SERVER_AUTH])));
         assert_eq!(
             verify_ca_constraints(&make_ca(Version::V3, tls_only_ca_exts), 0),
-            Err(TimeStampTokenError::InvalidCaExtendedKeyUsage)
+            Err(X509Error::MissingExtendedKeyUsage(ID_KP_TIME_STAMPING))
         );
     }
 
@@ -357,7 +359,7 @@ fn test_verify_ca_constraints() {
     name_constrained_exts.push(raw_ext(ID_CE_NAME_CONSTRAINTS, true, &[0x30, 0x00]));
     assert_eq!(
         verify_ca_constraints(&make_ca(Version::V3, name_constrained_exts), 0),
-        Err(TimeStampTokenError::UnhandledCriticalCertificateExtension(ID_CE_NAME_CONSTRAINTS))
+        Err(X509Error::UnhandledCriticalExtension(ID_CE_NAME_CONSTRAINTS))
     );
 }
 
@@ -414,17 +416,17 @@ fn test_verify_certificate_chain_validity_and_self_issued_path_len() {
     assert_eq!(verify_cert_validity_contains(&leaf_under_rollover, not_after), Ok(()));
     assert_eq!(
         verify_cert_validity_contains(&leaf_under_rollover, not_before - Duration::from_nanos(1)),
-        Err(TimeStampTokenError::CertificateValidityPeriod)
+        Err(X509Error::CertificateValidityPeriod)
     );
     assert_eq!(
         verify_cert_validity_contains(&leaf_under_rollover, not_after + Duration::from_nanos(1)),
-        Err(TimeStampTokenError::CertificateValidityPeriod)
+        Err(X509Error::CertificateValidityPeriod)
     );
 
     // Empty trusted roots fails immediately.
     assert_eq!(
         verify_certificate_chain(&leaf_under_rollover, &[], &[], not_before),
-        Err(TimeStampTokenError::EmptyTrustedRoots)
+        Err(X509Error::EmptyTrustedRoots)
     );
 
     // Direct leaf-anchor match succeeds.
@@ -480,7 +482,7 @@ fn test_verify_certificate_chain_validity_and_self_issued_path_len() {
             core::slice::from_ref(&root_pathlen_0),
             not_before,
         ),
-        Err(TimeStampTokenError::PathLenConstraintExceeded)
+        Err(X509Error::PathLenConstraintExceeded)
     );
 }
 
@@ -572,7 +574,7 @@ fn test_verify_certificate_chain_max_depth_error_precedence_and_dos_bound() {
             core::slice::from_ref(&root_too_deep),
             validation_time
         ),
-        Err(TimeStampTokenError::UntrustedCertificateChain)
+        Err(X509Error::UntrustedCertificateChain)
     );
 
     // 2. Rolled-over intermediate CAs sharing a Subject DN: an untrusted valid
@@ -641,7 +643,7 @@ fn test_verify_certificate_chain_max_depth_error_precedence_and_dos_bound() {
         ] {
             assert_eq!(
                 verify_certificate_chain(&leaf, &bundle, &roots, validation_time),
-                Err(TimeStampTokenError::UntrustedCertificateChain)
+                Err(X509Error::UntrustedCertificateChain)
             );
         }
     }
@@ -685,6 +687,6 @@ fn test_verify_certificate_chain_max_depth_error_precedence_and_dos_bound() {
             core::slice::from_ref(&unrelated_trusted_root),
             validation_time,
         ),
-        Err(TimeStampTokenError::UntrustedCertificateChain)
+        Err(X509Error::UntrustedCertificateChain)
     );
 }
