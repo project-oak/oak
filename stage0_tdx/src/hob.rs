@@ -39,11 +39,10 @@ const EFI_RESOURCE_MEMORY_RESERVED: u32 = 0x0000_0005;
 const EFI_RESOURCE_MEMORY_UNACCEPTED: u32 = 0x0000_0007;
 const EFI_RESOURCE_MAX_MEMORY_TYPE: u32 = 0x0000_0008;
 
-/// Size in bytes of the fixed TD HOB, TD mailbox, and low RAM regions in
+/// Size in bytes of the fixed TD HOB and TD mailbox regions in
 /// `stage0_bin_tdx/layout.ld`. Keep in sync with `layout.ld`.
 const TD_HOB_SIZE: u64 = 0x2000;
 const TD_MAILBOX_SIZE: u64 = 0x1000;
-const RAM_LOW_SIZE: u64 = 0xA_0000;
 
 /// UEFI PI generic HOB header (`EFI_HOB_GENERIC_HEADER`).
 ///
@@ -162,7 +161,9 @@ pub fn parse_hob_e820_entries(
                                 && desc.resource_length == TD_MAILBOX_SIZE)
                         {
                             Some(E820EntryType::NVS)
-                        } else if desc.physical_start == 0 && desc.resource_length <= RAM_LOW_SIZE {
+                        } else if desc.physical_start == 0
+                            && desc.resource_length <= oak_stage0::PRE_ACCEPTED_LOW_MEMORY_END
+                        {
                             Some(E820EntryType::RAM)
                         } else {
                             // Other VMM pre-added regions are already MAPPED in
@@ -261,7 +262,12 @@ mod tests {
         let mut buf = new_hob_region(0);
         push_raw_hob(&mut buf, EFI_HOB_TYPE_GUID_EXTENSION, 16);
         push_raw_hob(&mut buf, EFI_HOB_TYPE_MEMORY_ALLOCATION, 24);
-        push_resource(&mut buf, EFI_RESOURCE_SYSTEM_MEMORY, 0x0, RAM_LOW_SIZE);
+        push_resource(
+            &mut buf,
+            EFI_RESOURCE_SYSTEM_MEMORY,
+            0x0,
+            oak_stage0::PRE_ACCEPTED_LOW_MEMORY_END,
+        );
         push_resource(&mut buf, EFI_RESOURCE_SYSTEM_MEMORY, 0xF_0000, 0x1_0000);
         push_resource(&mut buf, EFI_RESOURCE_SYSTEM_MEMORY, TEST_HOB_BASE, TD_HOB_SIZE);
         push_resource(&mut buf, EFI_RESOURCE_SYSTEM_MEMORY, TEST_MAILBOX_BASE, TD_MAILBOX_SIZE);
@@ -280,7 +286,11 @@ mod tests {
         expect_that!(
             &out[..count],
             eq(&[
-                BootE820Entry::new(0x0, RAM_LOW_SIZE as usize, E820EntryType::RAM),
+                BootE820Entry::new(
+                    0x0,
+                    oak_stage0::PRE_ACCEPTED_LOW_MEMORY_END as usize,
+                    E820EntryType::RAM,
+                ),
                 BootE820Entry::new(0xF_0000, 0x1_0000, E820EntryType::RESERVED),
                 BootE820Entry::new(
                     TEST_HOB_BASE as usize,
@@ -423,7 +433,7 @@ mod tests {
         // Destination slice too small.
         let mut small_out = [BootE820Entry::default(); 1];
         let mut two_entries = new_hob_region(0);
-        push_resource(&mut two_entries, 0, 0x0, 0xA_0000);
+        push_resource(&mut two_entries, 0, 0x0, oak_stage0::PRE_ACCEPTED_LOW_MEMORY_END);
         push_resource(&mut two_entries, 7, 0x10_3000, 0x10_0000);
         push_end(&mut two_entries);
         expect_that!(

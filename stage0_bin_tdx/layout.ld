@@ -344,7 +344,7 @@ SECTIONS {
     .ebda 0x80000 (NOLOAD) : {
         *(.ebda .ebda.*)
     } > ram_low : ebda
-    ASSERT(. <= 0xA0000, "EBDA overflow")
+    ASSERT(. <= PRE_ACCEPTED_LOW_MEMORY_END, "EBDA overflow")
 
     .gdt ALIGN(TOP - 4K + SIZEOF(.ap_text), 16) : {
         HIDDEN(gdt_start = ABSOLUTE(.));
@@ -503,7 +503,7 @@ SECTIONS {
         LONG(0)                            /* DataOffset - RAM_LOW firmware offset */
         LONG(0)                            /* RawDataSize - RAM_LOW binary size */
         QUAD(0x0)                          /* MemoryAddress - RAM_LOW BASE */
-        QUAD(0xA0000)                      /* MemoryDataSize - RAM_LOW SIZE 640KiB */
+        QUAD(PRE_ACCEPTED_LOW_MEMORY_END)  /* MemoryDataSize - RAM_LOW SIZE 640KiB */
         LONG(3)                            /* Type = TDX_METADATA_SECTION_TYPE_TEMP_MEM */
         LONG(0)                            /* Attributes */
 

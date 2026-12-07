@@ -436,7 +436,7 @@ pub fn validate_memory(e820_table: &[BootE820Entry]) {
     // assembly code. We avoid redoing this as calling pvalidate again on these
     // pages leads to unexpected results, such us removing the shared state from
     // the RMP for the fw_cfg DMA buffer.
-    let min_addr = 0xA0000;
+    let min_addr = oak_stage0::PRE_ACCEPTED_LOW_MEMORY_END as usize;
 
     // SECURITY: The stage0 firmware ROM is mapped just below 4 GiB and was
     // launched as PAGE_TYPE_NORMAL (RMP.Validated=1) by SNP_LAUNCH_UPDATE. A

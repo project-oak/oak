@@ -78,6 +78,32 @@ pub use hal::{FirmwarePlatform, Platform};
 pub use pic::disable_pic8259;
 pub use zero_page::{FIRMWARE_ROM_GUARD, ZeroPage};
 
+/// End of conventional low memory (`640 KiB`, immediately below the VGA hole)
+/// already accepted before `rust64_start` runs: in 32-bit boot assembly on
+/// SEV-SNP (`boot.s`) and via the `TDVF_SECTION: TEMP_MEM` entry in
+/// `stage0_bin_tdx/layout.ld` on TDX.
+///
+/// Re-accepting pages below this address would trigger a double-acceptance
+/// panic or clobber shared boot pages.
+pub const PRE_ACCEPTED_LOW_MEMORY_END: u64 = 0xA_0000;
+
+// Enforce invariants relied upon by `boot.s` (32-bit do-while loop stepping by
+// 4 KiB with signed `jl`) and the x86 PC VGA hole at 640 KiB.
+static_assertions::const_assert!(
+    PRE_ACCEPTED_LOW_MEMORY_END > 0
+        && PRE_ACCEPTED_LOW_MEMORY_END.is_multiple_of(Size4KiB::SIZE)
+        && PRE_ACCEPTED_LOW_MEMORY_END <= 0xA_0000
+);
+
+// Export as an absolute ELF symbol so firmware linker scripts (`layout.ld`) can
+// reference `PRE_ACCEPTED_LOW_MEMORY_END` directly instead of duplicating it.
+#[cfg(target_os = "none")]
+core::arch::global_asm!(
+    ".globl PRE_ACCEPTED_LOW_MEMORY_END",
+    ".equ PRE_ACCEPTED_LOW_MEMORY_END, {end}",
+    end = const PRE_ACCEPTED_LOW_MEMORY_END,
+);
+
 type Measurement = [u8; 32];
 
 // Reserve 128K for boot data structures that will outlive Stage 0.

@@ -124,7 +124,7 @@ sev_msr_done:
     movl (%ebx), %esi         # Read beginning...
     movl 4092(%ebx), %edi     # ...and end of page to invalidate cache. Read 4 bytes b/c 32-bit mode
     add $0x1000, %ebx         # ebx += 0x1000
-    cmp $0xa0000, %ebx        # have we covered the full 640 KiB?
+    cmp ${pre_accepted_end}, %ebx # have we covered the full pre-accepted low memory?
     jl 1b                     # if no, go back
     2:
 

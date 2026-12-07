@@ -127,7 +127,7 @@ fn setup_mailbox() {
 
 fn accept_tdx_memory(e820_table: &[oak_linux_boot_params::BootE820Entry]) {
     info!("starting TDX memory acceptance");
-    let min_addr = 0xA0000;
+    let min_addr = oak_stage0::PRE_ACCEPTED_LOW_MEMORY_END as usize;
 
     // SECURITY: The stage0 firmware ROM (the BFV) is mapped just below 4 GiB
     // and was added as MAPPED private memory by TDH.MEM.PAGE.ADD during TD

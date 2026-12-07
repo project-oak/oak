@@ -22,6 +22,7 @@ global_asm!(
     pdpt = sym crate::paging::PDPT,
     pd_0 = sym crate::paging::PD_0,
     pd_3 = sym crate::paging::PD_3,
+    pre_accepted_end = const oak_stage0::PRE_ACCEPTED_LOW_MEMORY_END,
     options(att_syntax));
 global_asm!(include_str!("ap_boot.s"), options(att_syntax, raw));
 global_asm!(include_str!("reset_vector.s"), options(att_syntax, raw));

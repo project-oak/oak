@@ -190,7 +190,7 @@ SECTIONS {
         *(.ebda .ebda.*)
     } > ram_low : ebda
 
-    ASSERT(. <= 0xA0000, "EBDA overflow")
+    ASSERT(. <= PRE_ACCEPTED_LOW_MEMORY_END, "EBDA overflow")
 
     /* Everything below this line interacts with 16-bit code, so should be kept as close to the end of the file as
      * possible; max TOP - 32k. */
