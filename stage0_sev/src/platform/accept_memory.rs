@@ -412,6 +412,60 @@ impl MountedValidationPageTables {
             },
         )
     }
+
+    /// Transitions and `PVALIDATE`s the 4 KiB-aligned range
+    /// `[start_address, limit_address)` using 2 MiB pages where aligned and
+    /// 4 KiB pages for unaligned edges.
+    fn validate_range(&mut self, start_address: PhysAddr, limit_address: PhysAddr) {
+        // Attempt to validate as many pages as possible using 2 MiB pages (aka
+        // hugepages).
+        let hugepage_start = start_address.align_up(Size2MiB::SIZE);
+        let hugepage_limit = limit_address.align_down(Size2MiB::SIZE);
+
+        // If start_address == hugepage_start, we're aligned with 2M address
+        // boundary. Otherwise, we need to process any 4K pages before the
+        // alignment. Note that limit_address may be less than hugepage_start,
+        // which means that the E820 entry was less than 2M in size and didn't
+        // cross a 2M boundary.
+        if hugepage_start > start_address {
+            let limit = core::cmp::min(hugepage_start, limit_address);
+            // We know the addresses are aligned to at least 4K, so the unwraps
+            // are safe.
+            let range = PhysFrame::<Size4KiB>::range(
+                PhysFrame::from_start_address(start_address).unwrap(),
+                PhysFrame::from_start_address(limit).unwrap(),
+            );
+            range.page_state_change(MsrPageAssignment::Private);
+            self.pvalidate_4k(&range).expect("failed to validate memory");
+        }
+
+        // If hugepage_limit > hugepage_start, we've got some contiguous 2M
+        // chunks that we can process as hugepages.
+        if hugepage_limit > hugepage_start {
+            // These unwraps can't fail as we've made sure that the addresses
+            // are 2 MiB-aligned.
+            let range = PhysFrame::<Size2MiB>::range(
+                PhysFrame::from_start_address(hugepage_start).unwrap(),
+                PhysFrame::from_start_address(hugepage_limit).unwrap(),
+            );
+            range.page_state_change(MsrPageAssignment::Private);
+            self.pvalidate_2m(&range).expect("failed to validate memory");
+        }
+
+        // And finally, we may have some trailing 4K pages in [hugepage_limit,
+        // limit_address) that we need to process.
+        if limit_address > hugepage_limit {
+            let start = core::cmp::max(start_address, hugepage_limit);
+            // We know the addresses are aligned to at least 4K, so the unwraps
+            // are safe.
+            let range = PhysFrame::<Size4KiB>::range(
+                PhysFrame::from_start_address(start).unwrap(),
+                PhysFrame::from_start_address(limit_address).unwrap(),
+            );
+            range.page_state_change(MsrPageAssignment::Private);
+            self.pvalidate_4k(&range).expect("failed to validate memory");
+        }
+    }
 }
 
 impl Drop for MountedValidationPageTables {
@@ -448,54 +502,7 @@ pub fn validate_memory(zero_page: &oak_stage0::ZeroPage) {
         let start_address = aligned.start.start_address();
         let limit_address = aligned.end.start_address();
 
-        // Attempt to validate as many pages as possible using 2 MiB pages (aka
-        // hugepages).
-        let hugepage_start = start_address.align_up(Size2MiB::SIZE);
-        let hugepage_limit = limit_address.align_down(Size2MiB::SIZE);
-
-        // If start_address == hugepage_start, we're aligned with 2M address
-        // boundary. Otherwise, we need to process any 4K pages before the
-        // alignment. Note that limit_address may be less than hugepage_start,
-        // which means that the E820 entry was less than 2M in size and didn't
-        // cross a 2M boundary.
-        if hugepage_start > start_address {
-            let limit = core::cmp::min(hugepage_start, limit_address);
-            // We know the addresses are aligned to at least 4K, so the unwraps
-            // are safe.
-            let range = PhysFrame::<Size4KiB>::range(
-                PhysFrame::from_start_address(start_address).unwrap(),
-                PhysFrame::from_start_address(limit).unwrap(),
-            );
-            range.page_state_change(MsrPageAssignment::Private);
-            mounted.pvalidate_4k(&range).expect("failed to validate memory");
-        }
-
-        // If hugepage_limit > hugepage_start, we've got some contiguous 2M
-        // chunks that we can process as hugepages.
-        if hugepage_limit > hugepage_start {
-            // These unwraps can't fail as we've made sure that the addresses
-            // are 2 MiB-aligned.
-            let range = PhysFrame::<Size2MiB>::range(
-                PhysFrame::from_start_address(hugepage_start).unwrap(),
-                PhysFrame::from_start_address(hugepage_limit).unwrap(),
-            );
-            range.page_state_change(MsrPageAssignment::Private);
-            mounted.pvalidate_2m(&range).expect("failed to validate memory");
-        }
-
-        // And finally, we may have some trailing 4K pages in [hugepage_limit,
-        // limit_address) that we need to process.
-        if limit_address > hugepage_limit {
-            let start = core::cmp::max(start_address, hugepage_limit);
-            // We know the addresses are aligned to at least 4K, so the unwraps
-            // are safe.
-            let range = PhysFrame::<Size4KiB>::range(
-                PhysFrame::from_start_address(start).unwrap(),
-                PhysFrame::from_start_address(limit_address).unwrap(),
-            );
-            range.page_state_change(MsrPageAssignment::Private);
-            mounted.pvalidate_4k(&range).expect("failed to validate memory");
-        }
+        mounted.validate_range(start_address, limit_address);
     }
 
     // Locate the legacy range [0xC_0000, 0x10_0000) (option ROM area and SMBIOS
