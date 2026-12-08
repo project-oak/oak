@@ -16,7 +16,7 @@
 
 use core::{ffi::CStr, fmt::Debug, iter::zip};
 
-use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout};
+use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned, little_endian::U32};
 
 use crate::{
     acpi::{
@@ -29,26 +29,26 @@ use crate::{
 pub const PCI_ROOT_STAGE1_ALLOWLIST_OFFSET_COUNT: usize = 4;
 
 #[repr(C)]
-#[derive(Copy, Clone, Debug, FromBytes, IntoBytes, KnownLayout, Immutable)]
+#[derive(Copy, Clone, Debug, FromBytes, IntoBytes, KnownLayout, Immutable, Unaligned)]
 pub struct AllowlistOffset {
-    pub start: u32,
-    pub end: u32,
+    pub start: U32,
+    pub end: U32,
 }
 static_assertions::assert_eq_size!(AllowlistOffset, u64);
 
 #[repr(C)]
-#[derive(Copy, Clone, FromBytes, IntoBytes, KnownLayout, Immutable)]
+#[derive(Copy, Clone, FromBytes, IntoBytes, KnownLayout, Immutable, Unaligned)]
 pub struct AddPciRootStage1 {
     file: RomfileName,
 
-    pci32_start_offset: u32,
-    pci32_end_offset: u32,
-    pci64_valid_offset: u32,
-    pci64_start_offset: u32,
-    pci64_end_offset: u32,
-    pci64_length_offset: u32,
-    pci16_io_start_offset: u32,
-    pci16_io_end_offset: u32,
+    pci32_start_offset: U32,
+    pci32_end_offset: U32,
+    pci64_valid_offset: U32,
+    pci64_start_offset: U32,
+    pci64_end_offset: U32,
+    pci64_length_offset: U32,
+    pci16_io_start_offset: U32,
+    pci16_io_end_offset: U32,
     // 8 offsets in 4 pairs.
     allowlist_offsets: [AllowlistOffset; PCI_ROOT_STAGE1_ALLOWLIST_OFFSET_COUNT],
     bus_index: u8,
@@ -68,7 +68,7 @@ impl AddPciRootStage1 {
     pub fn new(file: &str, pci32_start_offset: u32) -> Self {
         let mut cmd = <Self as zerocopy::FromZeros>::new_zeroed();
         cmd.file[..file.len()].copy_from_slice(file.as_bytes());
-        cmd.pci32_start_offset = pci32_start_offset;
+        cmd.pci32_start_offset = U32::new(pci32_start_offset);
         cmd
     }
 }
@@ -82,18 +82,28 @@ impl<FW: Firmware, F: Files> Invoke<FW, F> for AddPciRootStage1 {
             return Err("AddPciRootStage1: only bus 0 supported for now");
         }
 
+        let pci32_start = self.pci32_start_offset.get() as usize;
+        let pci32_end = self.pci32_end_offset.get() as usize;
+        let pci64_valid = self.pci64_valid_offset.get() as usize;
+        let pci64_start = self.pci64_start_offset.get() as usize;
+        let pci64_end = self.pci64_end_offset.get() as usize;
+        let pci64_length = self.pci64_length_offset.get() as usize;
+        let pci16_io_start = self.pci16_io_start_offset.get() as usize;
+        let pci16_io_end = self.pci16_io_end_offset.get() as usize;
+
         let file_len = file.len();
-        let write_fits = |offset: u32, size: usize| offset as usize + size <= file_len;
-        if !write_fits(self.pci32_start_offset, size_of::<u32>())
-            || !write_fits(self.pci32_end_offset, size_of::<u32>())
-            || !write_fits(self.pci64_valid_offset, size_of::<u8>())
-            || !write_fits(self.pci64_start_offset, size_of::<u64>())
-            || !write_fits(self.pci64_end_offset, size_of::<u64>())
-            || !write_fits(self.pci64_length_offset, size_of::<u64>())
-            || !write_fits(self.pci16_io_start_offset, size_of::<u16>())
-            || !write_fits(self.pci16_io_end_offset, size_of::<u16>())
+        let write_fits = |offset: usize, size: usize| offset + size <= file_len;
+        if !write_fits(pci32_start, size_of::<u32>())
+            || !write_fits(pci32_end, size_of::<u32>())
+            || !write_fits(pci64_valid, size_of::<u8>())
+            || !write_fits(pci64_start, size_of::<u64>())
+            || !write_fits(pci64_end, size_of::<u64>())
+            || !write_fits(pci64_length, size_of::<u64>())
+            || !write_fits(pci16_io_start, size_of::<u16>())
+            || !write_fits(pci16_io_end, size_of::<u16>())
             || self.allowlist_offsets.iter().any(|o| {
-                !write_fits(o.start, size_of::<u32>()) || !write_fits(o.end, size_of::<u32>())
+                !write_fits(o.start.get() as usize, size_of::<u32>())
+                    || !write_fits(o.end.get() as usize, size_of::<u32>())
             })
         {
             return Err("AddPciRootStage1 invalid; offsets would overflow file");
@@ -101,42 +111,35 @@ impl<FW: Firmware, F: Files> Invoke<FW, F> for AddPciRootStage1 {
 
         let data = ctx.pci_windows.as_ref().ok_or("no PCI holes for AddPciRootStage1 to add")?;
 
-        file[self.pci32_start_offset as usize
-            ..(self.pci32_start_offset as usize + size_of_val(&data.pci_window_32.start))]
+        file[pci32_start..(pci32_start + size_of_val(&data.pci_window_32.start))]
             .copy_from_slice(&data.pci_window_32.start.to_le_bytes());
-        file[self.pci32_end_offset as usize
-            ..(self.pci32_end_offset as usize + size_of_val(&data.pci_window_32.end))]
+        file[pci32_end..(pci32_end + size_of_val(&data.pci_window_32.end))]
             .copy_from_slice(&data.pci_window_32.end.to_le_bytes());
 
         if data.pci_window_64.start != 0 {
             let len = data.pci_window_64.end - data.pci_window_64.start;
-            file[self.pci64_valid_offset as usize] = 1;
-            file[self.pci64_start_offset as usize
-                ..(self.pci64_start_offset as usize + size_of_val(&data.pci_window_64.start))]
+            file[pci64_valid] = 1;
+            file[pci64_start..(pci64_start + size_of_val(&data.pci_window_64.start))]
                 .copy_from_slice(&data.pci_window_64.start.to_le_bytes());
-            file[self.pci64_end_offset as usize
-                ..(self.pci64_end_offset as usize + size_of_val(&data.pci_window_64.end))]
+            file[pci64_end..(pci64_end + size_of_val(&data.pci_window_64.end))]
                 .copy_from_slice(&data.pci_window_64.end.to_le_bytes());
-            file[self.pci64_length_offset as usize
-                ..(self.pci64_length_offset as usize + size_of_val(&len))]
+            file[pci64_length..(pci64_length + size_of_val(&len))]
                 .copy_from_slice(&len.to_le_bytes());
         } else {
-            file[self.pci64_valid_offset as usize] = 0;
+            file[pci64_valid] = 0;
         }
 
-        file[self.pci16_io_start_offset as usize
-            ..(self.pci16_io_start_offset as usize + size_of::<u16>())]
+        file[pci16_io_start..(pci16_io_start + size_of::<u16>())]
             .copy_from_slice(&data.pci_window_16.start.to_le_bytes());
-        file[self.pci16_io_end_offset as usize
-            ..(self.pci16_io_end_offset as usize + size_of::<u16>())]
+        file[pci16_io_end..(pci16_io_end + size_of::<u16>())]
             .copy_from_slice(&data.pci_window_16.end.to_le_bytes());
 
         let crs_allowlist = ctx.crs_allowlist.unwrap_or_default();
 
         // This command contains the first 4 offsets (8 entries in total)
         for (allowlist_offset, crs_allowlist) in zip(self.allowlist_offsets, crs_allowlist) {
-            let offset_start = allowlist_offset.start as usize;
-            let offset_end = allowlist_offset.end as usize;
+            let offset_start = allowlist_offset.start.get() as usize;
+            let offset_end = allowlist_offset.end.get() as usize;
 
             file[offset_start..offset_start + size_of::<u32>()]
                 .copy_from_slice(&crs_allowlist.address.to_le_bytes());
@@ -152,14 +155,14 @@ impl Debug for AddPciRootStage1 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("AddPciRootStage1")
             .field("file", &self.file())
-            .field("pci32_start_offset", &self.pci32_start_offset)
-            .field("pci32_end_offset", &self.pci32_end_offset)
-            .field("pci64_valid_offset", &self.pci64_valid_offset)
-            .field("pci64_start_offset", &self.pci64_start_offset)
-            .field("pci64_end_offset", &self.pci64_end_offset)
-            .field("pci64_length_offset", &self.pci64_length_offset)
-            .field("pci16_io_start_offset", &self.pci16_io_start_offset)
-            .field("pci16_io_end_offset", &self.pci16_io_end_offset)
+            .field("pci32_start_offset", &self.pci32_start_offset.get())
+            .field("pci32_end_offset", &self.pci32_end_offset.get())
+            .field("pci64_valid_offset", &self.pci64_valid_offset.get())
+            .field("pci64_start_offset", &self.pci64_start_offset.get())
+            .field("pci64_end_offset", &self.pci64_end_offset.get())
+            .field("pci64_length_offset", &self.pci64_length_offset.get())
+            .field("pci16_io_start_offset", &self.pci16_io_start_offset.get())
+            .field("pci16_io_end_offset", &self.pci16_io_end_offset.get())
             .field("allowlist_offsets", &self.allowlist_offsets)
             .field("bus_index", &self.bus_index)
             .finish()

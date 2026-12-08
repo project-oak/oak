@@ -19,7 +19,7 @@ use core::{
     fmt::{Debug, Formatter, Result as FmtResult},
 };
 
-use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout};
+use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned, little_endian::U32};
 
 use super::{Invoke, LoaderContext, Pad, RomfileName};
 use crate::{acpi::files::Files, fw_cfg::Firmware};
@@ -30,12 +30,12 @@ use crate::{acpi::files::Files, fw_cfg::Firmware};
 ///
 /// 1,2,4 or 8 byte unsigned addition is used depending on `size`.
 #[repr(C)]
-#[derive(Copy, Clone, FromBytes, IntoBytes, KnownLayout, Immutable)]
+#[derive(Copy, Clone, FromBytes, IntoBytes, KnownLayout, Immutable, Unaligned)]
 pub struct WritePointer {
     dest_file: RomfileName,
     src_file: RomfileName,
-    dst_offset: u32,
-    src_offset: u32,
+    dst_offset: U32,
+    src_offset: U32,
     size: u8,
     _padding: [u8; 3],
 }
@@ -65,8 +65,8 @@ impl Debug for WritePointer {
         f.debug_struct("WritePointer")
             .field("dest_file", &self.dest_file())
             .field("src_file", &self.src_file())
-            .field("dst_offset", &self.dst_offset)
-            .field("src_offset", &self.src_offset)
+            .field("dst_offset", &self.dst_offset.get())
+            .field("src_offset", &self.src_offset.get())
             .field("size", &self.size)
             .finish()
     }

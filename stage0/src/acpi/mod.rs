@@ -27,7 +27,7 @@ use oak_linux_boot_params::{BootE820Entry, E820EntryType};
 use sha2::{Digest, Sha256};
 use strum::FromRepr;
 use x86_64::VirtAddr;
-use zerocopy::{IntoBytes, TryFromBytes};
+use zerocopy::{FromBytes, IntoBytes, TryFromBytes};
 
 use crate::{ZeroPage, fw_cfg::FwCfg, pci::PciWindows};
 
@@ -149,8 +149,8 @@ pub fn build_acpi_tables<P: crate::Platform + crate::FirmwarePlatform>(
 
     let mut ctx = LoaderContext::new(fwcfg, pci_windows, acpi_digest)?;
 
-    let commands = <[RomfileCommand]>::try_ref_from_bytes(&buf[..])
-        .map_err(|_| "invalid 'etc/table-loader'")?;
+    let commands =
+        <[RomfileCommand]>::ref_from_bytes(&buf[..]).map_err(|_| "invalid 'etc/table-loader'")?;
 
     for command in commands {
         command.invoke(&mut files, &mut ctx)?;
@@ -307,7 +307,7 @@ mod tests {
     pub fn test_table_loader_interpretation() {
         let raw = std::fs::read(oak_file_utils::data_path("stage0/testdata/table_loader"))
             .expect("failed to read test data");
-        let commands = <[RomfileCommand]>::try_ref_from_bytes(&raw[..]).unwrap();
+        let commands = <[RomfileCommand]>::ref_from_bytes(&raw[..]).unwrap();
 
         let expected_commands: [RomfileCommand; 20] = [
             Allocate::new("etc/acpi/rsdp", 16, Zone::FSeg).into(),
@@ -556,7 +556,7 @@ mod tests {
         let mut raw = vec![0u8; core::mem::size_of::<RomfileCommand>()];
         raw[0] = CommandTag::AddChecksum as u8;
         raw[4..4 + ROMFILE_LOADER_FILESZ].fill(0xFF);
-        let commands = <[RomfileCommand]>::try_ref_from_bytes(&raw[..]).unwrap();
+        let commands = <[RomfileCommand]>::ref_from_bytes(&raw[..]).unwrap();
 
         expect_that!(commands[0].invoke(&mut files, &mut ctx), err(anything()));
     }
@@ -568,5 +568,18 @@ mod tests {
         // HIGH_MEM_SIZE (3 MiB)
         zero_page.insert_e820_entry(BootE820Entry::new(0, 0x200000, E820EntryType::RAM));
         expect_that!(setup_high_allocator(&mut zero_page), err(anything()));
+    }
+
+    #[gtest]
+    pub fn test_romfile_command_ref_from_bytes_accepts_unaligned_slice() {
+        let mut raw = vec![0u8; 1 + core::mem::size_of::<RomfileCommand>()];
+        let alloc = Allocate::new("test", 16, Zone::High);
+        raw[1..5].copy_from_slice(&(CommandTag::Allocate as u32).to_le_bytes());
+        raw[5..].copy_from_slice(alloc.as_bytes());
+        let expected: RomfileCommand = alloc.into();
+        let parsed = <[RomfileCommand]>::ref_from_bytes(&raw[1..]).unwrap();
+        expect_that!(parsed, eq(&[expected][..]));
+
+        expect_that!(<[RomfileCommand]>::ref_from_bytes(&raw[..]), err(anything()));
     }
 }

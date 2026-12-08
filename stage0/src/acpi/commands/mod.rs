@@ -16,7 +16,9 @@
 
 use sha2::{Digest, Sha256};
 use strum::FromRepr;
-use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, TryFromBytes};
+use zerocopy::{
+    FromBytes, Immutable, IntoBytes, KnownLayout, TryFromBytes, Unaligned, little_endian::U32,
+};
 
 use crate::{
     acpi::files::Files,
@@ -113,7 +115,7 @@ pub trait Invoke<FW: Firmware, F: Files> {
 
 type Pad = [u8; 124];
 
-#[derive(FromBytes, Immutable, KnownLayout)]
+#[derive(FromBytes, Immutable, KnownLayout, Unaligned)]
 #[repr(C)]
 union Body {
     allocate: Allocate,
@@ -141,27 +143,27 @@ impl PartialEq for Body {
 }
 
 #[repr(C)]
-#[derive(Default, Immutable, PartialEq, TryFromBytes)]
+#[derive(Default, FromBytes, Immutable, PartialEq, Unaligned)]
 pub struct RomfileCommand {
-    tag: u32,
+    tag: U32,
     body: Body,
 }
 
 impl From<Allocate> for RomfileCommand {
     fn from(allocate: allocate::Allocate) -> Self {
-        RomfileCommand { tag: CommandTag::Allocate as u32, body: Body { allocate } }
+        RomfileCommand { tag: U32::new(CommandTag::Allocate as u32), body: Body { allocate } }
     }
 }
 
 impl From<AddPointer> for RomfileCommand {
     fn from(pointer: add_pointer::AddPointer) -> Self {
-        RomfileCommand { tag: CommandTag::AddPointer as u32, body: Body { pointer } }
+        RomfileCommand { tag: U32::new(CommandTag::AddPointer as u32), body: Body { pointer } }
     }
 }
 
 impl From<AddChecksum> for RomfileCommand {
     fn from(checksum: add_checksum::AddChecksum) -> Self {
-        RomfileCommand { tag: CommandTag::AddChecksum as u32, body: Body { checksum } }
+        RomfileCommand { tag: U32::new(CommandTag::AddChecksum as u32), body: Body { checksum } }
     }
 }
 
@@ -170,7 +172,7 @@ impl core::fmt::Debug for RomfileCommand {
         // Safety: we check the tags; if a tag is not recognized, you get the
         // padding which accepts all values.
         f.debug_struct("RomfileCommand")
-            .field("tag", &self.tag)
+            .field("tag", &self.tag.get())
             .field(
                 "body",
                 match self.tag() {
@@ -190,17 +192,18 @@ impl core::fmt::Debug for RomfileCommand {
 
 impl RomfileCommand {
     fn tag(&self) -> Option<CommandTag> {
-        CommandTag::from_repr(self.tag)
+        CommandTag::from_repr(self.tag.get())
     }
 }
 
 impl<FW: Firmware, F: Files> Invoke<FW, F> for RomfileCommand {
     fn invoke(&self, files: &mut F, ctx: &mut LoaderContext<'_, FW>) -> Result<(), &'static str> {
-        if self.tag > CommandTag::VMM_SPECIFIC && self.tag().is_none() {
-            log::warn!("ignoring proprietary ACPI linker command with tag {:#x}", self.tag);
+        let tag = self.tag.get();
+        if tag > CommandTag::VMM_SPECIFIC && self.tag().is_none() {
+            log::warn!("ignoring proprietary ACPI linker command with tag {:#x}", tag);
             return Ok(());
         }
-        if self.tag == 0 {
+        if tag == 0 {
             // Safety: interpreting the union as a byte array is safe, as it
             // makes no assumptions about the meaning of any of the bytes.
             log::debug!("ignoring empty ACPI linker command with body {:?}", unsafe {

@@ -16,7 +16,7 @@
 
 use core::{ffi::CStr, fmt::Debug, iter::zip};
 
-use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout};
+use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
 use crate::{
     acpi::{
@@ -34,7 +34,7 @@ const PCI_ROOT_STAGE2_ALLOWLIST_OFFSET_COUNT: usize =
     PCI_CRS_ALLOWLIST_MAX_ENTRY_COUNT - PCI_ROOT_STAGE1_ALLOWLIST_OFFSET_COUNT;
 
 #[repr(C)]
-#[derive(Copy, Clone, FromBytes, IntoBytes, KnownLayout, Immutable)]
+#[derive(Copy, Clone, FromBytes, IntoBytes, KnownLayout, Immutable, Unaligned)]
 pub struct AddPciRootStage2 {
     file: RomfileName,
     // 4 of them in Stage1; rest (11-4) here.
@@ -57,7 +57,7 @@ impl AddPciRootStage2 {
     pub fn new(file: &str, allowlist_start_offset: u32) -> Self {
         let mut cmd = <Self as zerocopy::FromZeros>::new_zeroed();
         cmd.file[..file.len()].copy_from_slice(file.as_bytes());
-        cmd.allowlist_offsets[0].start = allowlist_start_offset;
+        cmd.allowlist_offsets[0].start = zerocopy::little_endian::U32::new(allowlist_start_offset);
         cmd
     }
 }
@@ -73,11 +73,10 @@ impl<FW: Firmware, F: Files> Invoke<FW, F> for AddPciRootStage2 {
 
         let file_len = file.len();
         let write_fits = |offset: u32, size: usize| offset as usize + size <= file_len;
-        if self
-            .allowlist_offsets
-            .iter()
-            .any(|o| !write_fits(o.start, size_of::<u32>()) || !write_fits(o.end, size_of::<u32>()))
-        {
+        if self.allowlist_offsets.iter().any(|o| {
+            !write_fits(o.start.get(), size_of::<u32>())
+                || !write_fits(o.end.get(), size_of::<u32>())
+        }) {
             return Err("AddPciRootStage2 invalid; offsets would overflow file");
         }
 
@@ -87,8 +86,8 @@ impl<FW: Firmware, F: Files> Invoke<FW, F> for AddPciRootStage2 {
         for (allowlist_offset, crs_allowlist) in
             zip(self.allowlist_offsets, crs_allowlist[4..].iter())
         {
-            let offset_start = allowlist_offset.start as usize;
-            let offset_end = allowlist_offset.end as usize;
+            let offset_start = allowlist_offset.start.get() as usize;
+            let offset_end = allowlist_offset.end.get() as usize;
 
             file[offset_start..offset_start + size_of::<u32>()]
                 .copy_from_slice(&crs_allowlist.address.to_le_bytes());

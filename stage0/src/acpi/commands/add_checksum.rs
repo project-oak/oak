@@ -19,7 +19,7 @@ use core::{
     fmt::{Debug, Formatter, Result as FmtResult},
 };
 
-use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout};
+use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned, little_endian::U32};
 
 use super::{Invoke, LoaderContext, Pad, RomfileName};
 use crate::{acpi::files::Files, fw_cfg::Firmware};
@@ -33,19 +33,19 @@ use crate::{acpi::files::Files, fw_cfg::Firmware};
 /// See `bios_linker_loader_add_checksum()` in QEMU
 /// `hw/acpi/bios-linker-loader.c` for the best available documentation.
 #[repr(C)]
-#[derive(Copy, Clone, FromBytes, IntoBytes, KnownLayout, Immutable)]
+#[derive(Copy, Clone, FromBytes, IntoBytes, KnownLayout, Immutable, Unaligned)]
 pub struct AddChecksum {
     file: RomfileName,
     /// Location of the checksum to be patched within the file, relative to the
     /// start of the file
-    offset: u32,
+    offset: U32,
 
     /// Start of the data in the file to checksum, relative to the start of the
     /// file
-    start: u32,
+    start: U32,
 
     /// Size of the data in the file to checksum, offset from `start`
-    length: u32,
+    length: U32,
     _padding: [u8; 56],
 }
 static_assertions::assert_eq_size!(AddChecksum, Pad);
@@ -60,9 +60,9 @@ impl AddChecksum {
     ) -> Self {
         let mut cmd = Self {
             file: [0; super::ROMFILE_LOADER_FILESZ],
-            offset,
-            start,
-            length,
+            offset: U32::new(offset),
+            start: U32::new(start),
+            length: U32::new(length),
             _padding: [0; 56],
         };
         cmd.file[..file.as_bytes().len()].copy_from_slice(file.as_bytes());
@@ -83,14 +83,15 @@ impl<FW: Firmware, F: Files> Invoke<FW, F> for AddChecksum {
     fn invoke(&self, files: &mut F, _ctx: &mut LoaderContext<'_, FW>) -> Result<(), &'static str> {
         let file = files.get_file_mut(self.file()?)?;
 
-        let start = self.start as usize;
-        let end = start + self.length as usize;
-        if start > file.len() || end > file.len() || self.offset as usize >= file.len() {
+        let start = self.start.get() as usize;
+        let end = start + self.length.get() as usize;
+        let offset = self.offset.get() as usize;
+        if start > file.len() || end > file.len() || offset >= file.len() {
             return Err("COMMAND_ADD_CHECKSUM invalid; read or write would overflow file");
         }
 
         let checksum = AddChecksum::checksum(&file[start..end]);
-        let val = file.get_mut(self.offset as usize).unwrap();
+        let val = file.get_mut(offset).unwrap();
         *val = val.wrapping_sub(checksum);
         Ok(())
     }
@@ -100,9 +101,9 @@ impl Debug for AddChecksum {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct("AddChecksum")
             .field("file", &self.file())
-            .field("offset", &self.offset)
-            .field("start", &self.start)
-            .field("length", &self.length)
+            .field("offset", &self.offset.get())
+            .field("start", &self.start.get())
+            .field("length", &self.length.get())
             .finish()
     }
 }

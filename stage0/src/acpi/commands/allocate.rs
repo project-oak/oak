@@ -20,7 +20,7 @@ use core::{
 };
 
 use sha2::Digest;
-use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout};
+use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned, little_endian::U32};
 
 use super::{Invoke, LoaderContext, Pad, RomfileName};
 use crate::{
@@ -35,10 +35,10 @@ use crate::{
 /// Must appear exactly once for each file, and before this file is referenced
 /// by any other command.
 #[repr(C)]
-#[derive(Copy, Clone, FromBytes, IntoBytes, KnownLayout, Immutable)]
+#[derive(Copy, Clone, FromBytes, IntoBytes, KnownLayout, Immutable, Unaligned)]
 pub struct Allocate {
     file: RomfileName,
-    align: u32,
+    align: U32,
     zone: u8,
     _padding: [u8; 63],
 }
@@ -49,7 +49,7 @@ impl Allocate {
     pub fn new<T: IntoBytes + Immutable + ?Sized>(file: &T, align: u32, zone: Zone) -> Self {
         let mut cmd = Self {
             file: [0; super::ROMFILE_LOADER_FILESZ],
-            align,
+            align: U32::new(align),
             zone: zone as u8,
             _padding: [0; 63],
         };
@@ -73,7 +73,7 @@ impl<FW: Firmware, F: Files> Invoke<FW, F> for Allocate {
         let file =
             ctx.fwcfg.find(self.file()?).ok_or("COMMAND_ALLOCATE references an unknown file")?;
 
-        let layout = core::alloc::Layout::from_size_align(file.size(), self.align as usize)
+        let layout = core::alloc::Layout::from_size_align(file.size(), self.align.get() as usize)
             .map_err(|_| "invalid file layout requested")?;
 
         let buf = files.allocate(
@@ -92,7 +92,7 @@ impl Debug for Allocate {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct("Allocate")
             .field("file", &self.file())
-            .field("align", &self.align)
+            .field("align", &self.align.get())
             .field("zone", &self.zone())
             .finish()
     }
