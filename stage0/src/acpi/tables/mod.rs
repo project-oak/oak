@@ -550,11 +550,10 @@ mod tests {
         let checksum = 0u8.wrapping_sub(xsdt.iter().fold(0u8, |acc, &b| acc.wrapping_add(b)));
         xsdt[9] = checksum;
 
-        let xsdt = xsdt.leak();
-        let rsdp = Rsdp2::new_xsdt(VirtAddr::from_ptr(xsdt)).as_bytes().to_vec().leak();
-        let rsdp_addr = VirtAddr::from_ptr(rsdp);
+        let mut rsdp = Rsdp2::new_xsdt(VirtAddr::from_ptr(&xsdt[..])).as_bytes().to_vec();
+        let rsdp_addr = VirtAddr::from_ptr(&rsdp[..]);
 
-        let mut tables = AcpiTables::new(vec![xsdt, rsdp], rsdp_addr).unwrap();
+        let mut tables = AcpiTables::new(vec![&mut xsdt[..], &mut rsdp[..]], rsdp_addr).unwrap();
         expect_that!(tables.rsdt(), ok(none()));
 
         let old_addr = VirtAddr::new(0x1234_5678);
