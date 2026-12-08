@@ -96,10 +96,10 @@ impl<L: Allocator, H: Allocator> Deref for File<'_, '_, L, H> {
             Self::High(file) => file,
             #[cfg(test)]
             Self::Fake(data) => {
-                // Safety: any non-null pointer can be turned into a zero-length
-                // slice, as you can't read from or write to the resulting
-                // slice.
-                unsafe { core::slice::from_raw_parts(data.as_ref(), 0) }
+                // Safety: `data.as_ptr()` is non-null and aligned for `u8`, and
+                // constructing a zero-length slice never dereferences the
+                // pointer or forms an intermediate `&u8` reference.
+                unsafe { core::slice::from_raw_parts(data.as_ptr(), 0) }
             }
         }
     }
@@ -112,10 +112,10 @@ impl<L: Allocator, H: Allocator> DerefMut for File<'_, '_, L, H> {
             Self::High(file) => file.borrow_mut(),
             #[cfg(test)]
             Self::Fake(data) => {
-                // Safety: any non-null pointer can be turned into a zero-length
-                // slice, as you can't read from or write to the resulting
-                // slice.
-                unsafe { core::slice::from_raw_parts_mut(data.as_mut(), 0) }
+                // Safety: `data.as_ptr()` is non-null and aligned for `u8`, and
+                // constructing a zero-length slice never dereferences the
+                // pointer or forms an intermediate `&mut u8` reference.
+                unsafe { core::slice::from_raw_parts_mut(data.as_ptr(), 0) }
             }
         }
     }
