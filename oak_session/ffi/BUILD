@@ -15,6 +15,7 @@
 #
 
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("//bazel/miri:defs.bzl", "rust_miri_test")
 
 package(
     default_visibility = ["//:default_visibility"],
@@ -109,5 +110,17 @@ rust_test(
         "//oak_proto_rust",
         "//oak_session",
         "@oak_crates_index//:prost",
+    ],
+)
+
+rust_miri_test(
+    name = "oak_session_ffi_miri_test",
+    size = "medium",
+    crate = ":tests",
+    shard_count = 4,
+    test_args = [
+        "--skip=test_nn_handshake",
+        "--skip=test_kk_handshake",
+        "--skip=test_server_encrypt_client_decrypt_with_attestation",
     ],
 )
