@@ -268,6 +268,10 @@ message KeySyncResponse {
     // The pm_uid doesn't exist. The users should try to register themselves
     // first
     INVALID_PM_UID = 4;
+    // The server no longer accepts this pm_uid and its key. The client should
+    // reset the on-device secret, which derives a new pm_uid and key, and then
+    // register again.
+    KEY_RESET_REQUIRED = 5;
   }
   Status status = 1;
 }
