@@ -16,6 +16,7 @@
 
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 load("//bazel:defs.bzl", "any_platform")
+load("//bazel/miri:defs.bzl", "rust_miri_test")
 
 package(
     default_visibility = ["//:internal"],
@@ -71,5 +72,15 @@ rust_test(
     target_compatible_with = ["@platforms//os:linux"],
     deps = [
         "@oak_crates_index//:googletest",
+    ],
+)
+
+rust_miri_test(
+    name = "stage0_dice_miri_test",
+    size = "small",
+    crate = ":stage0_dice_test",
+    test_args = [
+        "--skip",
+        "generate_ecdsa_key_pair_returns_fixed_key",
     ],
 )
