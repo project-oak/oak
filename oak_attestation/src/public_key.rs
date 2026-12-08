@@ -113,23 +113,20 @@ mod tests {
     use core::str::FromStr;
 
     use googletest::prelude::*;
-    use p256::ecdsa::SigningKey;
 
     use super::*;
 
-    const SIGNING_KEY: &str = "
------BEGIN PRIVATE KEY-----
-MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgrvnMHLTorFFIv81o
-tY7X8XNBXwBH9yNp9Nza8ymFRbmhRANCAAShmAYmC7YQ2SHOzTaugBQDSVQrjwnh
-Nj98VHCkMOChdP0NoY0+ASi3S9WesDHql/SS3TeVKIW0W7VRIYDz51rU
------END PRIVATE KEY-----
+    const VERIFYING_KEY: &str = "
+-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEoZgGJgu2ENkhzs02roAUA0lUK48J
+4TY/fFRwpDDgoXT9DaGNPgEot0vVnrAx6pf0kt03lSiFtFu1USGA8+da1A==
+-----END PUBLIC KEY-----
 ";
 
     #[googletest::test]
     fn test_public_key_attester_extend() -> googletest::Result<()> {
-        let signing_key = SigningKey::from_str(SIGNING_KEY).expect("parsing key");
-        let public_key = signing_key.verifying_key();
-        let mut attester = PublicKeyAttester::new(*public_key);
+        let public_key = VerifyingKey::from_str(VERIFYING_KEY).expect("parsing key");
+        let mut attester = PublicKeyAttester::new(public_key);
         let result = attester.extend(&[]);
 
         assert_that!(result, err(anything()));
@@ -139,8 +136,7 @@ Nj98VHCkMOChdP0NoY0+ASi3S9WesDHql/SS3TeVKIW0W7VRIYDz51rU
 
     #[googletest::test]
     fn test_public_key_attester_quote() -> googletest::Result<()> {
-        let signing_key = SigningKey::from_str(SIGNING_KEY).expect("parsing key");
-        let verifying_key = *signing_key.verifying_key();
+        let verifying_key = VerifyingKey::from_str(VERIFYING_KEY).expect("parsing key");
         let attester = PublicKeyAttester::new(verifying_key);
 
         let evidence = attester.quote().expect("quote failed");
