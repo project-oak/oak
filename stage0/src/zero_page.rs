@@ -26,7 +26,7 @@ use x86_64::{
     PhysAddr,
     structures::paging::{PageSize, PhysFrame, Size4KiB, frame::PhysFrameRange},
 };
-use zerocopy::{FromBytes, IntoBytes};
+use zerocopy::{FromBytes, IntoBytes, little_endian::U32};
 
 use crate::{BOOT_ALLOC, Measured, cmos::Cmos, fw_cfg::FwCfg};
 
@@ -189,9 +189,10 @@ impl ZeroPage {
         // overwrite it later anyway, so we overwrite it with zeros before
         // measuring so we can get consistent measurement. See <https://www.kernel.org/doc/html/v6.7/arch/x86/boot.html> for
         // information on the field offsets.
-        *u32::mut_from_bytes(&mut buf[0x218..0x21C]).expect("invalid slice for initrd location") =
-            0;
-        *u32::mut_from_bytes(&mut buf[0x21C..0x220]).expect("invalid slice for initrd size") = 0;
+        *U32::mut_from_bytes(&mut buf[0x218..0x21C]).expect("invalid slice for initrd location") =
+            U32::ZERO;
+        *U32::mut_from_bytes(&mut buf[0x21C..0x220]).expect("invalid slice for initrd size") =
+            U32::ZERO;
 
         let measurement = buf.measure();
 
@@ -1020,6 +1021,25 @@ mod tests {
         min_buf[0x202..0x206].copy_from_slice(b"HdrS");
         clamped_page.fill_hdr_from_setup_data(&mut min_buf);
         expect_that!(clamped_page.inner.hdr.header, eq(u32::from_le_bytes(*b"HdrS")));
+    }
+
+    #[googletest::test]
+    pub fn fill_hdr_from_setup_data_accepts_unaligned_slice() {
+        use googletest::prelude::*;
+
+        let mut zero_page = ZeroPage::new();
+        let mut raw = vec![0u8; MIN_SETUP_DATA_SIZE + 1];
+        let buf = &mut raw[1..];
+        buf[0x201] = 0xFF;
+        buf[0x202..0x206].copy_from_slice(b"HdrS");
+        buf[0x218..0x21C].copy_from_slice(&0x1234_5678u32.to_le_bytes());
+        buf[0x21C..0x220].copy_from_slice(&0x9ABC_DEF0u32.to_le_bytes());
+
+        let measurement = zero_page.fill_hdr_from_setup_data(buf);
+
+        expect_that!(&buf[0x218..0x220], eq(&[0u8; 8][..]));
+        expect_that!(measurement, eq(buf.measure()));
+        expect_that!(zero_page.inner.hdr.header, eq(u32::from_le_bytes(*b"HdrS")));
     }
 
     #[test]
