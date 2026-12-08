@@ -510,6 +510,9 @@ register_toolchains(
 
 register_toolchains("@rules_rust_bindgen//:default_bindgen_toolchain")
 
+miri = use_extension("//bazel/miri:extensions.bzl", "miri")
+use_repo(miri, "miri_darwin_aarch64", "miri_linux_x86_64")
+
 ##### rules_foreign_cc packages #####
 
 # https://github.com/bazel-contrib/rules_foreign_cc

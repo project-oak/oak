@@ -18,7 +18,7 @@
 
 load("@rules_rust//rust/platform:triple_mappings.bzl", "triple_to_constraint_set")
 load("@rules_rust//rust/private:repositories.bzl", "rust_repository_set", "rustfmt_toolchain_tools_repository", "toolchain_repository_proxy")
-load("//bazel/rust:defs.bzl", "ENCLAVE_TARGET_CPU", "ENCLAVE_TARGET_FEATURES", "RUST_EDITION", "RUST_NIGHTLY_DATE", "RUST_NIGHTLY_VERSION", "RUST_SHA256S", "RUST_VERSIONS", "STDLIBS_SHA256", "SUPPORTED_HOST_TRIPLES", "SUPPORTED_RUST_COMPONENTS", "SUPPORTED_TARGET_TRIPLES")
+load("//bazel/rust:defs.bzl", "ENCLAVE_TARGET_CPU", "ENCLAVE_TARGET_FEATURES", "MIRI_SHA256S", "RUST_EDITION", "RUST_NIGHTLY_DATE", "RUST_NIGHTLY_VERSION", "RUST_SHA256S", "RUST_VERSIONS", "STDLIBS_SHA256", "SUPPORTED_HOST_TRIPLES", "SUPPORTED_RUST_COMPONENTS", "SUPPORTED_TARGET_TRIPLES")
 load("//bazel/rust:stdlibs.bzl", "stdlibs")
 
 def _ensure_hashes():
@@ -42,6 +42,14 @@ def _ensure_hashes():
         key = "{}/rust-std-nightly-{}.tar.xz".format(RUST_NIGHTLY_DATE, triple)
         if key not in RUST_SHA256S:
             fail("Missing required Rust std hash: '{}'.".format(key))
+
+    for key in MIRI_SHA256S.keys():
+        if not key.startswith(RUST_NIGHTLY_DATE):
+            fail("Inconsistent MIRI_SHA256S: Key '{}' does not match RUST_NIGHTLY_DATE '{}'.".format(key, RUST_NIGHTLY_DATE))
+    for triple in SUPPORTED_HOST_TRIPLES:
+        key = "{}/miri-nightly-{}.tar.xz".format(RUST_NIGHTLY_DATE, triple)
+        if key not in MIRI_SHA256S:
+            fail("Missing required Miri hash: '{}'.".format(key))
 
 def _rust_toolchains_impl(_ctx):
     """Configure all Rust toolchains for the Oak project.

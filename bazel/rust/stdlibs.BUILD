@@ -8,7 +8,10 @@ package(
     licenses = ["notice"],
 )
 
-exports_files(["bin/*"])
+exports_files([
+    "bin/*",
+    "library/Cargo.toml",
+])
 
 filegroup(
     name = "binaries",
@@ -31,6 +34,11 @@ filegroup(
         ":rustc_demangle",
         ":unwind",
     ],
+)
+
+filegroup(
+    name = "library_srcs",
+    srcs = glob(["library/**"]),
 )
 
 rust_library(

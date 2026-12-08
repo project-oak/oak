@@ -496,7 +496,7 @@
         "bzlTransitiveDigest": "IIspOFb2zj/H+Hcij9i5MHLFU9VOavZTaA+///L/76w=",
         "usagesDigest": "ffrD7viG/EiFoE/Z900CCeB39GTRKrpPHl2eqqG/Ynk=",
         "recordedFileInputs": {
-          "@@//MODULE.bazel": "0a405d0a93aa5126af8062b2a444b95d6d77c2f5e4aad2feb3b7806b8267619e"
+          "@@//MODULE.bazel": "92dc813125a76fdcc3d40d08b8a48d776cc67e08b05198960bc64b114314c3b6"
         },
         "recordedDirentsInputs": {},
         "envVariables": {},
@@ -554,9 +554,49 @@
         ]
       }
     },
+    "//bazel/miri:extensions.bzl%miri": {
+      "general": {
+        "bzlTransitiveDigest": "xGuL9OwDX9NSl6qTbOmNMfirQh+8iyBGSng0Jt+qDJU=",
+        "usagesDigest": "x7u187AUSwLXBTr25tzI1LJHh3mcEyJp7pPJSc2+ifg=",
+        "recordedFileInputs": {},
+        "recordedDirentsInputs": {},
+        "envVariables": {},
+        "generatedRepoSpecs": {
+          "miri_linux_x86_64": {
+            "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_archive",
+            "attributes": {
+              "build_file_content": "package(default_visibility = [\"//visibility:public\"])\n\nfilegroup(\n    name = \"miri\",\n    srcs = [\"bin/miri\"],\n)\n\nfilegroup(\n    name = \"cargo_miri\",\n    srcs = [\"bin/cargo-miri\"],\n)\n",
+              "sha256": "2eb6748e2c0543e6dbc491e897d4bc6536ffdc772e4461bef692da41dbf41b25",
+              "strip_prefix": "miri-nightly-x86_64-unknown-linux-gnu/miri-preview",
+              "urls": [
+                "https://static.rust-lang.org/dist/2026-11-19/miri-nightly-x86_64-unknown-linux-gnu.tar.xz"
+              ]
+            }
+          },
+          "miri_darwin_aarch64": {
+            "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_archive",
+            "attributes": {
+              "build_file_content": "package(default_visibility = [\"//visibility:public\"])\n\nfilegroup(\n    name = \"miri\",\n    srcs = [\"bin/miri\"],\n)\n\nfilegroup(\n    name = \"cargo_miri\",\n    srcs = [\"bin/cargo-miri\"],\n)\n",
+              "sha256": "cbbc45b1bddd05fa25e47393661f8e37a925d8285a9c2adaacafca0aec8df6dc",
+              "strip_prefix": "miri-nightly-aarch64-apple-darwin/miri-preview",
+              "urls": [
+                "https://static.rust-lang.org/dist/2026-11-19/miri-nightly-aarch64-apple-darwin.tar.xz"
+              ]
+            }
+          }
+        },
+        "recordedRepoMappingEntries": [
+          [
+            "",
+            "bazel_tools",
+            "bazel_tools"
+          ]
+        ]
+      }
+    },
     "//bazel/rust:extensions.bzl%rust_toolchains": {
       "general": {
-        "bzlTransitiveDigest": "ItFWz2f8bwM0qa/WDmEo+UqFeXATT5aoaf/6zWZFBdQ=",
+        "bzlTransitiveDigest": "M4cP6pqscz/Zyb4t6vKkm+gV2cMce2dLliTemgkSzxc=",
         "usagesDigest": "leIZNOhFDn0iyu6LcoD56P4NzpsrGs5AuKtwDdwV3xo=",
         "recordedFileInputs": {},
         "recordedDirentsInputs": {},

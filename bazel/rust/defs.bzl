@@ -67,6 +67,16 @@ RUST_SHA256S = {
     "2026-11-19/rust-std-nightly-x86_64-unknown-none.tar.xz": "92a878671ed03ebbf49d67d08b4ec7d184fe67e528023dc3ae817bb791d9b07a",
 }
 
+# SHA-256 digests from
+# https://static.rust-lang.org/dist/2026-11-19/channel-rust-nightly.toml
+# under [pkg.miri-preview.target.*].
+MIRI_SHA256S = {
+    # Linux x86_64 Host
+    "2026-11-19/miri-nightly-x86_64-unknown-linux-gnu.tar.xz": "2eb6748e2c0543e6dbc491e897d4bc6536ffdc772e4461bef692da41dbf41b25",
+    # macOS ARM64 Host
+    "2026-11-19/miri-nightly-aarch64-apple-darwin.tar.xz": "cbbc45b1bddd05fa25e47393661f8e37a925d8285a9c2adaacafca0aec8df6dc",
+}
+
 STDLIBS_SHA256 = "c2285c184a6410c29f37daaa8a013bb606f177c8430dbae466058dd6407ecf67"
 
 # If updates change stdlib dependencies, you may need to update these. Hunt
