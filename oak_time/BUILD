@@ -15,6 +15,7 @@
 #
 
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("//bazel/miri:defs.bzl", "rust_miri_test")
 
 package(
     default_visibility = ["//:default_visibility"],
@@ -46,6 +47,12 @@ rust_test(
     ],
 )
 
+rust_miri_test(
+    name = "oak_time_miri_test",
+    size = "small",
+    crate = ":oak_time_test",
+)
+
 rust_library(
     name = "oak_time_std",
     srcs = glob(["std/**/*.rs"]),
@@ -62,4 +69,11 @@ rust_test(
     deps = [
         "@oak_crates_index//:googletest",
     ],
+)
+
+rust_miri_test(
+    name = "oak_time_std_miri_test",
+    size = "small",
+    crate = ":oak_time_std_test",
+    miri_flags = ["-Zmiri-disable-isolation"],
 )

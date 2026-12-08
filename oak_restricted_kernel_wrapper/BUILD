@@ -15,6 +15,7 @@
 #
 load("@rules_rust//rust:defs.bzl", "rust_test")
 load("//bazel:defs.bzl", "any_platform")
+load("//bazel/miri:defs.bzl", "rust_miri_test")
 load(":rules.bzl", "kernel_bzimage_and_measurements")
 
 package(
@@ -36,6 +37,12 @@ rust_test(
         "@oak_crates_index//:googletest",
         "@oak_crates_index//:x86_64",
     ],
+)
+
+rust_miri_test(
+    name = "oak_restricted_kernel_wrapper_miri_test",
+    size = "small",
+    crate = ":oak_restricted_kernel_wrapper_test",
 )
 
 kernel_bzimage_and_measurements(

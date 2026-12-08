@@ -15,6 +15,7 @@
 #
 
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test", "rust_test_suite")
+load("//bazel/miri:defs.bzl", "rust_miri_test")
 
 package(
     default_visibility = ["//:default_visibility"],
@@ -37,6 +38,12 @@ rust_test(
     name = "results_unit_tests",
     crate = ":oak_attestation_verification_results",
     target_compatible_with = ["@platforms//os:linux"],
+)
+
+rust_miri_test(
+    name = "results_unit_miri_test",
+    size = "small",
+    crate = ":results_unit_tests",
 )
 
 rust_library(

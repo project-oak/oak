@@ -17,6 +17,7 @@
 load("@aspect_bazel_lib//lib:write_source_files.bzl", "write_source_files")
 load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("//bazel/miri:defs.bzl", "rust_miri_test")
 
 package(
     default_visibility = ["//:default_visibility"],
@@ -32,6 +33,12 @@ rust_test(
         "@oak_crates_index//:prost",
         "@oak_crates_index//:serde_json",
     ],
+)
+
+rust_miri_test(
+    name = "oak_proto_serialization_miri_test",
+    size = "small",
+    crate = ":oak_proto_serialization_test",
 )
 
 rust_library(

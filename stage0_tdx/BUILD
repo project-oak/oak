@@ -15,6 +15,7 @@
 #
 
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("//bazel/miri:defs.bzl", "rust_miri_test")
 
 package(
     default_visibility = ["//:internal"],
@@ -78,4 +79,10 @@ rust_test(
         "//stage0_dice",
         "@oak_crates_index//:googletest",
     ],
+)
+
+rust_miri_test(
+    name = "stage0_tdx_miri_test",
+    size = "small",
+    crate = ":stage0_tdx_test",
 )

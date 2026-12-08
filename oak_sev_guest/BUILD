@@ -16,6 +16,7 @@
 
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 load("//bazel:defs.bzl", "any_platform")
+load("//bazel/miri:defs.bzl", "rust_miri_test")
 
 package(
     default_visibility = ["//:internal"],
@@ -76,4 +77,10 @@ rust_test(
     size = "small",
     crate = ":oak_sev_guest",
     target_compatible_with = ["@platforms//os:linux"],
+)
+
+rust_miri_test(
+    name = "oak_sev_guest_miri_test",
+    size = "small",
+    crate = ":oak_sev_guest_test",
 )

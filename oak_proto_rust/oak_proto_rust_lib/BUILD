@@ -15,6 +15,7 @@
 #
 
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("//bazel/miri:defs.bzl", "rust_miri_test")
 
 package(
     default_visibility = ["//:internal"],
@@ -45,4 +46,11 @@ rust_test(
         "@oak_crates_index//:googletest",
         "@oak_crates_index//:p256",
     ],
+)
+
+rust_miri_test(
+    name = "oak_proto_rust_lib_miri_test",
+    size = "small",
+    crate = ":oak_proto_rust_lib_tests",
+    miri_flags = ["-Zmiri-disable-isolation"],
 )

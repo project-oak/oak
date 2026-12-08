@@ -16,6 +16,7 @@
 
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("//bazel/miri:defs.bzl", "rust_miri_test")
 
 package(
     default_visibility = ["//:default_visibility"],
@@ -45,6 +46,12 @@ rust_test(
     name = "oak_ffi_bytes_test",
     crate = ":oak_ffi_bytes",
     target_compatible_with = ["@platforms//os:linux"],
+)
+
+rust_miri_test(
+    name = "oak_ffi_bytes_miri_test",
+    size = "small",
+    crate = ":oak_ffi_bytes_test",
 )
 
 rust_library(

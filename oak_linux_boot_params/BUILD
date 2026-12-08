@@ -16,6 +16,7 @@
 
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 load("//bazel:defs.bzl", "any_platform")
+load("//bazel/miri:defs.bzl", "rust_miri_test")
 
 package(
     default_visibility = ["//visibility:public"],
@@ -48,4 +49,10 @@ rust_test(
     deps = [
         "@oak_crates_index//:googletest",
     ],
+)
+
+rust_miri_test(
+    name = "oak_linux_boot_params_miri_test",
+    size = "small",
+    crate = ":oak_linux_boot_params_test",
 )
