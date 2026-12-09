@@ -576,6 +576,7 @@ async fn try_persist_database(
     policy: ResourceExhaustedRetryPolicy,
     lock_token: &str,
 ) -> anyhow::Result<MetadataPersistResult> {
+    user_context.database.ensure_healthy()?;
     if !user_context.database.changed() {
         info!("Database is not changed, skip saving");
         return Ok(MetadataPersistResult::Succeeded { committed_version: None });
@@ -658,6 +659,7 @@ async fn pull_and_rebase(
     metrics: &Metrics,
     policy: ResourceExhaustedRetryPolicy,
 ) -> anyhow::Result<()> {
+    user_context.database.ensure_healthy()?;
     let coarsened_expiration_timestamp = user_context.database.calculate_coarsened_blanket_ttl();
     // Send the session's version, so that an unchanged blob isn't downloaded
     // again. On CAS retry the blob is known to have changed, so don't.
@@ -913,6 +915,7 @@ pub(crate) async fn persist_under_lock(
     metrics: &Metrics,
     lock_token: &str,
 ) -> anyhow::Result<()> {
+    user_context.database.ensure_healthy()?;
     if !user_context.database.changed() {
         return Ok(());
     }

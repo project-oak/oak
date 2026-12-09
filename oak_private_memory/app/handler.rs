@@ -15,7 +15,10 @@
 //
 use std::{
     collections::{HashMap, hash_map},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use external_db_client::{BlobId, DataBlobHandler, MetadataBlobRead};
@@ -27,8 +30,8 @@ use oak_private_memory_database::{
     database::Database,
     encryption::decrypt_database,
     icing::{
-        ConflictPolicy, DuplicateMemoryName, IcingDatabaseConfig, IcingMetaDatabase, PageToken,
-        WriteConflict,
+        ConflictPolicy, DuplicateMemoryName, IcingDatabaseConfig, IcingMetaDatabase,
+        IndexCorrupted, PageToken, WriteConflict,
     },
 };
 use prost::Message;
@@ -83,6 +86,10 @@ pub struct SealedMemorySessionHandler {
     max_memory_ttl_seconds: i64,
     enable_int8_embedding: bool,
     allowed_memory_sources: Vec<String>,
+    /// Set once the handler observes an unrecoverable `DATA_LOSS` failure so
+    /// pipelined or concurrent requests (including `KeySync`) cannot populate a
+    /// new session before the stream closes.
+    session_terminated: AtomicBool,
     session_guard: Option<ActiveSessionGuard>,
     admission: Option<Arc<AdmissionController>>,
     drain: Option<Arc<DrainController>>,
@@ -129,6 +136,10 @@ fn enqueue_on_close(
     mut context: UserSessionContext,
     session_guard: Option<ActiveSessionGuard>,
 ) {
+    if context.database.is_corrupted() {
+        warn!("database index is corrupted; dropping session without persisting");
+        return;
+    }
     if context.disable_persistence_on_close {
         info!("persistence disabled for this session, skipping");
         return;
@@ -173,6 +184,7 @@ impl SealedMemorySessionHandler {
             max_memory_ttl_seconds,
             enable_int8_embedding,
             allowed_memory_sources,
+            session_terminated: AtomicBool::new(false),
             session_guard: None,
             admission: None,
             drain: None,
@@ -328,10 +340,18 @@ impl SealedMemorySessionHandler {
             &mut mutex_guard.as_mut().into_failed_precondition("call key sync first")?.database;
         let memory = request.memory.into_invalid_argument("memory not set in AddMemoryRequest")?;
 
-        self.validate_single_memory(&memory, database).await?;
+        if let Err(err) = self.validate_single_memory(&memory, database).await {
+            let result = Err(err);
+            self.discard_session_on_data_loss(&mut mutex_guard, &result);
+            return result;
+        }
 
-        let memory_id =
-            database.add_memory(memory).await.into_internal_error("failed to add memory")?;
+        let result = database
+            .add_memory(memory)
+            .await
+            .map_err(|e| self.db_error_to_status(e, "failed to add memory"));
+        self.discard_session_on_data_loss(&mut mutex_guard, &result);
+        let memory_id = result?;
         Ok(AddMemoryResponse { id: memory_id.to_string() })
     }
 
@@ -363,6 +383,11 @@ impl SealedMemorySessionHandler {
                     validated_memories.push(Some(memory));
                     validation_errors.push(None);
                 }
+                Err(status) if status.code() == tonic::Code::DataLoss => {
+                    let result = Err(status);
+                    self.discard_session_on_data_loss(&mut mutex_guard, &result);
+                    return result;
+                }
                 Err(status) => {
                     validated_memories.push(None);
                     validation_errors.push(Some(status));
@@ -375,6 +400,20 @@ impl SealedMemorySessionHandler {
             validated_memories.iter().filter_map(|m| m.clone()).collect();
 
         let batch_results = database.add_memories(batch_memories).await;
+        if database.is_corrupted() {
+            let detail = batch_results
+                .iter()
+                .find_map(|r| {
+                    r.as_ref()
+                        .err()
+                        .and_then(|e| e.chain().find_map(|c| c.downcast_ref::<IndexCorrupted>()))
+                })
+                .map(ToString::to_string)
+                .unwrap_or_else(|| "icing index corrupted".to_string());
+            let result = Err(tonic::Status::data_loss(format!("failed to add memories: {detail}")));
+            self.discard_session_on_data_loss(&mut mutex_guard, &result);
+            return result;
+        }
 
         // Merge validation errors and batch results into final response.
         let mut batch_iter = batch_results.into_iter();
@@ -450,10 +489,7 @@ impl SealedMemorySessionHandler {
         if !memory.id.is_empty() {
             let existing_memory =
                 database.get_memory_by_id(memory.id.clone(), &None).await.map_err(|e| {
-                    tonic::Status::internal(format!(
-                        "failed to check for existing memory by id: {}",
-                        e
-                    ))
+                    self.db_error_to_status(e, "failed to check for existing memory by id")
                 })?;
             if existing_memory.is_none() {
                 return Err(tonic::Status::not_found(format!(
@@ -466,7 +502,10 @@ impl SealedMemorySessionHandler {
         if !memory.name.is_empty() {
             let existing_memory =
                 database.get_memory_by_name(&memory.name, &None).await.map_err(|e| {
-                    Self::name_lookup_status(e, "failed to check for existing named memory")
+                    self.latch_if_data_loss(Self::name_lookup_status(
+                        e,
+                        "failed to check for existing named memory",
+                    ))
                 })?;
             if let Some(existing_memory) = existing_memory
                 && existing_memory.id != memory.id
@@ -534,7 +573,7 @@ impl SealedMemorySessionHandler {
         let (memories, next_page_token) = database
             .get_memories_by_tag(&request.tag, &request.result_mask, request.page_size, page_token)
             .await
-            .into_internal_error("failed to get memories by tag")?;
+            .map_err(|e| self.db_error_to_status(e, "failed to get memories by tag"))?;
         Ok(GetMemoriesResponse { memories, next_page_token: next_page_token.into() })
     }
 
@@ -548,7 +587,7 @@ impl SealedMemorySessionHandler {
         let memory = database
             .get_memory_by_id(request.id, &request.result_mask)
             .await
-            .into_internal_error("failed to get memory by id")?;
+            .map_err(|e| self.db_error_to_status(e, "failed to get memory by id"))?;
         let success = memory.is_some();
         Ok(GetMemoryByIdResponse { memory, success })
     }
@@ -562,7 +601,7 @@ impl SealedMemorySessionHandler {
         let (memories, not_found_ids) = database
             .get_memories_by_id(request.ids, &request.result_mask)
             .await
-            .into_internal_error("failed to get memories by id")?;
+            .map_err(|e| self.db_error_to_status(e, "failed to get memories by id"))?;
         Ok(GetMemoriesByIdResponse { memories, not_found_ids })
     }
 
@@ -575,7 +614,9 @@ impl SealedMemorySessionHandler {
         let memory = database
             .get_memory_by_name(&request.name, &request.result_mask)
             .await
-            .map_err(|e| Self::name_lookup_status(e, "failed to get memory by name"))?;
+            .map_err(|e| {
+                self.latch_if_data_loss(Self::name_lookup_status(e, "failed to get memory by name"))
+            })?;
         let success = memory.is_some();
         Ok(GetMemoryByNameResponse { memory, success })
     }
@@ -592,7 +633,7 @@ impl SealedMemorySessionHandler {
     fn name_lookup_status(err: anyhow::Error, context: &str) -> tonic::Status {
         match err.downcast_ref::<DuplicateMemoryName>() {
             Some(duplicate) => tonic::Status::failed_precondition(duplicate.to_string()),
-            None => tonic::Status::internal(format!("{context}: {err:?}")),
+            None => map_db_error(err, context),
         }
     }
 
@@ -604,7 +645,12 @@ impl SealedMemorySessionHandler {
         let database =
             &mut mutex_guard.as_mut().into_failed_precondition("call key sync first")?.database;
 
-        database.reset_memory().await.into_internal_error("failed to reset memory")?;
+        let result = database
+            .reset_memory()
+            .await
+            .map_err(|e| self.db_error_to_status(e, "failed to reset memory"));
+        self.discard_session_on_data_loss(&mut mutex_guard, &result);
+        result?;
         Ok(ResetMemoryResponse { success: true, ..Default::default() })
     }
 
@@ -665,6 +711,9 @@ impl SealedMemorySessionHandler {
         };
 
         let mut mutex_guard = self.session_context().await;
+        if self.session_terminated.load(Ordering::Acquire) {
+            return Err(Self::terminated_status());
+        }
         let database = Database::new(
             database,
             dek.clone(),
@@ -854,16 +903,25 @@ impl SealedMemorySessionHandler {
             disable_persistence_on_close,
         )
         .await
-        .into_internal_error("Failed to setup user session context")?;
+        .map_err(|e| {
+            if e.code() == tonic::Code::DataLoss {
+                e
+            } else {
+                tonic::Status::internal(format!("Failed to setup user session context: {e:?}"))
+            }
+        })?;
 
         let cleanup_start_time = Instant::now();
-        self.clean_expired_memories().await.unwrap_or_else(|e| {
+        if let Err(e) = self.clean_expired_memories().await {
             // TODO: b/571198870 - not covered by a metric test: cleanup only
             // fails if icing fails to delete/search, and there is no icing
             // fault-injection hook to trigger that from a test.
             self.metrics.inc_db_cleanup_failures();
+            if e.code() == tonic::Code::DataLoss {
+                return Err(e);
+            }
             warn!("Failed to clean expired memories during key sync: {}", e);
-        });
+        }
         let elapsed = cleanup_start_time.elapsed();
         self.metrics.record_db_cleanup_latency(elapsed.as_millis() as u64);
 
@@ -876,10 +934,12 @@ impl SealedMemorySessionHandler {
         let database =
             &mut mutex_guard.as_mut().into_failed_precondition("failed to get database")?.database;
 
-        let num_cleaned_memories = database
+        let result = database
             .clean_expired_memories()
             .await
-            .into_internal_error("failed to clean memories")?;
+            .map_err(|e| self.db_error_to_status(e, "failed to clean memories"));
+        self.discard_session_on_data_loss(&mut mutex_guard, &result);
+        let num_cleaned_memories = result?;
         self.metrics.record_db_cleanup_count(num_cleaned_memories);
         Ok(())
     }
@@ -891,8 +951,10 @@ impl SealedMemorySessionHandler {
         let guard = self.session_context_read().await;
         let database = &guard.as_ref().into_failed_precondition("call key sync first")?.database;
 
-        let (memories, next_page_token) =
-            database.search_memories(request).await.into_internal_error("searching memories")?;
+        let (memories, next_page_token) = database
+            .search_memories(request)
+            .await
+            .map_err(|e| self.db_error_to_status(e, "searching memories"))?;
         let results =
             memories.into_iter().map(|m| SearchMemoriesResultItem { memory: Some(m) }).collect();
         Ok(SearchMemoriesResponse { results, next_page_token: next_page_token.into() })
@@ -907,10 +969,12 @@ impl SealedMemorySessionHandler {
             &mut mutex_guard.as_mut().into_failed_precondition("call key sync first")?.database;
 
         let memory_ids: Vec<MemoryId> = request.ids.into_iter().collect();
-        let not_found_ids = database
+        let result = database
             .delete_memories(memory_ids)
             .await
-            .into_internal_error("failed to delete memories")?;
+            .map_err(|e| self.db_error_to_status(e, "failed to delete memories"));
+        self.discard_session_on_data_loss(&mut mutex_guard, &result);
+        let not_found_ids = result?;
         Ok(DeleteMemoryResponse { success: true, not_found_ids, ..Default::default() })
     }
 
@@ -921,7 +985,9 @@ impl SealedMemorySessionHandler {
         let guard = self.session_context_read().await;
         let database = &guard.as_ref().into_failed_precondition("call key sync first")?.database;
 
-        database.get_database_metrics().into_internal_error("failed to get database metrics")
+        database
+            .get_database_metrics()
+            .map_err(|e| self.db_error_to_status(e, "failed to get database metrics"))
     }
 
     /// Handles a `SyncDatabaseRequest`.
@@ -953,9 +1019,12 @@ impl SealedMemorySessionHandler {
                 }
             };
 
-        persistence_worker::sync_persist_database(context, &self.metrics, conflict_policy)
-            .await
-            .map_err(sync_error_to_status)
+        let result =
+            persistence_worker::sync_persist_database(context, &self.metrics, conflict_policy)
+                .await
+                .map_err(sync_error_to_status);
+        self.discard_session_on_data_loss(&mut mutex_guard, &result);
+        result
     }
 
     /// Rotates the session's DEK. Drops the session without persisting it if
@@ -966,21 +1035,54 @@ impl SealedMemorySessionHandler {
     ) -> tonic::Result<RotateDekResponse> {
         let mut mutex_guard = self.session_context().await;
         let result = dek_rotation::rotate_dek(mutex_guard.as_mut(), &self.metrics).await;
-        discard_session_on_data_loss(&mut mutex_guard, &result);
+        self.discard_session_on_data_loss(&mut mutex_guard, &result);
         result
+    }
+
+    fn terminated_status() -> tonic::Status {
+        tonic::Status::data_loss("session terminated after unrecoverable DATA_LOSS failure")
+    }
+
+    fn terminate_session(&self, session: &mut Option<UserSessionContext>) {
+        self.session_terminated.store(true, Ordering::Release);
+        if session.take().is_some() {
+            warn!("Discarding session after unrecoverable DATA_LOSS failure");
+        }
+    }
+
+    /// Latches termination and drops the session without persisting if `result`
+    /// is `DATA_LOSS` (which indicates a corrupted or partially repointed index
+    /// that must not be written to storage).
+    fn discard_session_on_data_loss<T>(
+        &self,
+        session: &mut Option<UserSessionContext>,
+        result: &tonic::Result<T>,
+    ) {
+        if matches!(result, Err(status) if status.code() == tonic::Code::DataLoss) {
+            self.terminate_session(session);
+        }
+    }
+
+    fn latch_if_data_loss(&self, status: tonic::Status) -> tonic::Status {
+        if status.code() == tonic::Code::DataLoss {
+            self.session_terminated.store(true, Ordering::Release);
+        }
+        status
+    }
+
+    /// Maps a database error to `tonic::Status`, immediately latching
+    /// `session_terminated` on [`IndexCorrupted`] while the caller still holds
+    /// its session lock guard.
+    fn db_error_to_status(&self, err: anyhow::Error, context: &str) -> tonic::Status {
+        self.latch_if_data_loss(map_db_error(err, context))
     }
 }
 
-/// Drops the session without persisting if `result` is `DATA_LOSS` (which
-/// indicates a partially repointed index that must not be written to storage).
-fn discard_session_on_data_loss<T>(
-    session: &mut Option<UserSessionContext>,
-    result: &tonic::Result<T>,
-) {
-    if matches!(result, Err(status) if status.code() == tonic::Code::DataLoss) {
-        warn!("Discarding session after unrecoverable DEK rotation failure");
-        *session = None;
+fn map_db_error(err: anyhow::Error, context: &str) -> tonic::Status {
+    if let Some(corrupted) = err.chain().find_map(|cause| cause.downcast_ref::<IndexCorrupted>()) {
+        return tonic::Status::data_loss(format!("{context}: {corrupted}"));
     }
+    tonic::Status::internal(format!("{context}: {err:?}"))
 }
 
 const ERROR_DOMAIN: &str = "oak.private_memory";
@@ -1019,6 +1121,10 @@ fn aborted_with_error_info(message: String, reason: &str) -> tonic::Status {
 }
 
 fn sync_error_to_status(error: anyhow::Error) -> tonic::Status {
+    if let Some(corrupted) = error.chain().find_map(|cause| cause.downcast_ref::<IndexCorrupted>())
+    {
+        return tonic::Status::data_loss(format!("syncing database: {corrupted}"));
+    }
     if let Some(conflict) = error.downcast_ref::<WriteConflict>() {
         return aborted_with_error_info(conflict.to_string(), WRITE_CONFLICT_REASON);
     }
@@ -1037,6 +1143,11 @@ impl SealedMemorySessionHandler {
     /// Follow-up requests are rejected in-band with `RESOURCE_EXHAUSTED` while
     /// the enclave is critically low on memory (see
     /// [`AdmissionController::admit_request`]), without closing the session.
+    ///
+    /// Unrecoverable `DATA_LOSS` failures discard the session without
+    /// persisting, reject any further requests on this handler, and return
+    /// `Err(status)` directly so callers terminate the gRPC stream instead of
+    /// leaving the connection open.
     ///
     /// Records each failed request once in `rpc_failure_count`, so callers
     /// must not record the errors returned from here again.
@@ -1068,26 +1179,39 @@ impl SealedMemorySessionHandler {
 
         let start_time = Instant::now();
 
-        let result = match self.admit_request() {
-            Ok(()) => self.handle_request_variant(request_variant).await,
-            Err(status) => {
-                // Free the decoded request right away: memory is critically
-                // low.
-                drop(request_variant);
-                Err(status)
+        let result = if self.session_terminated.load(Ordering::Acquire) {
+            drop(request_variant);
+            Err(Self::terminated_status())
+        } else {
+            match self.admit_request() {
+                Ok(()) => self.handle_request_variant(request_variant).await,
+                Err(status) => {
+                    // Free the decoded request right away: memory is critically
+                    // low.
+                    drop(request_variant);
+                    Err(status)
+                }
             }
         };
 
+        let elapsed_time = start_time.elapsed().as_millis() as u64;
+        self.metrics.record_latency(elapsed_time, metric_name.clone());
+
         let (mut response, error_code) = match result {
             Ok(resp) => (resp, None),
+            Err(status) if status.code() == tonic::Code::DataLoss => {
+                self.session_terminated.store(true, Ordering::Release);
+                let mut mutex_guard = self.session_context().await;
+                self.terminate_session(&mut mutex_guard);
+                self.metrics.record_failure(metric_name, tonic::Code::DataLoss);
+                return Err(status);
+            }
             Err(status) => {
                 let code = status.code();
                 (Self::make_error_response(status, request_id), Some(code))
             }
         };
 
-        let elapsed_time = start_time.elapsed().as_millis() as u64;
-        self.metrics.record_latency(elapsed_time, metric_name.clone());
         response.request_id = request_id;
 
         self.serialize_and_record_outcome(metric_name, &response, error_code)
@@ -1165,13 +1289,15 @@ impl SealedMemorySessionHandler {
         Ok(response)
     }
 
-    /// Wraps a failed request as a `SealedMemoryResponse` carrying the error.
+    /// Wraps a non-fatal failed request as a `SealedMemoryResponse` carrying
+    /// the error.
     ///
-    /// Every application error is reported this way: the `error` arm of the
-    /// response oneof holds a `google.rpc.Status`, and the gRPC stream stays
-    /// open so the session survives. Note that the oneof means the
-    /// request-specific response arm is *not* populated, so a client has to
-    /// check for `error` rather than inspecting a per-response success flag.
+    /// Application errors other than `DATA_LOSS` are reported this way: the
+    /// `error` arm of the response oneof holds a `google.rpc.Status`, and the
+    /// gRPC stream stays open so the session survives. Note that the oneof
+    /// means the request-specific response arm is *not* populated, so a client
+    /// has to check for `error` rather than inspecting a per-response success
+    /// flag.
     fn make_error_response(status: tonic::Status, request_id: i32) -> SealedMemoryResponse {
         let details = if status.details().is_empty() {
             vec![]
@@ -1198,7 +1324,7 @@ impl SealedMemorySessionHandler {
 }
 
 async fn get_or_create_db(
-    metrics: &metrics::Metrics,
+    metrics: &Arc<metrics::Metrics>,
     db_client: &mut SealedMemoryDatabaseServiceClient<Channel>,
     uid: &BlobId,
     dek: &[u8],
@@ -1258,7 +1384,7 @@ async fn get_or_create_db(
                 enable_int8_embedding,
             };
             let db = IcingMetaDatabase::import_with_metrics(encoded_db.as_slice(), config, metrics)
-                .into_internal_error("failed to import database")?;
+                .map_err(|e| map_db_error(e, "failed to import database"))?;
             return Ok((db, version, initial_size));
         }
     } else {
@@ -1274,8 +1400,8 @@ async fn get_or_create_db(
         enable_int8_embedding,
     };
     let db = IcingMetaDatabase::new_with_metrics(config, metrics)
-        .into_internal_error("failed to create database")?;
-    let initial_db = db.export().into_internal_error("failed to export database")?;
+        .map_err(|e| map_db_error(e, "failed to create database"))?;
+    let initial_db = db.export().map_err(|e| map_db_error(e, "failed to export database"))?;
     let initial_size = initial_db.encoded_len();
     Ok((db, String::new(), initial_size))
 }
@@ -3625,5 +3751,251 @@ mod tests {
         assert!(memory_is_readable(&fresh, &persisted_id).await);
         assert!(memory_is_readable(&fresh, &pending_id).await);
         assert!(!memory_is_readable(&fresh, &deleted_id).await);
+    }
+
+    fn memory_with_large_unique_tags(prefix: &str, index: usize) -> Memory {
+        let padding = "x".repeat(3880);
+        Memory {
+            tags: (0..12).map(|t| format!("{index:04}_{t:02}_{prefix}_{padding}")).collect(),
+            expiration_timestamp: Some(system_time_to_timestamp(
+                SystemTime::now() + Duration::from_secs(3600),
+            )),
+            ..Default::default()
+        }
+    }
+
+    fn is_lite_index_full_message(msg: &str) -> bool {
+        msg.contains("Icing status code Some(8)")
+    }
+
+    #[test]
+    fn sync_error_to_status_preserves_wrapped_index_corrupted() {
+        let err = anyhow::Error::from(IndexCorrupted {
+            detail: "put view returned WARNING_DATA_LOSS".into(),
+        })
+        .context("optimizing database");
+        let status = sync_error_to_status(err);
+        assert_eq!(status.code(), tonic::Code::DataLoss);
+        assert!(status.message().contains("put view returned WARNING_DATA_LOSS"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn add_memory_discards_session_without_persisting_on_data_loss() {
+        let db_addr = start_test_db().await;
+        let pm_uid = "icing_data_loss_single_user";
+        let (handler, mut persistence_rx) = connect_handler(db_addr);
+        handler.user_registration_handler(registration_request(pm_uid)).await.unwrap();
+        handler.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        let kept_id = add_tagged(&handler, "kept").await;
+        handler.sync_database_handler(SyncDatabaseRequest::default()).await.unwrap();
+
+        let mut failure = None;
+        for i in 0..500 {
+            let req = AddMemoryRequest { memory: Some(memory_with_large_unique_tags("s", i)) };
+            if let Err(err) = handler.add_memory_handler(req).await {
+                if is_lite_index_full_message(err.message()) {
+                    assert!(handler.session_context().await.is_some());
+                    continue;
+                }
+                failure = Some(err);
+                break;
+            }
+        }
+        assert_eq!(failure.expect("expected DATA_LOSS").code(), tonic::Code::DataLoss);
+        assert!(handler.session_context().await.is_none());
+        drop(handler);
+        assert!(persistence_rx.try_recv().is_err(), "discarded session was persisted");
+
+        let (reader, _reader_rx) = connect_handler(db_addr);
+        reader.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        assert_eq!(tags_of(&reader, &kept_id).await, Some(vec!["kept".to_string()]));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn add_memories_discards_session_without_persisting_on_data_loss() {
+        let db_addr = start_test_db().await;
+        let pm_uid = "icing_data_loss_batch_user";
+        let (handler, mut persistence_rx) = connect_handler(db_addr);
+        handler.user_registration_handler(registration_request(pm_uid)).await.unwrap();
+        handler.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        let kept_id = add_tagged(&handler, "kept").await;
+        handler.sync_database_handler(SyncDatabaseRequest::default()).await.unwrap();
+
+        let mut failure = None;
+        for batch_idx in 0..50 {
+            let memories = (0..10)
+                .map(|offset| memory_with_large_unique_tags("b", batch_idx * 10 + offset))
+                .collect();
+            match handler.add_memories_handler(AddMemoriesRequest { memories }).await {
+                Ok(resp) => {
+                    for item in resp.results {
+                        match item.result {
+                            Some(add_memories_response::add_memory_result::Result::Id(_)) => {}
+                            Some(add_memories_response::add_memory_result::Result::Error(
+                                ref s,
+                            )) if is_lite_index_full_message(&s.message) => {}
+                            other => {
+                                panic!(
+                                    "unexpected per-item batch error before DATA_LOSS: {other:?}"
+                                )
+                            }
+                        }
+                    }
+                }
+                Err(err) => {
+                    failure = Some(err);
+                    break;
+                }
+            }
+        }
+        assert_eq!(failure.expect("expected DATA_LOSS").code(), tonic::Code::DataLoss);
+        assert!(handler.session_context().await.is_none());
+        drop(handler);
+        assert!(persistence_rx.try_recv().is_err(), "discarded session was persisted");
+
+        let (reader, _reader_rx) = connect_handler(db_addr);
+        reader.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        assert_eq!(tags_of(&reader, &kept_id).await, Some(vec!["kept".to_string()]));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn sync_database_discards_session_without_persisting_on_rebase_data_loss() {
+        let db_addr = start_test_db().await;
+        let probe_uid = "icing_data_loss_probe_user";
+        let (probe, _probe_rx) = connect_handler(db_addr);
+        probe.user_registration_handler(registration_request(probe_uid)).await.unwrap();
+        probe.key_sync_handler(key_sync_request(probe_uid, None)).await.unwrap();
+        let overflow_at = {
+            let mut accepted = 0;
+            let mut count = None;
+            for i in 0..500 {
+                let req = AddMemoryRequest { memory: Some(memory_with_large_unique_tags("p", i)) };
+                match probe.add_memory_handler(req).await {
+                    Ok(_) => accepted += 1,
+                    Err(err) if is_lite_index_full_message(err.message()) => {}
+                    Err(err) => {
+                        assert_eq!(err.code(), tonic::Code::DataLoss);
+                        count = Some(accepted);
+                        break;
+                    }
+                }
+            }
+            count.expect("expected DATA_LOSS while probing overflow threshold")
+        };
+        let per_branch = (overflow_at * 2) / 3;
+
+        let pm_uid = "icing_data_loss_rebase_user";
+        let (remote, _remote_rx) = connect_handler(db_addr);
+        remote.user_registration_handler(registration_request(pm_uid)).await.unwrap();
+        remote.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        let kept_id = add_tagged(&remote, "kept").await;
+        remote.sync_database_handler(SyncDatabaseRequest::default()).await.unwrap();
+
+        let (local, mut local_rx) = connect_handler(db_addr);
+        local.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+
+        for (target, prefix) in [(&remote, "r"), (&local, "l")] {
+            for start in (0..per_branch).step_by(20) {
+                let end = (start + 20).min(per_branch);
+                let memories =
+                    (start..end).map(|i| memory_with_large_unique_tags(prefix, i)).collect();
+                let resp =
+                    target.add_memories_handler(AddMemoriesRequest { memories }).await.unwrap();
+                for item in resp.results {
+                    match item.result {
+                        Some(add_memories_response::add_memory_result::Result::Id(_)) => {}
+                        Some(add_memories_response::add_memory_result::Result::Error(ref s))
+                            if is_lite_index_full_message(&s.message) => {}
+                        other => panic!("unexpected per-item batch error: {other:?}"),
+                    }
+                }
+            }
+        }
+        remote.sync_database_handler(SyncDatabaseRequest::default()).await.unwrap();
+
+        let err = local.sync_database_handler(SyncDatabaseRequest::default()).await.unwrap_err();
+        assert_eq!(err.code(), tonic::Code::DataLoss);
+        assert!(local.session_context().await.is_none());
+        drop(local);
+        assert!(local_rx.try_recv().is_err(), "discarded session was persisted");
+
+        let (reader, _reader_rx) = connect_handler(db_addr);
+        reader.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        assert_eq!(tags_of(&reader, &kept_id).await, Some(vec!["kept".to_string()]));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn handle_terminates_stream_and_rejects_follow_up_key_sync_on_data_loss() {
+        let db_addr = start_test_db().await;
+        let pm_uid = "icing_data_loss_stream_user";
+        let harness = test_metrics();
+        let (handler, mut persistence_rx) =
+            connect_handler_with_metrics(db_addr, harness.metrics.clone());
+        handler.user_registration_handler(registration_request(pm_uid)).await.unwrap();
+        handler.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        let kept_id = add_tagged(&handler, "kept").await;
+        handler.sync_database_handler(SyncDatabaseRequest::default()).await.unwrap();
+        let before = harness.collect();
+
+        let mut stream_err = None;
+        for batch_idx in 0..50 {
+            let memories = (0..10)
+                .map(|offset| memory_with_large_unique_tags("s", batch_idx * 10 + offset))
+                .collect();
+            let encoded = SealedMemoryRequest {
+                request_id: batch_idx as i32 + 1,
+                request: Some(sealed_memory_request::Request::AddMemoriesRequest(
+                    AddMemoriesRequest { memories },
+                )),
+            }
+            .encode_to_vec();
+            match handler.handle(&encoded).await {
+                Ok(resp_bytes) => {
+                    let resp = SealedMemoryResponse::decode(resp_bytes.as_slice()).unwrap();
+                    assert!(
+                        !matches!(
+                            resp.response,
+                            Some(sealed_memory_response::Response::Error(ref s))
+                                if s.code == tonic::Code::DataLoss as i32
+                        ),
+                        "DATA_LOSS must return Err to close the stream, not an in-band response"
+                    );
+                }
+                Err(err) => {
+                    stream_err = Some(err);
+                    break;
+                }
+            }
+        }
+        assert_eq!(stream_err.expect("expected stream DATA_LOSS").code(), tonic::Code::DataLoss);
+        assert!(handler.session_context().await.is_none());
+        // The poisoned database is counted once, under the Icing call that
+        // reported WARNING_DATA_LOSS.
+        let corruptions = harness.collect().counter_increments(&before, "icing_index_corruptions");
+        assert_eq!(corruptions.values().sum::<u64>(), 1, "{corruptions:?}");
+        assert!(
+            corruptions.keys().all(|series| series
+                .iter()
+                .any(|(key, value)| key == "status_code" && value == "WARNING_DATA_LOSS")),
+            "{corruptions:?}"
+        );
+
+        let reconnect_bytes = SealedMemoryRequest {
+            request_id: 999,
+            request: Some(sealed_memory_request::Request::KeySyncRequest(key_sync_request(
+                pm_uid, None,
+            ))),
+        }
+        .encode_to_vec();
+        let reconnect_err = handler.handle(&reconnect_bytes).await.unwrap_err();
+        assert_eq!(reconnect_err.code(), tonic::Code::DataLoss);
+        assert!(handler.session_context().await.is_none());
+
+        drop(handler);
+        assert!(persistence_rx.try_recv().is_err(), "discarded session was persisted");
+
+        let (reader, _reader_rx) = connect_handler(db_addr);
+        reader.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        assert_eq!(tags_of(&reader, &kept_id).await, Some(vec!["kept".to_string()]));
     }
 }

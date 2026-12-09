@@ -135,6 +135,9 @@ pub struct Metrics {
     dek_rotation_bytes_per_run: Histogram<u64>,
     dek_rotation_throughput_bytes_per_sec: Histogram<u64>,
     dek_rotation_latency_ms: Histogram<u64>,
+
+    // Icing index corruption.
+    icing_index_corruptions: Counter<u64>,
 }
 
 /// The possible metrics request types.
@@ -640,6 +643,18 @@ impl Metrics {
             ],
         );
 
+        // Index corruption: not allowlisted by the host yet, so also created
+        // last, for the same reason as db_pull_skipped_count. It has no startup
+        // sample: the host bridge defines a metric's columns from its first
+        // exported point, which must carry both labels.
+        let icing_index_corruptions = meter
+            .u64_counter("icing_index_corruptions")
+            .with_description(
+                "Number of Icing databases poisoned after Icing reported WARNING_DATA_LOSS or \
+                 INTERNAL, by operation and status_code.",
+            )
+            .build();
+
         Self {
             rpc_count,
             rpc_failure_count,
@@ -692,6 +707,7 @@ impl Metrics {
             dek_rotation_bytes_per_run,
             dek_rotation_throughput_bytes_per_sec,
             dek_rotation_latency_ms,
+            icing_index_corruptions,
         }
     }
 
@@ -970,6 +986,17 @@ impl Metrics {
                 self.icing_num_failed_reindexed_documents.record(failed_docs as u64, &[]);
             }
         }
+    }
+
+    /// Counts an Icing database poisoned by index corruption. `operation` is
+    /// the static name of the Icing call (for example `put view` or
+    /// `initialize`) and `status_code` is `WARNING_DATA_LOSS` or `INTERNAL`;
+    /// both are fixed string literals in `oak_private_memory_database::icing`.
+    pub fn inc_icing_index_corruptions(&self, operation: &'static str, status_code: &'static str) {
+        self.icing_index_corruptions.add(
+            1,
+            &[KeyValue::new("operation", operation), KeyValue::new("status_code", status_code)],
+        );
     }
 
     /// Counts one handled RotateDek request.
@@ -1557,6 +1584,7 @@ mod value_tests {
             "dek_rotation_blobs_per_run",
             "dek_rotation_bytes_per_run",
             "dek_rotation_throughput_bytes_per_sec",
+            "icing_index_corruptions",
         ]
         .into_iter()
         .chain(LATENCY_HISTOGRAMS.iter().map(|(metric_name, _)| *metric_name))
@@ -1610,6 +1638,7 @@ mod value_tests {
             DekRotationRun::Succeeded { blobs: 1, ciphertext_bytes: 1 },
             1,
         );
+        metrics.inc_icing_index_corruptions("put view", "WARNING_DATA_LOSS");
         let snapshot = harness.collect();
 
         let default_bounds = otel_default_histogram_boundaries();
@@ -1878,6 +1907,13 @@ mod value_tests {
                 "ms",
                 "End-to-end latency of DEK rotation, by status and size tiers.",
                 Histogram(LATENCY_MS_BOUNDARIES),
+            ),
+            (
+                "icing_index_corruptions",
+                "",
+                "Number of Icing databases poisoned after Icing reported WARNING_DATA_LOSS or \
+                 INTERNAL, by operation and status_code.",
+                Counter,
             ),
         ];
 

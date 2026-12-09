@@ -107,11 +107,16 @@ impl Database {
     }
 
     /// Repoints each `(memory_id, old_blob_id, new_blob_id)`, attempting all
-    /// entries even if some fail so a reversed call can undo partial progress.
+    /// entries even if some fail so a reversed call can undo partial progress,
+    /// except on [`crate::icing::IndexCorrupted`], which aborts immediately.
     pub fn repoint_blobs(&mut self, repoints: &[(MemoryId, BlobId, BlobId)]) -> anyhow::Result<()> {
+        self.database.ensure_healthy()?;
         let mut errors = Vec::new();
         for (memory_id, old_blob_id, new_blob_id) in repoints {
             if let Err(e) = self.database.repoint_blob(memory_id, old_blob_id, new_blob_id) {
+                if e.is::<crate::icing::IndexCorrupted>() {
+                    return Err(e);
+                }
                 errors.push(format!("{memory_id} ({old_blob_id} -> {new_blob_id}): {e:#}"));
             }
         }
@@ -131,6 +136,19 @@ impl Database {
 
     pub fn key_derivation_info(&self) -> &KeyDerivationInfo {
         &self.key_derivation_info
+    }
+
+    /// Returns true if Icing has reported `WARNING_DATA_LOSS` or `INTERNAL`,
+    /// latching this database against further reads, mutations, optimization,
+    /// rebases, and export.
+    pub fn is_corrupted(&self) -> bool {
+        self.database.is_corrupted()
+    }
+
+    /// Returns [`crate::icing::IndexCorrupted`] if Icing has reported
+    /// `WARNING_DATA_LOSS` or `INTERNAL` on this database.
+    pub fn ensure_healthy(&self) -> anyhow::Result<()> {
+        self.database.ensure_healthy()
     }
 
     pub fn export(&self) -> anyhow::Result<UserDb> {
@@ -294,6 +312,7 @@ impl Database {
     /// Prepares a memory for insertion: assigns IDs, timestamps, and validates
     /// size. Returns the Icing size on success.
     fn prepare_memory(&mut self, memory: &mut Memory) -> anyhow::Result<usize> {
+        self.database.ensure_healthy()?;
         self.add_memory_id(memory);
         self.add_llm_view_ids(memory);
         self.add_text_view_ids(memory);

@@ -30,6 +30,7 @@ use std::{
 use external_db_client::{BlobId, DataBlobHandler, MetadataBlobRead, MetadataPersistResult};
 use log::{error, info, warn};
 use metrics::{DekRotationResponseType, DekRotationRun, Metrics};
+use oak_private_memory_database::icing::IndexCorrupted;
 use sealed_memory_grpc_proto::oak::private_memory::sealed_memory_database_service_client::SealedMemoryDatabaseServiceClient;
 use sealed_memory_rust_proto::prelude::v1::*;
 use tokio::time::Instant;
@@ -58,6 +59,11 @@ impl<T> IntoRotationError<T> for anyhow::Result<T> {
         match self {
             Ok(value) => Ok(value),
             Err(error) => {
+                if let Some(corrupted) =
+                    error.chain().find_map(|cause| cause.downcast_ref::<IndexCorrupted>())
+                {
+                    return Err(tonic::Status::data_loss(format!("{message}: {corrupted}")));
+                }
                 let code = rotation_error_code(&error);
                 Err(error).into_tonic_result(code, message)
             }
@@ -65,10 +71,13 @@ impl<T> IntoRotationError<T> for anyhow::Result<T> {
     }
 }
 
-/// Maps [`RowLockLost`] to `ABORTED`, preserves retryable host status codes
-/// (`UNAVAILABLE`, `DEADLINE_EXCEEDED`, `ABORTED`, `RESOURCE_EXHAUSTED`), and
-/// maps everything else to `INTERNAL`.
+/// Maps [`IndexCorrupted`] to `DATA_LOSS`, [`RowLockLost`] to `ABORTED`,
+/// preserves retryable host status codes (`UNAVAILABLE`, `DEADLINE_EXCEEDED`,
+/// `ABORTED`, `RESOURCE_EXHAUSTED`), and maps everything else to `INTERNAL`.
 fn rotation_error_code(error: &anyhow::Error) -> Code {
+    if error.chain().any(|cause| cause.is::<IndexCorrupted>()) {
+        return Code::DataLoss;
+    }
     if error.chain().any(|cause| cause.is::<RowLockLost>()) {
         return Code::Aborted;
     }
@@ -394,9 +403,9 @@ fn repoint_and_export_metadata(
     }
     reencryption
         .repoint(&mut user_context.database)
-        .into_internal_error("failed to repoint index")?;
+        .into_rotation_error("failed to repoint index")?;
     export_and_encrypt_database(&user_context.database, dek_new)
-        .into_internal_error("failed to encrypt metadata")
+        .into_rotation_error("failed to encrypt metadata")
 }
 
 /// Why [`commit_rotation`] failed, and whether its write may have reached
@@ -1803,5 +1812,17 @@ mod tests {
         drop(guard);
 
         assert_fresh_session_reads(db_addr, pm_uid, &memories).await;
+    }
+
+    #[test]
+    fn wrapped_index_corrupted_maps_to_data_loss() {
+        let err: anyhow::Error = anyhow::Error::from(IndexCorrupted {
+            detail: "put document returned WARNING_DATA_LOSS".into(),
+        })
+        .context("failed to undo repoint");
+        assert_eq!(rotation_error_code(&err), Code::DataLoss);
+        let status = Err::<(), _>(err).into_rotation_error("failed to rebase").unwrap_err();
+        assert_eq!(status.code(), Code::DataLoss);
+        assert!(status.message().contains("put document returned WARNING_DATA_LOSS"));
     }
 }

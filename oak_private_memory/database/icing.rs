@@ -12,7 +12,11 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-use std::{collections::HashSet, time::SystemTime};
+use std::{
+    collections::HashSet,
+    sync::{Arc, OnceLock},
+    time::SystemTime,
+};
 
 use anyhow::{Context, bail, ensure};
 use external_db_client::BlobId;
@@ -95,6 +99,14 @@ pub struct IcingMetaDatabase {
     icing_search_engine: cxx::UniquePtr<icing::IcingSearchEngine>,
     applied_operations: Vec<MutationOperation>,
     config: IcingDatabaseConfig,
+    /// Set once Icing reports `WARNING_DATA_LOSS` or `INTERNAL` on an engine
+    /// call (which indicates Icing reset its index or left internal state
+    /// inconsistent, e.g. on main-lexicon overflow). Latched permanently so
+    /// the corrupted index can never be read, mutated further, optimized,
+    /// rebased, or exported back to durable storage.
+    corrupted_detail: OnceLock<String>,
+    /// Counts the first corruption that latches `corrupted_detail`.
+    metrics: Arc<metrics::Metrics>,
 }
 
 // Safety: `IcingMetaDatabase` wraps `cxx::UniquePtr<IcingSearchEngine>` which
@@ -587,6 +599,26 @@ impl core::fmt::Display for DuplicateMemoryName {
 
 impl core::error::Error for DuplicateMemoryName {}
 
+/// Returned when Icing reports `WARNING_DATA_LOSS` or `INTERNAL`, indicating
+/// that Icing cleared its index or left internal state inconsistent (for
+/// example, when a main-lexicon merge runs out of space).
+///
+/// Once observed, the owning [`IcingMetaDatabase`] latches the error and
+/// rejects subsequent reads, mutations, optimization, rebases, and exports so
+/// the corrupted index is not persisted to durable storage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexCorrupted {
+    pub detail: String,
+}
+
+impl core::fmt::Display for IndexCorrupted {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "icing index corrupted: {}", self.detail)
+    }
+}
+
+impl core::error::Error for IndexCorrupted {}
+
 impl IcingMetaDatabase {
     /// Creates a ResultSpecProto projection to retrieve only the blob ids.
     ///
@@ -956,11 +988,11 @@ impl IcingMetaDatabase {
         Self::new_with_metrics(config, &metrics::get_global_metrics())
     }
 
-    /// Like [`Self::new`], but records `db_init_latency` and the icing
-    /// initialization stats in `metrics`.
+    /// Like [`Self::new`], but records `db_init_latency`, the icing
+    /// initialization stats, and index corruption in `metrics`.
     pub fn new_with_metrics(
         config: IcingDatabaseConfig,
-        metrics: &metrics::Metrics,
+        metrics: &Arc<metrics::Metrics>,
     ) -> anyhow::Result<Self> {
         debug!("Creating new icing database in {}", config.base_dir.as_str());
         let start = std::time::Instant::now();
@@ -968,14 +1000,17 @@ impl IcingMetaDatabase {
             Self::initialize_icing_database_with_metrics(config.base_dir.as_str(), metrics)?;
         let schema = Self::create_schema(&config)?;
         let result_proto = icing_search_engine.set_schema(&schema)?;
-        ensure!(
-            result_proto.status.context("set_schema returned no status in new")?.code
-                == Some(icing::status_proto::Code::Ok.into())
-        );
+        Self::ensure_icing_ok(
+            metrics,
+            "set_schema",
+            result_proto.status.context("set_schema returned no status in new")?.code,
+        )?;
         let db = Self {
             icing_search_engine,
             applied_operations: vec![MutationOperation::Create],
             config,
+            corrupted_detail: OnceLock::new(),
+            metrics: metrics.clone(),
         };
         let elapsed = start.elapsed();
         let initial_size = db.export()?.encoded_len();
@@ -991,12 +1026,12 @@ impl IcingMetaDatabase {
         Self::import_with_metrics(data, config, &metrics::get_global_metrics())
     }
 
-    /// Like [`Self::import`], but records `db_init_latency` and the icing
-    /// initialization stats in `metrics`.
+    /// Like [`Self::import`], but records `db_init_latency`, the icing
+    /// initialization stats, and index corruption in `metrics`.
     pub fn import_with_metrics(
         data: impl bytes::Buf,
         config: IcingDatabaseConfig,
-        metrics: &metrics::Metrics,
+        metrics: &Arc<metrics::Metrics>,
     ) -> anyhow::Result<Self> {
         debug!("Importing icing database into {}", config.base_dir.as_str());
         let initial_size = data.remaining();
@@ -1009,15 +1044,22 @@ impl IcingMetaDatabase {
         // Ensure schema is up-to-date after import (handles schema migrations).
         let schema = Self::create_schema(&config)?;
         let result_proto = icing_search_engine.set_schema(&schema)?;
-        ensure!(
-            result_proto.status.context("set_schema in import failed")?.code
-                == Some(icing::status_proto::Code::Ok.into())
-        );
+        Self::ensure_icing_ok(
+            metrics,
+            "import set_schema",
+            result_proto.status.context("set_schema in import failed")?.code,
+        )?;
         metrics.record_db_init_latency(
             start.elapsed().as_millis() as u64,
             metrics::bucket_db_size(initial_size),
         );
-        Ok(Self { icing_search_engine, applied_operations: vec![], config })
+        Ok(Self {
+            icing_search_engine,
+            applied_operations: vec![],
+            config,
+            corrupted_detail: OnceLock::new(),
+            metrics: metrics.clone(),
+        })
     }
 
     fn initialize_icing_database_with_metrics(
@@ -1030,17 +1072,99 @@ impl IcingMetaDatabase {
 
         metrics.record_icing_initialization_stats(&result_proto);
 
-        ensure!(
-            result_proto.status.context("initialize returned no status")?.code
-                == Some(icing::status_proto::Code::Ok.into())
-        );
+        Self::ensure_icing_ok(
+            metrics,
+            "initialize",
+            result_proto.status.context("initialize returned no status")?.code,
+        )?;
         Ok(icing_search_engine)
+    }
+
+    /// Checks the status `code` of an Icing call made while loading a database,
+    /// before any [`IcingMetaDatabase`] exists to latch corruption. Returns
+    /// [`IndexCorrupted`] (and counts it in `metrics`) for `WARNING_DATA_LOSS`
+    /// or `INTERNAL`, so that a rebase onto a corrupted base still discards the
+    /// session with `DATA_LOSS`.
+    fn ensure_icing_ok(
+        metrics: &metrics::Metrics,
+        op: &'static str,
+        code: Option<i32>,
+    ) -> anyhow::Result<()> {
+        if let Some(code_label) = Self::corruption_code_label(code) {
+            metrics.inc_icing_index_corruptions(op, code_label);
+            let detail = format!("{op} returned {code_label}");
+            error!("{detail}; refusing to load corrupted index");
+            return Err(IndexCorrupted { detail }.into());
+        }
+        ensure!(
+            code == Some(icing::status_proto::Code::Ok.into()),
+            "{op} failed with Icing status code {code:?}"
+        );
+        Ok(())
+    }
+
+    /// Returns true if Icing has reported `WARNING_DATA_LOSS` or `INTERNAL` on
+    /// this instance, latching it against further reads, mutations,
+    /// optimization, rebases, and export.
+    pub fn is_corrupted(&self) -> bool {
+        self.corrupted_detail.get().is_some()
+    }
+
+    pub(crate) fn ensure_healthy(&self) -> anyhow::Result<()> {
+        if let Some(detail) = self.corrupted_detail.get() {
+            return Err(IndexCorrupted { detail: detail.clone() }.into());
+        }
+        Ok(())
+    }
+
+    fn corruption_code_label(code: Option<i32>) -> Option<&'static str> {
+        if code == Some(icing::status_proto::Code::WarningDataLoss.into()) {
+            Some("WARNING_DATA_LOSS")
+        } else if code == Some(icing::status_proto::Code::Internal.into()) {
+            Some("INTERNAL")
+        } else {
+            None
+        }
+    }
+
+    fn latch_corruption(&self, op: &'static str, code_label: &'static str) -> anyhow::Error {
+        // Omit Icing's `status.message` because some merge errors embed the
+        // offending indexed term, and callers log this error outside the TEE.
+        let detail = self
+            .corrupted_detail
+            .get_or_init(|| {
+                self.metrics.inc_icing_index_corruptions(op, code_label);
+                let detail = format!("{op} returned {code_label}");
+                error!("{detail}; poisoning session index to prevent persisting corrupted state");
+                detail
+            })
+            .clone();
+        IndexCorrupted { detail }.into()
+    }
+
+    fn check_not_corrupted(&self, op: &'static str, code: Option<i32>) -> anyhow::Result<()> {
+        if let Some(code_label) = Self::corruption_code_label(code) {
+            return Err(self.latch_corruption(op, code_label));
+        }
+        Ok(())
+    }
+
+    fn put_document(&mut self, doc: &DocumentProto, op: &'static str) -> anyhow::Result<()> {
+        self.ensure_healthy()?;
+        let result = self.icing_search_engine.put(doc)?;
+        let status = result.status.with_context(|| format!("{op} returned no status"))?;
+        if status.code == Some(icing::status_proto::Code::Ok.into()) {
+            return Ok(());
+        }
+        self.check_not_corrupted(op, status.code)?;
+        bail!("{op} failed with Icing status code {:?}", status.code);
     }
 
     // Adds a new memory to the cache.
     // The generated metadata is returned so that it can be re-applied if
     // needed.
     pub fn add_memory(&mut self, memory: &Memory, blob_id: BlobId) -> anyhow::Result<()> {
+        self.ensure_healthy()?;
         let old_blob_id = self.get_blob_id_by_memory_id_point_lookup(&memory.id)?;
         // Check if the memory already exists.
         if old_blob_id.is_some() {
@@ -1088,34 +1212,12 @@ impl IcingMetaDatabase {
         text_views: Vec<PendingTextViewMetadata>,
         old_blob_id: Option<BlobId>,
     ) -> anyhow::Result<()> {
-        let result = self.icing_search_engine.put(metadata.document())?;
-        ensure!(
-            result.status.context("put memory returned no status at put_memory_with_views")?.code
-                == Some(icing::status_proto::Code::Ok.into())
-        );
+        self.put_document(metadata.document(), "put memory")?;
         for view in &views {
-            let result = self.icing_search_engine.put(view.document())?;
-            if result.status.clone().context("put view returned no status")?.code
-                != Some(icing::status_proto::Code::Ok.into())
-            {
-                debug!("{:?}", result);
-            }
-            ensure!(
-                result.status.context("put view returned no status (ensure)")?.code
-                    == Some(icing::status_proto::Code::Ok.into())
-            );
+            self.put_document(view.document(), "put view")?;
         }
         for text_view in &text_views {
-            let result = self.icing_search_engine.put(text_view.document())?;
-            if result.status.clone().context("put text_view returned no status")?.code
-                != Some(icing::status_proto::Code::Ok.into())
-            {
-                debug!("{:?}", result);
-            }
-            ensure!(
-                result.status.context("put text_view returned no status (ensure)")?.code
-                    == Some(icing::status_proto::Code::Ok.into())
-            );
+            self.put_document(text_view.document(), "put text_view")?;
         }
         self.applied_operations.push(MutationOperation::AddMemory {
             metadata,
@@ -1261,11 +1363,17 @@ impl IcingMetaDatabase {
     }
 
     pub fn optimize(&self) -> anyhow::Result<icing::OptimizeResultProto> {
-        self.icing_search_engine.optimize()
+        self.ensure_healthy()?;
+        let result = self.icing_search_engine.optimize()?;
+        self.check_not_corrupted("optimize", result.status.as_ref().and_then(|s| s.code))?;
+        Ok(result)
     }
 
     pub fn get_optimize_info(&self) -> anyhow::Result<icing::GetOptimizeInfoResultProto> {
-        self.icing_search_engine.get_optimize_info()
+        self.ensure_healthy()?;
+        let result = self.icing_search_engine.get_optimize_info()?;
+        self.check_not_corrupted("get_optimize_info", result.status.as_ref().and_then(|s| s.code))?;
+        Ok(result)
     }
 
     fn create_view_id_projection(schema_name: &str) -> icing::TypePropertyMask {
@@ -1392,6 +1500,7 @@ impl IcingMetaDatabase {
         &self,
         memory_id: &MemoryId,
     ) -> anyhow::Result<Option<BlobId>> {
+        self.ensure_healthy()?;
         let get_result = self.icing_search_engine.get(
             NAMESPACE_NAME.as_bytes(),
             memory_id.as_bytes(),
@@ -1405,6 +1514,7 @@ impl IcingMetaDatabase {
         if code == Some(icing::status_proto::Code::NotFound.into()) {
             return Ok(None);
         }
+        self.check_not_corrupted("get_blob_id_by_memory_id_point_lookup", code)?;
         if code != Some(icing::status_proto::Code::Ok.into()) {
             bail!("icing get failed for memory_id {}: {:?}", memory_id, get_result.status);
         }
@@ -1476,6 +1586,7 @@ impl IcingMetaDatabase {
     /// wrong for a sweep that has to find and delete them. Lookups by name, ID
     /// or tag do go through it.
     pub fn get_all_memory_ids(&self) -> anyhow::Result<Vec<MemoryId>> {
+        self.ensure_healthy()?;
         // Search for all memories.
         let mut all_memory_ids = Vec::new();
         let mut page_token = PageToken::Start;
@@ -1505,13 +1616,13 @@ impl IcingMetaDatabase {
                 PageToken::Invalid => bail!("Invalid page token"),
             };
 
-            if search_result
+            let code = search_result
                 .status
-                .clone()
+                .as_ref()
                 .context("get_all_memory_ids search returned no status")?
-                .code
-                != Some(icing::status_proto::Code::Ok.into())
-            {
+                .code;
+            self.check_not_corrupted("get_all_memory_ids", code)?;
+            if code != Some(icing::status_proto::Code::Ok.into()) {
                 bail!("Icing search failed: {:?}", search_result.status);
             }
 
@@ -1547,6 +1658,7 @@ impl IcingMetaDatabase {
         old_blob_id: &BlobId,
         new_blob_id: &BlobId,
     ) -> anyhow::Result<()> {
+        self.ensure_healthy()?;
         self.set_document_blob_id(NAMESPACE_NAME, memory_id, new_blob_id)?;
         for (namespace, view_id) in self.get_views_by_memory_id(memory_id.clone())? {
             self.set_document_blob_id(&namespace, &view_id, new_blob_id)?;
@@ -1582,6 +1694,7 @@ impl IcingMetaDatabase {
             &icing::GetResultSpecProto::default(),
         )?;
         let code = get_result.status.as_ref().context("get returned no status")?.code;
+        self.check_not_corrupted("set_document_blob_id", code)?;
         ensure!(
             code == Some(icing::status_proto::Code::Ok.into()),
             "icing get failed for {id}: {:?}",
@@ -1589,12 +1702,7 @@ impl IcingMetaDatabase {
         );
         let mut doc = get_result.document.context("get returned ok status but no document")?;
         ensure!(set_blob_id(&mut doc, new_blob_id), "document {id} has no blobId property");
-        let put_result = self.icing_search_engine.put(&doc)?;
-        ensure!(
-            put_result.status.context("put returned no status")?.code
-                == Some(icing::status_proto::Code::Ok.into()),
-            "icing put failed for {id}"
-        );
+        self.put_document(&doc, "put document")?;
         Ok(())
     }
 
@@ -1625,20 +1733,24 @@ impl IcingMetaDatabase {
     }
 
     pub fn reset(&mut self) -> anyhow::Result<()> {
+        self.ensure_healthy()?;
         let result_bytes = self.icing_search_engine.reset();
         let result = icing::ResetResultProto::decode(result_bytes.as_slice())?;
+        let reset_code = result.status.as_ref().context("reset returned no status")?.code;
+        self.check_not_corrupted("reset", reset_code)?;
         ensure!(
-            result.status.clone().context("reset returned no status")?.code
-                == Some(icing::status_proto::Code::Ok.into()),
+            reset_code == Some(icing::status_proto::Code::Ok.into()),
             "Icing reset failed: {:?}",
             result.status
         );
 
         let schema = Self::create_schema(&self.config)?;
         let set_schema_result = self.icing_search_engine.set_schema(&schema)?;
+        let schema_code =
+            set_schema_result.status.as_ref().context("set_schema returned no status")?.code;
+        self.check_not_corrupted("reset set_schema", schema_code)?;
         ensure!(
-            set_schema_result.status.clone().context("set_schema returned no status")?.code
-                == Some(icing::status_proto::Code::Ok.into()),
+            schema_code == Some(icing::status_proto::Code::Ok.into()),
             "Icing set_schema failed: {:?}",
             set_schema_result.status
         );
@@ -1681,6 +1793,7 @@ impl IcingMetaDatabase {
         page_token: PageToken,
         result_projections: Vec<icing::TypePropertyMask>,
     ) -> anyhow::Result<(icing::SearchResultProto, PageToken)> {
+        self.ensure_healthy()?;
         ensure_query_within_limit(search_spec)?;
 
         const DEFAULT_PAGE_SIZE: i32 = 10;
@@ -1714,9 +1827,9 @@ impl IcingMetaDatabase {
             PageToken::Invalid => bail!("invalid page token"),
         };
 
-        if search_result.status.clone().context("execute_search returned no status")?.code
-            != Some(icing::status_proto::Code::Ok.into())
-        {
+        let code = search_result.status.as_ref().context("execute_search returned no status")?.code;
+        self.check_not_corrupted("execute_search", code)?;
+        if code != Some(icing::status_proto::Code::Ok.into()) {
             bail!("Icing search failed for {:?}", search_result.status);
         }
 
@@ -2281,10 +2394,11 @@ impl IcingMetaDatabase {
         namespace: &str,
         id: &str,
     ) -> anyhow::Result<()> {
+        self.ensure_healthy()?;
         let result = self.icing_search_engine.delete(namespace.as_bytes(), id.as_bytes())?;
-        if result.status.clone().context("delete_document returned no status")?.code
-            != Some(icing::status_proto::Code::Ok.into())
-        {
+        let code = result.status.as_ref().context("delete_document returned no status")?.code;
+        self.check_not_corrupted("delete_document", code)?;
+        if code != Some(icing::status_proto::Code::Ok.into()) {
             bail!(
                 "Failed to delete document with namespace {} and id {}: {:?}",
                 namespace,
@@ -2321,6 +2435,7 @@ impl IcingMetaDatabase {
         memory_ids: &[MemoryId],
         kind: RemovalKind,
     ) -> anyhow::Result<Vec<MemoryId>> {
+        self.ensure_healthy()?;
         let mut not_found_ids = Vec::new();
         for memory_id in memory_ids {
             // Resolve the blob ID before deleting the document, since the
@@ -2426,9 +2541,11 @@ impl IcingMetaDatabase {
         apply_changes_from: &IcingMetaDatabase,
         conflict_policy: ConflictPolicy,
     ) -> anyhow::Result<(Self, Result<usize, WriteConflict>)> {
+        apply_changes_from.ensure_healthy()?;
         let enable_int8_embedding = apply_changes_from.config.enable_int8_embedding;
         let config = IcingDatabaseConfig { base_dir: new_base_dir, enable_int8_embedding };
-        let mut new_db = Self::import(new_base_blob, config)?;
+        let mut new_db =
+            Self::import_with_metrics(new_base_blob, config, &apply_changes_from.metrics)?;
         let mut failed_operations: usize = 0;
         let mut touched_memory_ids: HashSet<MemoryId> = HashSet::new();
 
@@ -2442,12 +2559,13 @@ impl IcingMetaDatabase {
                     new_db.check_operation_conflict(operation, &mut touched_memory_ids)?
             {
                 drop(new_db);
-                let clean_db = Self::import(
+                let clean_db = Self::import_with_metrics(
                     new_base_blob,
                     IcingDatabaseConfig {
                         base_dir: IcingTempDir::new("pm-rebase"),
                         enable_int8_embedding,
                     },
+                    &apply_changes_from.metrics,
                 )?;
                 return Ok((clean_db, Err(conflict)));
             }
@@ -2522,6 +2640,7 @@ impl IcingMetaDatabase {
                 MutationOperation::Reset => new_db.reset(),
             };
 
+            new_db.ensure_healthy()?;
             if result.is_err() {
                 error!("Warning: failed to apply operation onto new database");
                 failed_operations += 1;
@@ -2632,6 +2751,7 @@ impl IcingMetaDatabase {
     }
 
     fn count_documents_by_schema(&self, schema_name: &str) -> anyhow::Result<usize> {
+        self.ensure_healthy()?;
         let mut count: usize = 0;
         let mut page_token = PageToken::Start;
         loop {
@@ -2665,13 +2785,13 @@ impl IcingMetaDatabase {
                 PageToken::Invalid => bail!("Invalid page token"),
             };
 
-            if search_result
+            let code = search_result
                 .status
-                .clone()
+                .as_ref()
                 .context("count_documents_by_schema search returned no status")?
-                .code
-                != Some(icing::status_proto::Code::Ok.into())
-            {
+                .code;
+            self.check_not_corrupted("count_documents_by_schema", code)?;
+            if code != Some(icing::status_proto::Code::Ok.into()) {
                 bail!("Icing count failed: {:?}", search_result.status);
             }
 
@@ -2688,13 +2808,17 @@ impl IcingMetaDatabase {
     }
 
     pub fn export(&self) -> anyhow::Result<icing::IcingGroundTruthFiles> {
+        self.ensure_healthy()?;
         let result_proto =
             self.icing_search_engine.persist_to_disk(icing::persist_type::Code::Full.into());
         let result_proto = icing::PersistToDiskResultProto::decode(result_proto.as_slice())?;
-        ensure!(
-            result_proto.status.context("persist_to_disk returned no status in export")?.code
-                == Some(icing::status_proto::Code::Ok.into())
-        );
+        let code = result_proto
+            .status
+            .as_ref()
+            .context("persist_to_disk returned no status in export")?
+            .code;
+        self.check_not_corrupted("persist_to_disk", code)?;
+        ensure!(code == Some(icing::status_proto::Code::Ok.into()));
         icing::IcingGroundTruthFiles::new(self.config.base_dir.as_str())
     }
 }
@@ -5506,6 +5630,223 @@ mod tests {
         );
         assert_that!(reset_db.needs_writeback(), eq(false));
         assert_that!(reset_db.get_blob_id_by_memory_id(mem_2)?, some(anything()));
+        Ok(())
+    }
+
+    fn large_unique_tags_memory(prefix: &str, index: usize) -> Memory {
+        let padding = "x".repeat(3880);
+        let tags = (0..12).map(|t| format!("{index:04}_{t:02}_{prefix}_{padding}")).collect();
+        Memory { id: format!("{prefix}_{index}"), tags, ..Default::default() }
+    }
+
+    fn is_lite_index_full_error(err: &anyhow::Error) -> bool {
+        err.to_string().contains("Icing status code Some(8)")
+    }
+
+    fn overflow_main_lexicon(db: &mut IcingMetaDatabase, prefix: &str) -> (usize, anyhow::Error) {
+        let mut accepted = 0;
+        let mut saw_lite_flush = false;
+        for i in 0..500 {
+            let mem = large_unique_tags_memory(prefix, i);
+            match db.add_memory(&mem, format!("blob_{prefix}_{i}")) {
+                Ok(()) => accepted += 1,
+                Err(err) if is_lite_index_full_error(&err) => {
+                    // The first flush fills LiteIndex (~4.84 MiB) and merges
+                    // cleanly into MainIndex while returning OUT_OF_SPACE (8);
+                    // it must not latch IndexCorrupted.
+                    assert!(!db.is_corrupted(), "OUT_OF_SPACE must not latch corruption");
+                    saw_lite_flush = true;
+                }
+                Err(err) => {
+                    assert!(saw_lite_flush, "expected an initial LiteIndex flush before overflow");
+                    return (accepted, err);
+                }
+            }
+        }
+        panic!("expected Icing main_lexicon overflow within 500 memories");
+    }
+
+    #[gtest]
+    fn warning_data_loss_latches_corruption_and_blocks_mutations_and_export() -> anyhow::Result<()>
+    {
+        let mut db = IcingMetaDatabase::new(test_config())?;
+        let (kept_id, kept_blob) = add_test_memory(&mut db, "kept");
+        let base_bytes = db.export()?.encode_to_vec();
+
+        let (_failed_at, err) = overflow_main_lexicon(&mut db, "a");
+        assert!(err.is::<IndexCorrupted>(), "expected IndexCorrupted, got: {err:?}");
+        assert!(db.is_corrupted());
+
+        let follow_up = Memory { id: "after_corrupt".into(), ..Default::default() };
+        assert!(db.add_memory(&follow_up, "blob_after".into()).unwrap_err().is::<IndexCorrupted>());
+        assert!(
+            db.delete_memories(std::slice::from_ref(&kept_id)).unwrap_err().is::<IndexCorrupted>()
+        );
+        assert!(db.delete_document(&kept_id).unwrap_err().is::<IndexCorrupted>());
+        assert!(
+            db.repoint_blob(&kept_id, &kept_blob, &"blob_new".to_string())
+                .unwrap_err()
+                .is::<IndexCorrupted>()
+        );
+        assert!(db.reset().unwrap_err().is::<IndexCorrupted>());
+        assert!(db.optimize().unwrap_err().is::<IndexCorrupted>());
+        assert!(db.get_optimize_info().unwrap_err().is::<IndexCorrupted>());
+        assert!(db.get_blob_id_by_memory_id(kept_id.clone()).unwrap_err().is::<IndexCorrupted>());
+        assert!(db.get_all_memory_ids().unwrap_err().is::<IndexCorrupted>());
+        assert!(db.get_document_counts().unwrap_err().is::<IndexCorrupted>());
+        assert!(
+            db.search_memories(&SearchMemoriesRequest::default())
+                .unwrap_err()
+                .is::<IndexCorrupted>()
+        );
+        assert!(db.export().unwrap_err().is::<IndexCorrupted>());
+        let rebase_err = IcingMetaDatabase::import_with_changes(
+            tempdir(),
+            base_bytes.as_slice(),
+            &db,
+            ConflictPolicy::Rebase,
+        )
+        .err()
+        .expect("rebase from corrupted db must fail");
+        assert!(rebase_err.is::<IndexCorrupted>(), "expected IndexCorrupted, got: {rebase_err:?}");
+        Ok(())
+    }
+
+    #[gtest]
+    fn import_with_changes_aborts_when_replay_triggers_warning_data_loss() -> anyhow::Result<()> {
+        let mut probe = IcingMetaDatabase::new(test_config())?;
+        let (overflow_at, err) = overflow_main_lexicon(&mut probe, "p");
+        assert!(err.is::<IndexCorrupted>(), "expected IndexCorrupted, got: {err:?}");
+        let per_branch = (overflow_at * 2) / 3;
+
+        let mut base = IcingMetaDatabase::new(test_config())?;
+        add_test_memory(&mut base, "kept");
+        let base_bytes = base.export()?.encode_to_vec();
+
+        let mut remote = IcingMetaDatabase::import(base_bytes.as_slice(), test_config())?;
+        let mut local = IcingMetaDatabase::import(base_bytes.as_slice(), test_config())?;
+        for (db, prefix) in [(&mut remote, "r"), (&mut local, "l")] {
+            for i in 0..per_branch {
+                match db
+                    .add_memory(&large_unique_tags_memory(prefix, i), format!("blob_{prefix}_{i}"))
+                {
+                    Ok(()) => {}
+                    Err(err) if is_lite_index_full_error(&err) => {}
+                    Err(err) => return Err(err),
+                }
+            }
+        }
+        let remote_bytes = remote.export()?.encode_to_vec();
+
+        let err = IcingMetaDatabase::import_with_changes(
+            tempdir(),
+            remote_bytes.as_slice(),
+            &local,
+            ConflictPolicy::Rebase,
+        )
+        .err()
+        .expect("rebase overflow must return IndexCorrupted");
+        assert!(err.is::<IndexCorrupted>(), "expected IndexCorrupted, got: {err:?}");
+        Ok(())
+    }
+
+    #[gtest]
+    fn internal_status_latches_corruption_and_non_corruption_codes_do_not() -> anyhow::Result<()> {
+        let harness = metrics_testing::TestMetrics::new(metrics::Metrics::new);
+        let mut db = IcingMetaDatabase::new_with_metrics(test_config(), &harness.metrics)?;
+        let before = harness.collect();
+        for benign in [
+            icing::status_proto::Code::Ok,
+            icing::status_proto::Code::InvalidArgument,
+            icing::status_proto::Code::NotFound,
+            icing::status_proto::Code::OutOfSpace,
+        ] {
+            db.check_not_corrupted("put memory", Some(benign.into()))?;
+            assert!(!db.is_corrupted());
+        }
+
+        let err = db
+            .check_not_corrupted("put memory", Some(icing::status_proto::Code::Internal.into()))
+            .unwrap_err();
+        let corrupted = err.downcast_ref::<IndexCorrupted>().expect("expected IndexCorrupted");
+        assert_eq!(corrupted.detail, "put memory returned INTERNAL");
+        assert!(db.is_corrupted());
+        // A later corruption code reuses the latched error without counting
+        // again.
+        let again = db
+            .check_not_corrupted(
+                "optimize",
+                Some(icing::status_proto::Code::WarningDataLoss.into()),
+            )
+            .unwrap_err();
+        assert_eq!(again.downcast_ref::<IndexCorrupted>().unwrap().detail, corrupted.detail);
+        assert_eq!(
+            harness.collect().counter_increments(&before, "icing_index_corruptions"),
+            std::collections::BTreeMap::from([(
+                metrics_testing::attrs(&[("operation", "put memory"), ("status_code", "INTERNAL")]),
+                1
+            )])
+        );
+        assert!(db.export().unwrap_err().is::<IndexCorrupted>());
+        assert!(
+            db.add_memory(
+                &Memory { id: "after_internal".into(), ..Default::default() },
+                "b".into()
+            )
+            .unwrap_err()
+            .is::<IndexCorrupted>()
+        );
+        Ok(())
+    }
+
+    /// Corruption reported while loading a database (before an instance exists
+    /// to latch it) returns `IndexCorrupted`, so a rebase onto a corrupted base
+    /// still discards the session with `DATA_LOSS`.
+    #[gtest]
+    fn load_time_corruption_codes_return_index_corrupted() -> anyhow::Result<()> {
+        let harness = metrics_testing::TestMetrics::new(metrics::Metrics::new);
+        let before = harness.collect();
+        IcingMetaDatabase::ensure_icing_ok(
+            &harness.metrics,
+            "initialize",
+            Some(icing::status_proto::Code::Ok.into()),
+        )?;
+        let other = IcingMetaDatabase::ensure_icing_ok(
+            &harness.metrics,
+            "initialize",
+            Some(icing::status_proto::Code::OutOfSpace.into()),
+        )
+        .unwrap_err();
+        assert!(!other.is::<IndexCorrupted>(), "unexpected IndexCorrupted: {other:?}");
+
+        for (op, code, label) in [
+            ("initialize", icing::status_proto::Code::WarningDataLoss, "WARNING_DATA_LOSS"),
+            ("import set_schema", icing::status_proto::Code::Internal, "INTERNAL"),
+        ] {
+            let err = IcingMetaDatabase::ensure_icing_ok(&harness.metrics, op, Some(code.into()))
+                .unwrap_err();
+            let corrupted = err.downcast_ref::<IndexCorrupted>().expect("expected IndexCorrupted");
+            assert_eq!(corrupted.detail, format!("{op} returned {label}"));
+        }
+        assert_eq!(
+            harness.collect().counter_increments(&before, "icing_index_corruptions"),
+            std::collections::BTreeMap::from([
+                (
+                    metrics_testing::attrs(&[
+                        ("operation", "import set_schema"),
+                        ("status_code", "INTERNAL")
+                    ]),
+                    1
+                ),
+                (
+                    metrics_testing::attrs(&[
+                        ("operation", "initialize"),
+                        ("status_code", "WARNING_DATA_LOSS")
+                    ]),
+                    1
+                ),
+            ])
+        );
         Ok(())
     }
 }
