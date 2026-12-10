@@ -39,6 +39,16 @@
           "--folder",
           "/usr/lib/x86_64-linux-gnu/nvidia/current"
         ]
+      },
+      {
+        "hookName": "createRuntime",
+        "path": "/usr/bin/nvidia-cdi-hook",
+        "args": [
+          "nvidia-cdi-hook",
+          "apply-cuda-memory-limits",
+          "--driver-root",
+          "/"
+        ]
       }
     ],
     "mounts": [

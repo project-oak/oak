@@ -187,19 +187,26 @@ mod cdi_spec {
 
     impl Hooks {
         pub fn inject(&self, target: &mut Spec) -> Result<()> {
-            if self.hook_name == "createContainer" {
-                let hooks = target.hooks_mut().get_or_insert_with(Default::default);
-                let mut builder = HookBuilder::default().path(&self.path).args(&self.args[..]);
-                if let Some(env) = &self.env {
-                    builder = builder.env(&env[..]);
-                }
-                if let Some(timeout) = self.timeout {
-                    builder = builder.timeout(timeout);
-                }
-                hooks.create_container_mut().get_or_insert_with(Vec::new).push(builder.build()?);
-            } else {
-                bail!("only createContainer hooks are currently supported by the orchestrator");
+            let mut builder = HookBuilder::default().path(&self.path).args(&self.args[..]);
+            if let Some(env) = &self.env {
+                builder = builder.env(&env[..]);
             }
+            if let Some(timeout) = self.timeout {
+                builder = builder.timeout(timeout);
+            }
+            let hook = builder.build()?;
+            let hooks = target.hooks_mut().get_or_insert_with(Default::default);
+            // CDI hook names are the OCI hook names.
+            let hooks = match self.hook_name.as_str() {
+                "prestart" => hooks.prestart_mut(),
+                "createRuntime" => hooks.create_runtime_mut(),
+                "createContainer" => hooks.create_container_mut(),
+                "startContainer" => hooks.start_container_mut(),
+                "poststart" => hooks.poststart_mut(),
+                "poststop" => hooks.poststop_mut(),
+                other => bail!("unsupported CDI hook name: {other}"),
+            };
+            hooks.get_or_insert_with(Vec::new).push(hook);
             Ok(())
         }
     }

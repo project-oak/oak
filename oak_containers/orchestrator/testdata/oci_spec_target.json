@@ -149,6 +149,17 @@
     }
   ],
   "hooks": {
+    "createRuntime": [
+      {
+        "path": "/usr/bin/nvidia-cdi-hook",
+        "args": [
+          "nvidia-cdi-hook",
+          "apply-cuda-memory-limits",
+          "--driver-root",
+          "/"
+        ]
+      }
+    ],
     "createContainer": [
       {
         "path": "/usr/bin/nvidia-ctk",

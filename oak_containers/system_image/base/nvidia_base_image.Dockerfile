@@ -85,3 +85,12 @@ RUN depmod ${LINUX_KERNEL_VERSION}
 # Generate /etc/cdi/nvidia.json for the orchestrator, after setting the GPU's
 # confidential computing ready state.
 RUN systemctl enable nvidia-ctk.service nvidia-cc-ready.service
+
+# Only nvidia-persistenced may open the GPU before it holds it: when the last
+# client closes the GPU, the driver tears it down, which in confidential
+# computing mode can't be undone without a reset ("RmInitAdapter failed
+# (0x22:0x56)"). nvidia-driver-cuda pulls in nvidia-powerd (Dynamic Boost, for
+# notebooks), and nvidia-container-toolkit enables nvidia-cdi-refresh (which
+# writes /var/run/cdi/nvidia.yaml; the orchestrator reads /etc/cdi/nvidia.json
+# from nvidia-ctk.service instead). Both open the GPU as soon as it appears.
+RUN systemctl mask nvidia-powerd.service nvidia-cdi-refresh.service nvidia-cdi-refresh.path
