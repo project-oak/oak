@@ -21,7 +21,7 @@ use core::{
 };
 
 use oak_hal::{MAX_PHYS_ADDR, MAX_PHYS_ADDR_BITS};
-use oak_linux_boot_params::{BootE820Entry, BootParams, E820EntryType};
+use oak_linux_boot_params::{BootE820Entry, BootParams, E820EntryType, KernelInfo};
 use x86_64::{
     PhysAddr,
     structures::paging::{PageSize, PhysFrame, Size4KiB, frame::PhysFrameRange},
@@ -572,6 +572,13 @@ impl ZeroPage {
     /// details.
     pub fn kernel_init_size(&self) -> usize {
         self.inner.hdr.init_size as usize
+    }
+
+    /// Parses the kernel's read-only [`KernelInfo`] structure from the
+    /// protected-mode `kernel_image` when the boot protocol is 2.15+ and
+    /// `hdr.kernel_info_offset` is non-zero.
+    pub fn kernel_info<'a>(&self, kernel_image: &'a [u8]) -> Option<&'a KernelInfo> {
+        self.inner.hdr.kernel_info(kernel_image)
     }
 }
 
@@ -1225,5 +1232,34 @@ mod tests {
                 end: 1u64 << 52,
             }))
         );
+    }
+
+    #[googletest::test]
+    fn kernel_info_requires_protocol_2_15_setup_header() {
+        use googletest::prelude::*;
+        use oak_linux_boot_params::KernelInfoHeader;
+
+        let fixed_size = KernelInfo::MIN_FIXED_SIZE as u32;
+        let offset = 64usize;
+        let mut kernel_image = vec![0u8; offset];
+        kernel_image.extend_from_slice(KernelInfoHeader::new(fixed_size, fixed_size).as_bytes());
+        kernel_image.extend_from_slice(&0x8000_0009u32.to_le_bytes());
+
+        let mut buf = vec![0u8; 0x1000];
+        buf[0x201] = 0x6A; // Header extends through 0x26C (kernel_info_offset).
+        buf[0x206..0x208].copy_from_slice(&0x020Fu16.to_le_bytes());
+        buf[0x268..0x26C].copy_from_slice(&(offset as u32).to_le_bytes());
+
+        let mut zero_page = ZeroPage::new();
+        zero_page.fill_hdr_from_setup_data(&mut buf);
+        let info = zero_page.kernel_info(&kernel_image).expect("valid KernelInfo");
+        expect_that!(info.setup_type_max(), eq(0x8000_0009));
+
+        // Pre-2.15 header (shorter jump) must leave kernel_info_offset unset.
+        buf[0x201] = 0x66; // Stops at 0x268 before kernel_info_offset.
+        buf[0x206..0x208].copy_from_slice(&0x020Eu16.to_le_bytes());
+        let mut old_page = ZeroPage::new();
+        old_page.fill_hdr_from_setup_data(&mut buf);
+        expect_that!(old_page.kernel_info(&kernel_image), eq(None));
     }
 }
