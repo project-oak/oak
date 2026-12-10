@@ -14,7 +14,10 @@ After=nvidia-persistenced.service nvidia-cc-ready.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/nvidia-ctk cdi generate --format json --output /etc/cdi/nvidia.json
+# The orchestrator only supports createContainer CDI hooks; apply-cuda-memory-limits is a
+# createRuntime hook, and only does something if NVIDIA_GPU_MEMORY_{REQUEST,LIMIT} are set.
+ExecStart=/usr/bin/nvidia-ctk cdi generate --format json --output /etc/cdi/nvidia.json \
+    --disable-hook apply-cuda-memory-limits
 RemainAfterExit=true
 StandardOutput=journal
 
