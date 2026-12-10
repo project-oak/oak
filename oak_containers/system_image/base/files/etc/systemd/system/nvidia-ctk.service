@@ -11,6 +11,8 @@ ConditionPathExists=!/etc/cdi/nvidia.json
 # The GPU must be initialized, and in confidential computing mode set ready, first.
 Wants=nvidia-persistenced.service
 After=nvidia-persistenced.service nvidia-cc-ready.service
+# The orchestrator reads the CDI spec when it starts a container.
+Before=oak-orchestrator.service
 
 [Service]
 Type=oneshot
