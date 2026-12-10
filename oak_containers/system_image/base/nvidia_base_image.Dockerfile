@@ -1,8 +1,6 @@
 # The expectation is that we build `base_image.Dockerfile` before this one.
 # hadolint ignore=DL3007
-FROM oak-containers-sysimage-base:latest
-
-ARG LINUX_KERNEL_VERSION
+FROM oak-containers-sysimage-base:latest AS nvidia-repos
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
@@ -24,48 +22,62 @@ RUN curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey | gpg --dearm
     sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' | \
     tee /etc/apt/sources.list.d/nvidia-container-toolkit.list
 
-# Skips nvidia-smi as it's not available for the latest version of the driver.
-# Includes libnvidia-ml1 as the underlying library that provides NVML APIs.
+# Builds the kernel and the NVIDIA kernel modules. Only the results are copied
+# into the system image, so none of the build dependencies need to be purged
+# from it.
+FROM nvidia-repos AS builder
+
+ARG LINUX_KERNEL_VERSION
+
 RUN apt-get --yes update \
     && apt-get install --yes --no-install-recommends \
-    nvidia-driver libnvidia-ml1 \
-    libcuda1 nvidia-container-toolkit \
-    # Stuff to build kernel (will be purged later, see below)
-    libc6-dev flex bison build-essential bc cpio libncurses5-dev libelf-dev libssl-dev dwarves debhelper-compat rsync \
-    # Cleanup
-    && apt-get clean \
-    && rm --recursive --force /var/lib/apt/lists/*
-
-# Generate /etc/cdi/nvidia.json for the orchestrator.
-RUN systemctl enable nvidia-ctk.service
+    nvidia-kernel-dkms \
+    libc6-dev flex bison build-essential bc cpio kmod libncurses5-dev libelf-dev libssl-dev dwarves debhelper-compat rsync patch
 
 COPY target/linux-${LINUX_KERNEL_VERSION}.tar.xz /tmp
 COPY target/minimal.config /tmp
+# The same patches as oak_containers/kernel/kernel.nix, copied by build-base.sh.
+COPY target/kernel-patches/ /tmp/kernel-patches/
 
+# Build the kernel from the same sources as oak_containers/kernel, and the
+# NVIDIA modules against it. With CONFIG_MODVERSIONS=y, the modules only load
+# into a kernel built by the same toolchain (symbol CRCs differ between Debian's
+# gcc and the nix gcc used for the Oak Containers kernel: "nvidia: disagrees
+# about version of symbol _printk"), so the image ships this kernel too, and
+# build-base.sh copies it out to target/nvidia-bzImage.
+# Installing the headers package already builds and installs the dkms modules
+# (dkms's kernel header hook); `dkms autoinstall` makes sure of it.
 RUN tar --directory=/tmp --extract --file /tmp/linux-${LINUX_KERNEL_VERSION}.tar.xz \
+    && for p in /tmp/kernel-patches/*.patch; do patch --directory=/tmp/linux-${LINUX_KERNEL_VERSION} -p1 < "${p}"; done \
     && cp /tmp/minimal.config /tmp/linux-${LINUX_KERNEL_VERSION}/.config \
-    && make --directory=/tmp/linux-${LINUX_KERNEL_VERSION} -j"$(nproc)" bindeb-pkg \
+    && make --directory=/tmp/linux-${LINUX_KERNEL_VERSION} -j"$(nproc)" \
+       KBUILD_BUILD_USER=user KBUILD_BUILD_HOST=host bindeb-pkg \
     && dpkg --install /tmp/linux-headers-${LINUX_KERNEL_VERSION}_${LINUX_KERNEL_VERSION}-1_amd64.deb \
-    && dkms build -m nvidia -v "$(dpkg-query --showformat='${source:Upstream-Version}' --show nvidia-driver)" -k ${LINUX_KERNEL_VERSION} \
-    && dkms install -m nvidia -v "$(dpkg-query --showformat='${source:Upstream-Version}' --show nvidia-driver)" -k ${LINUX_KERNEL_VERSION} \
-    && rm -rf /tmp/linux-${LINUX_KERNEL_VERSION} /tmp/linux-${LINUX_KERNEL_VERSION}.tar.xz /tmp/minimal.config \
-    && apt-get --yes purge libc6-dev flex bison build-essential bc cpio libncurses5-dev libelf-dev libssl-dev dwarves debhelper-compat rsync \
-    && apt-get --yes autoremove
+    && dkms autoinstall -k ${LINUX_KERNEL_VERSION} \
+    && test -f /lib/modules/${LINUX_KERNEL_VERSION}/updates/dkms/nvidia.ko \
+    && mkdir /debs \
+    && cp /tmp/linux-image-${LINUX_KERNEL_VERSION}_${LINUX_KERNEL_VERSION}-1_amd64.deb /debs/
 
-# Remove a bunch of stuff we know we won't need.
-RUN apt-get --yes purge openssl autoconf cpp gcc groff-base libgssapi-krb5-2 man-db \
-    && apt-get --yes autoremove
-# Technically this leaves the packages in a broken state as they're dependencies of nvidia-driver;
-# however, as we can reasonably predict we will never rebuild kernel modules without rebuilding the
-# whole system image we don't really need the compiler in there.
-# It's entirely possible that:
-# (a) we could force-purge more packages without any ill effects and
-# (b) the current list includes something we actually need but don't know yet.
-RUN  dpkg --purge --force-all \
-    binutils-common libbinutils libctf0 libgprofng0 binutils-x86-64-linux-gnu binutils \
-    libxml2 libicu72 libperl5.36 perl libdpkg-perl perl-modules-5.36 dpkg-dev dkms libz3-4 \
-    libasan8 libtsan2 liblsan0 libubsan1 xz-utils make \
-    libllvm15 gcc-12 cpp-12 libgcc-12-dev \
-    nvidia-kernel-dkms linux-headers-${LINUX_KERNEL_VERSION} \
-    xserver-xorg-video-nvidia xkb-data keyboard-configuration xserver-common xserver-xorg-core \
-    libfreetype6 libxfont2
+FROM nvidia-repos
+
+ARG LINUX_KERNEL_VERSION
+
+COPY --from=builder /debs /tmp/debs
+
+# nvidia-driver-cuda is NVIDIA's compute-only (headless) driver: the CUDA and
+# NVML libraries, nvidia-smi, nvidia-persistenced, and nvidia-kernel-support,
+# whose udev rule loads the kernel modules and creates the /dev/nvidia* nodes
+# when the GPU appears.
+RUN apt-get --yes update \
+    && apt-get install --yes --no-install-recommends \
+    kmod nvidia-driver-cuda libcuda1 nvidia-container-toolkit \
+    /tmp/debs/*.deb \
+    # Cleanup
+    && apt-get clean \
+    && rm --recursive --force /var/lib/apt/lists/* /tmp/debs
+
+COPY --from=builder /lib/modules/${LINUX_KERNEL_VERSION}/updates /lib/modules/${LINUX_KERNEL_VERSION}/updates
+RUN depmod ${LINUX_KERNEL_VERSION}
+
+# Generate /etc/cdi/nvidia.json for the orchestrator.
+RUN systemctl enable nvidia-ctk.service

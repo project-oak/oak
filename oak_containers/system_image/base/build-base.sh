@@ -22,6 +22,11 @@ function fetch_linux_sources {
   LINUX_KERNEL_VERSION=$(cat ../../kernel/kernel_version.txt)
   echo "VERSION: ${LINUX_KERNEL_VERSION}"
   cp --force ../../kernel/configs/${LINUX_KERNEL_VERSION}/minimal.config target/minimal.config
+  # The NVIDIA image builds its kernel from the same sources: see
+  # nvidia_base_image.Dockerfile.
+  rm -rf target/kernel-patches
+  mkdir --parent target/kernel-patches
+  cp --force ../../kernel/patches/*.patch target/kernel-patches/
   # It would be nice if we could find the sources that nix has already downloaded,
   # but this will do for now.
   curl "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-${LINUX_KERNEL_VERSION}.tar.xz" --output target/linux-"${LINUX_KERNEL_VERSION}".tar.xz
@@ -76,6 +81,11 @@ function build_vanilla_base {
 
 function build_nvidia_base {
   build_base "oak-containers-sysimage-nvidia-base" "nvidia_base_image.Dockerfile" "nvidia-base-image.tar"
+  # The NVIDIA kernel modules only load into the kernel they were built with,
+  # which the image installs (see nvidia_base_image.Dockerfile). Copy it out,
+  # for use as the kernel of the NVIDIA system image.
+  tar --extract --to-stdout --file target/nvidia-base-image.tar \
+    "./boot/vmlinuz-${LINUX_KERNEL_VERSION}" >target/nvidia-bzImage
 }
 
 if [ -z "${1:-}" ]; then
