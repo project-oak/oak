@@ -31,7 +31,9 @@ ARG LINUX_KERNEL_VERSION
 
 RUN apt-get --yes update \
     && apt-get install --yes --no-install-recommends \
-    nvidia-kernel-dkms \
+    # Open (GSP-based) kernel modules: recommended for Hopper, and required for
+    # confidential computing (CC) mode.
+    nvidia-kernel-open-dkms \
     libc6-dev flex bison build-essential bc cpio kmod libncurses5-dev libelf-dev libssl-dev dwarves debhelper-compat rsync patch
 
 COPY target/linux-${LINUX_KERNEL_VERSION}.tar.xz /tmp
@@ -67,10 +69,11 @@ COPY --from=builder /debs /tmp/debs
 # nvidia-driver-cuda is NVIDIA's compute-only (headless) driver: the CUDA and
 # NVML libraries, nvidia-smi, nvidia-persistenced, and nvidia-kernel-support,
 # whose udev rule loads the kernel modules and creates the /dev/nvidia* nodes
-# when the GPU appears.
+# when the GPU appears. The open kernel modules load their GSP firmware from
+# firmware-nvidia-gsp.
 RUN apt-get --yes update \
     && apt-get install --yes --no-install-recommends \
-    kmod nvidia-driver-cuda libcuda1 nvidia-container-toolkit \
+    kmod nvidia-driver-cuda libcuda1 firmware-nvidia-gsp nvidia-container-toolkit \
     /tmp/debs/*.deb \
     # Cleanup
     && apt-get clean \
