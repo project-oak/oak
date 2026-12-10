@@ -1,0 +1,22 @@
+# Sets the confidential computing (CC) ready state of the GPUs, in the system image with nvidia
+# drivers installed.
+#
+# In CC mode, a GPU doesn't accept work until it is set ready. Set it once nvidia-persistenced has
+# initialized the GPU, before the CDI spec is generated and containers start. Without CC mode,
+# `nvidia-smi conf-compute -srs` fails, which is ignored.
+[Unit]
+Description=Set the NVIDIA GPU confidential computing ready state
+ConditionPathExists=/usr/bin/nvidia-smi
+Requires=nvidia-persistenced.service
+After=nvidia-persistenced.service
+Before=nvidia-ctk.service oak-orchestrator.service
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/bin/nvidia-smi conf-compute -srs 1
+ExecStartPost=-/usr/bin/nvidia-smi conf-compute -q
+RemainAfterExit=true
+StandardOutput=journal
+
+[Install]
+WantedBy=multi-user.target

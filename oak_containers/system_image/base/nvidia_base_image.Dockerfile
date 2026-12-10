@@ -82,5 +82,6 @@ RUN apt-get --yes update \
 COPY --from=builder /lib/modules/${LINUX_KERNEL_VERSION}/updates /lib/modules/${LINUX_KERNEL_VERSION}/updates
 RUN depmod ${LINUX_KERNEL_VERSION}
 
-# Generate /etc/cdi/nvidia.json for the orchestrator.
-RUN systemctl enable nvidia-ctk.service
+# Generate /etc/cdi/nvidia.json for the orchestrator, after setting the GPU's
+# confidential computing ready state.
+RUN systemctl enable nvidia-ctk.service nvidia-cc-ready.service

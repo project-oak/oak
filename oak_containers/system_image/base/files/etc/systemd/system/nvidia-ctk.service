@@ -8,9 +8,9 @@
 Description=Generate NVIDIA CDI file for exposing GPUs to the container
 ConditionPathExists=/usr/bin/nvidia-ctk
 ConditionPathExists=!/etc/cdi/nvidia.json
-# The GPU must be initialized first.
+# The GPU must be initialized, and in confidential computing mode set ready, first.
 Wants=nvidia-persistenced.service
-After=nvidia-persistenced.service
+After=nvidia-persistenced.service nvidia-cc-ready.service
 
 [Service]
 Type=oneshot
