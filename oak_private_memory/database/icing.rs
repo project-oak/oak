@@ -619,6 +619,47 @@ impl core::fmt::Display for IndexCorrupted {
 
 impl core::error::Error for IndexCorrupted {}
 
+/// Returned when a search request violates query validation or Icing's query
+/// limits (for example, an oversized query string, excessive filter nesting,
+/// unsupported filter or sort combinations, an invalid page token, or an
+/// `INVALID_ARGUMENT` status from Icing's search engine).
+///
+/// Defined by hand rather than with `thiserror`, which is not among this
+/// module's dependencies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidSearchQuery {
+    pub detail: String,
+}
+
+impl InvalidSearchQuery {
+    fn new(detail: impl Into<String>) -> Self {
+        Self { detail: detail.into() }
+    }
+}
+
+impl core::fmt::Display for InvalidSearchQuery {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(&self.detail)
+    }
+}
+
+impl core::error::Error for InvalidSearchQuery {}
+
+fn invalid_search_query(detail: impl Into<String>) -> anyhow::Error {
+    anyhow::Error::from(InvalidSearchQuery::new(detail))
+}
+
+/// Identifies whether an Icing search was constructed from caller input or
+/// built internally by the server (for example, expired-memory sweeps and
+/// per-memory view lookups). Only `User` queries classify limit/syntax/Icing
+/// `INVALID_ARGUMENT` rejections as [`InvalidSearchQuery`]; internal queries
+/// surface them as untyped errors (`INTERNAL`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum QueryOrigin {
+    User,
+    Internal,
+}
+
 impl IcingMetaDatabase {
     /// Creates a ResultSpecProto projection to retrieve only the blob ids.
     ///
@@ -1237,8 +1278,9 @@ impl IcingMetaDatabase {
         page_size: i32,
         page_token: PageToken,
     ) -> anyhow::Result<(Vec<BlobId>, PageToken)> {
+        self.ensure_healthy()?;
         if page_token == PageToken::Invalid {
-            bail!("Invalid page token provided");
+            return Err(invalid_search_query("Invalid page token provided"));
         }
 
         // An empty tag means "everything", which is expressed as an absent
@@ -1442,6 +1484,7 @@ impl IcingMetaDatabase {
                     Self::create_view_id_projection(LLM_VIEW_SCHEMA_NAME),
                     Self::create_view_id_projection(TEXT_VIEW_SCHEMA_NAME),
                 ],
+                QueryOrigin::Internal,
             )?;
             let page = Self::extract_views_from_search_result(&search_result);
             let page_was_empty = page.is_empty();
@@ -1727,6 +1770,7 @@ impl IcingMetaDatabase {
             None,
             page_token,
             projection,
+            QueryOrigin::Internal,
         )?;
         let ids = Self::extract_memory_ids_from_search_result(search_result.clone());
         if ids.is_empty() { Ok((ids, PageToken::Start)) } else { Ok((ids, next_page_token)) }
@@ -1765,6 +1809,7 @@ impl IcingMetaDatabase {
     /// that can bound what reaches Icing's parser. The maintenance scans that
     /// call `icing_search_engine.search` directly are excluded deliberately:
     /// their queries are built from constants.
+    #[allow(clippy::too_many_arguments)]
     fn execute_search(
         &self,
         search_spec: &icing::SearchSpecProto,
@@ -1773,6 +1818,7 @@ impl IcingMetaDatabase {
         limit: Option<i32>,
         page_token: PageToken,
         result_projection: icing::TypePropertyMask,
+        origin: QueryOrigin,
     ) -> anyhow::Result<(icing::SearchResultProto, PageToken)> {
         self.execute_search_with_projections(
             search_spec,
@@ -1781,9 +1827,11 @@ impl IcingMetaDatabase {
             limit,
             page_token,
             vec![result_projection],
+            origin,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn execute_search_with_projections(
         &self,
         search_spec: &icing::SearchSpecProto,
@@ -1792,9 +1840,10 @@ impl IcingMetaDatabase {
         limit: Option<i32>,
         page_token: PageToken,
         result_projections: Vec<icing::TypePropertyMask>,
+        origin: QueryOrigin,
     ) -> anyhow::Result<(icing::SearchResultProto, PageToken)> {
         self.ensure_healthy()?;
-        ensure_query_within_limit(search_spec)?;
+        ensure_query_within_limit(search_spec, origin)?;
 
         const DEFAULT_PAGE_SIZE: i32 = 10;
         let num_per_page = if page_size > 0 { page_size } else { DEFAULT_PAGE_SIZE };
@@ -1824,11 +1873,24 @@ impl IcingMetaDatabase {
                 self.icing_search_engine.search(search_spec, scoring_spec, &result_spec)?
             }
             PageToken::Token(token) => self.icing_search_engine.get_next_page(token)?,
-            PageToken::Invalid => bail!("invalid page token"),
+            PageToken::Invalid => {
+                if origin == QueryOrigin::User {
+                    return Err(invalid_search_query("invalid page token"));
+                }
+                bail!("invalid page token");
+            }
         };
 
         let code = search_result.status.as_ref().context("execute_search returned no status")?.code;
         self.check_not_corrupted("execute_search", code)?;
+        if origin == QueryOrigin::User
+            && code == Some(icing::status_proto::Code::InvalidArgument.into())
+        {
+            return Err(invalid_search_query(format!(
+                "Icing search rejected invalid query: {:?}",
+                search_result.status
+            )));
+        }
         if code != Some(icing::status_proto::Code::Ok.into()) {
             bail!("Icing search failed for {:?}", search_result.status);
         }
@@ -1850,6 +1912,7 @@ impl IcingMetaDatabase {
         &self,
         request: &SearchMemoriesRequest,
     ) -> anyhow::Result<(SearchResultIds, PageToken)> {
+        self.ensure_healthy()?;
         // Build the Icing search spec from the filter tree.
         let mut search_spec = self.build_search_memories_filter(&request.filter)?;
 
@@ -1865,7 +1928,7 @@ impl IcingMetaDatabase {
         let page_size = request.page_size;
 
         let page_token = PageToken::try_from(request.page_token.clone())
-            .map_err(|e| anyhow::anyhow!("invalid page token: {}", e))?;
+            .map_err(|e| invalid_search_query(format!("invalid page token: {e}")))?;
 
         let projection = Self::create_memory_and_blob_id_projection(SCHEMA_NAME);
 
@@ -1878,6 +1941,7 @@ impl IcingMetaDatabase {
             limit,
             page_token,
             projection,
+            QueryOrigin::User,
         )?;
 
         debug!("search_result: {:?}", search_result);
@@ -1921,9 +1985,14 @@ impl IcingMetaDatabase {
             });
         }
 
-        ensure!(sorts.len() == 1, "Only one sort field is supported for now");
+        if sorts.len() != 1 {
+            return Err(invalid_search_query("Only one sort field is supported for now"));
+        }
         // Use only the first sort field (Icing supports a single ranking).
-        let sort = sorts[0].sort.as_ref().context("SearchMemoriesSort.sort is required")?;
+        let sort = sorts[0]
+            .sort
+            .as_ref()
+            .ok_or_else(|| invalid_search_query("SearchMemoriesSort.sort is required"))?;
         match sort {
             Sort::CreatedTimestampSort(ts) => {
                 if ts.order() == SortOrder::OrderAscending {
@@ -1968,13 +2037,20 @@ impl IcingMetaDatabase {
         if let Some(query) = &search_spec.query
             && query.contains("getEmbeddingParameter")
         {
-            bail!("Sorting and filtering by embedding at the same time currently not implemented");
+            return Err(invalid_search_query(
+                "Sorting and filtering by embedding at the same time currently not implemented",
+            ));
         }
 
-        let embedding = sort.embedding.as_ref().context("EmbeddingSort.embedding is required")?;
+        let embedding = sort
+            .embedding
+            .as_ref()
+            .ok_or_else(|| invalid_search_query("EmbeddingSort.embedding is required"))?;
 
         if sort.order() == SortOrder::OrderAscending {
-            bail!("Ascending embedding order currently not implemented");
+            return Err(invalid_search_query(
+                "Ascending embedding order currently not implemented",
+            ));
         }
 
         let mut query_string = "semanticSearch(getEmbeddingParameter(0))".to_string();
@@ -2046,20 +2122,23 @@ impl IcingMetaDatabase {
         if let Some(query) = &search_spec.query
             && query.contains("getEmbeddingParameter")
         {
-            bail!(
-                "Sorting by text view and filtering by embedding at the same time currently not implemented"
-            );
+            return Err(invalid_search_query(
+                "Sorting by text view and filtering by embedding at the same time currently not implemented",
+            ));
         }
 
-        ensure!(!sort.keywords.is_empty(), "TextViewSort.keywords must not be empty");
+        if sort.keywords.is_empty() {
+            return Err(invalid_search_query("TextViewSort.keywords must not be empty"));
+        }
         let mut keywords = Vec::with_capacity(sort.keywords.len());
         for kw in &sort.keywords {
-            ensure!(
-                !kw.is_empty()
-                    && (kw.chars().all(|c| c.is_alphabetic())
-                        || kw.chars().all(|c| c.is_numeric())),
-                "Each keyword in TextViewSort.keywords must be a single non-empty alphabetic or numeric token",
-            );
+            if kw.is_empty()
+                || !(kw.chars().all(|c| c.is_alphabetic()) || kw.chars().all(|c| c.is_numeric()))
+            {
+                return Err(invalid_search_query(
+                    "Each keyword in TextViewSort.keywords must be a single non-empty alphabetic or numeric token",
+                ));
+            }
             let normalized = kw.to_lowercase();
             if !keywords.contains(&normalized) {
                 keywords.push(normalized);
@@ -2200,10 +2279,11 @@ impl IcingMetaDatabase {
         depth: usize,
     ) -> anyhow::Result<icing::SearchSpecProto> {
         use search_memories_filter::Value;
-        ensure!(
-            depth <= MAX_FILTER_DEPTH,
-            "filter nesting exceeds the maximum depth of {MAX_FILTER_DEPTH}"
-        );
+        if depth > MAX_FILTER_DEPTH {
+            return Err(invalid_search_query(format!(
+                "filter nesting exceeds the maximum depth of {MAX_FILTER_DEPTH}"
+            )));
+        }
         let value = match filter.as_ref().and_then(|f| f.value.as_ref()) {
             // No filter provided, default to selecting everything.
             Some(v) => v,
@@ -2235,7 +2315,10 @@ impl IcingMetaDatabase {
             Value::NotOperator(inner) => {
                 let mut child = self
                     .build_search_memories_filter_at_depth(&Some((**inner).clone()), depth + 1)?;
-                let child_query = child.query.take().context("child filter produced no query")?;
+                let child_query = child
+                    .query
+                    .take()
+                    .ok_or_else(|| invalid_search_query("child filter produced no query"))?;
                 child.query = Some(format!("NOT ({child_query})"));
                 Ok(child)
             }
@@ -2252,7 +2335,9 @@ impl IcingMetaDatabase {
         operator: &str,
         depth: usize,
     ) -> anyhow::Result<icing::SearchSpecProto> {
-        ensure!(!filters.is_empty(), "composite filter must have at least one child");
+        if filters.is_empty() {
+            return Err(invalid_search_query("composite filter must have at least one child"));
+        }
         let mut sub_queries = Vec::new();
         let mut embedding_filter_count = 0;
         let mut merged_features: Vec<String> = Vec::new();
@@ -2264,10 +2349,11 @@ impl IcingMetaDatabase {
             if let Some(q) = child.query {
                 if q.contains("getEmbeddingParameter") {
                     embedding_filter_count += 1;
-                    ensure!(
-                        embedding_filter_count <= 1,
-                        "Multiple embedding filters not currently implemented"
-                    );
+                    if embedding_filter_count > 1 {
+                        return Err(invalid_search_query(
+                            "Multiple embedding filters not currently implemented",
+                        ));
+                    }
                 }
                 sub_queries.push(q);
             }
@@ -2329,8 +2415,10 @@ impl IcingMetaDatabase {
         &self,
         filter: &EmbeddingFilter,
     ) -> anyhow::Result<icing::SearchSpecProto> {
-        let embedding: &Embedding =
-            filter.embedding.as_ref().context("EmbeddingFilter.embedding is required")?;
+        let embedding: &Embedding = filter
+            .embedding
+            .as_ref()
+            .ok_or_else(|| invalid_search_query("EmbeddingFilter.embedding is required"))?;
         let minimum_score: f32 = filter.minimum_score;
         let view_type: &str = &filter.view_type;
 
@@ -2369,7 +2457,10 @@ impl IcingMetaDatabase {
         field_name: &str,
         filter: &TimeFilter,
     ) -> anyhow::Result<icing::SearchSpecProto> {
-        let timestamp = filter.value.as_ref().context("TimeFilter.value is required")?;
+        let timestamp = filter
+            .value
+            .as_ref()
+            .ok_or_else(|| invalid_search_query("TimeFilter.value is required"))?;
         let value = timestamp_to_i64(timestamp);
         let op = match filter.comparison() {
             ComparisonType::Unspecified | ComparisonType::Eq => "==",
@@ -2831,25 +2922,31 @@ impl IcingMetaDatabase {
 /// Checks the nested join query as well as the top-level one: the embedding
 /// sort path builds a separate query inside `join_spec`, and Icing parses that
 /// independently, so bounding only the outer query would leave a gap.
-fn ensure_query_within_limit(spec: &icing::SearchSpecProto) -> anyhow::Result<()> {
-    fn check(query: Option<&String>) -> anyhow::Result<()> {
-        if let Some(query) = query {
-            ensure!(
-                query.len() <= MAX_QUERY_LEN,
-                "query is {} bytes, exceeding the maximum of {MAX_QUERY_LEN}",
-                query.len()
-            );
+fn ensure_query_within_limit(
+    spec: &icing::SearchSpecProto,
+    origin: QueryOrigin,
+) -> anyhow::Result<()> {
+    fn check(query: Option<&String>, origin: QueryOrigin) -> anyhow::Result<()> {
+        if let Some(query) = query
+            && query.len() > MAX_QUERY_LEN
+        {
+            let msg =
+                format!("query is {} bytes, exceeding the maximum of {MAX_QUERY_LEN}", query.len());
+            if origin == QueryOrigin::User {
+                return Err(invalid_search_query(msg));
+            }
+            bail!("{msg}");
         }
         Ok(())
     }
 
-    check(spec.query.as_ref())?;
+    check(spec.query.as_ref(), origin)?;
     let nested = spec
         .join_spec
         .as_ref()
         .and_then(|join| join.nested_spec.as_ref())
         .and_then(|nested| nested.search_spec.as_ref());
-    check(nested.and_then(|nested| nested.query.as_ref()))
+    check(nested.and_then(|nested| nested.query.as_ref()), origin)
 }
 
 /// Escapes a value for use inside a quoted Icing query string.
@@ -4215,7 +4312,8 @@ mod tests {
         };
 
         expect_that!(search(MAX_FILTER_DEPTH - 1).is_ok(), eq(true));
-        expect_that!(search(MAX_FILTER_DEPTH + 1).is_err(), eq(true));
+        let err = search(MAX_FILTER_DEPTH + 1).unwrap_err();
+        expect_that!(err.is::<InvalidSearchQuery>(), eq(true));
         Ok(())
     }
 
@@ -4233,7 +4331,99 @@ mod tests {
             }),
             ..Default::default()
         };
-        expect_that!(db.search_memories(&request).is_err(), eq(true));
+        let err = db.search_memories(&request).unwrap_err();
+        expect_that!(err.is::<InvalidSearchQuery>(), eq(true));
+        Ok(())
+    }
+
+    /// Queries below `MAX_QUERY_LEN` can still breach Icing's own query-length
+    /// or token limits (for example, a large unchunked `or_operator` filter
+    /// exceeding Icing's ~23 KB / 2,048-token cap). Icing's `INVALID_ARGUMENT`
+    /// status must surface as `InvalidSearchQuery` rather than an untyped
+    /// internal failure.
+    #[gtest]
+    fn icing_search_memories_maps_icing_invalid_argument_to_invalid_search_query()
+    -> anyhow::Result<()> {
+        let db = IcingMetaDatabase::new(test_config())?;
+        let filters = (0..700)
+            .map(|i| SearchMemoriesFilter {
+                value: Some(search_memories_filter::Value::NameFilter(StringFilter {
+                    value: format!("dc.msg_{i:04}"),
+                })),
+            })
+            .collect();
+        let request = SearchMemoriesRequest {
+            filter: Some(SearchMemoriesFilter {
+                value: Some(search_memories_filter::Value::OrOperator(SearchMemoriesFilters {
+                    filters,
+                })),
+            }),
+            ..Default::default()
+        };
+        let err = db.search_memories(&request).unwrap_err();
+        assert!(err.is::<InvalidSearchQuery>(), "expected InvalidSearchQuery, got: {err:?}");
+        assert!(
+            err.to_string().contains("Icing search rejected invalid query"),
+            "expected Icing rejection path, got: {err:?}"
+        );
+        Ok(())
+    }
+
+    #[gtest]
+    fn icing_search_memories_validation_errors_are_invalid_search_query() -> anyhow::Result<()> {
+        let db = IcingMetaDatabase::new(test_config())?;
+        let cases = [
+            // Invalid page token.
+            SearchMemoriesRequest { page_token: "not-a-number".into(), ..Default::default() },
+            // Empty composite filter.
+            SearchMemoriesRequest {
+                filter: Some(SearchMemoriesFilter {
+                    value: Some(search_memories_filter::Value::OrOperator(SearchMemoriesFilters {
+                        filters: vec![],
+                    })),
+                }),
+                ..Default::default()
+            },
+            // Missing time filter value.
+            SearchMemoriesRequest {
+                filter: Some(SearchMemoriesFilter {
+                    value: Some(search_memories_filter::Value::CreatedTimestampFilter(
+                        TimeFilter::default(),
+                    )),
+                }),
+                ..Default::default()
+            },
+            // Missing embedding filter value.
+            SearchMemoriesRequest {
+                filter: Some(SearchMemoriesFilter {
+                    value: Some(search_memories_filter::Value::EmbeddingFilter(
+                        EmbeddingFilter::default(),
+                    )),
+                }),
+                ..Default::default()
+            },
+            // Multiple sort fields.
+            SearchMemoriesRequest {
+                sort: vec![SearchMemoriesSort::default(), SearchMemoriesSort::default()],
+                ..Default::default()
+            },
+            // Empty TextViewSort keywords.
+            SearchMemoriesRequest {
+                sort: vec![SearchMemoriesSort {
+                    sort: Some(search_memories_sort::Sort::TextViewSort(
+                        sealed_memory_rust_proto::oak::private_memory::TextViewSort::default(),
+                    )),
+                }],
+                ..Default::default()
+            },
+        ];
+        for request in &cases {
+            let err = db.search_memories(request).unwrap_err();
+            assert!(
+                err.is::<InvalidSearchQuery>(),
+                "expected InvalidSearchQuery for {request:?}, got: {err:?}"
+            );
+        }
         Ok(())
     }
 

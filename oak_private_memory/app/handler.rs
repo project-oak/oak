@@ -31,7 +31,7 @@ use oak_private_memory_database::{
     encryption::decrypt_database,
     icing::{
         ConflictPolicy, DuplicateMemoryName, IcingDatabaseConfig, IcingMetaDatabase,
-        IndexCorrupted, PageToken, WriteConflict,
+        IndexCorrupted, InvalidSearchQuery, PageToken, WriteConflict,
     },
 };
 use prost::Message;
@@ -628,8 +628,8 @@ impl SealedMemorySessionHandler {
     /// `Internal` invites clients to retry forever, so it is surfaced as
     /// `FailedPrecondition` with the conflicting ids in the message. The caller
     /// can delete all but one of them — `SearchMemories` with a name filter
-    /// returns the same set with full contents. Everything else stays
-    /// `Internal`.
+    /// returns the same set with full contents. Everything else delegates to
+    /// [`map_db_error`].
     fn name_lookup_status(err: anyhow::Error, context: &str) -> tonic::Status {
         match err.downcast_ref::<DuplicateMemoryName>() {
             Some(duplicate) => tonic::Status::failed_precondition(duplicate.to_string()),
@@ -1081,6 +1081,10 @@ impl SealedMemorySessionHandler {
 fn map_db_error(err: anyhow::Error, context: &str) -> tonic::Status {
     if let Some(corrupted) = err.chain().find_map(|cause| cause.downcast_ref::<IndexCorrupted>()) {
         return tonic::Status::data_loss(format!("{context}: {corrupted}"));
+    }
+    if let Some(invalid) = err.chain().find_map(|cause| cause.downcast_ref::<InvalidSearchQuery>())
+    {
+        return tonic::Status::invalid_argument(format!("{context}: {invalid}"));
     }
     tonic::Status::internal(format!("{context}: {err:?}"))
 }
@@ -3997,5 +4001,85 @@ mod tests {
         let (reader, _reader_rx) = connect_handler(db_addr);
         reader.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
         assert_eq!(tags_of(&reader, &kept_id).await, Some(vec!["kept".to_string()]));
+    }
+
+    #[test]
+    fn map_db_error_classifies_corrupted_invalid_query_and_internal() {
+        let corrupted =
+            anyhow::Error::from(IndexCorrupted { detail: "corrupt".into() }).context("searching");
+        assert_eq!(map_db_error(corrupted, "searching memories").code(), tonic::Code::DataLoss);
+
+        let invalid = anyhow::Error::from(InvalidSearchQuery { detail: "bad query".into() })
+            .context("searching");
+        let status = map_db_error(invalid, "searching memories");
+        assert_eq!(status.code(), tonic::Code::InvalidArgument);
+        assert!(status.message().contains("bad query"));
+
+        let other = anyhow::anyhow!("blobstore read timed out");
+        assert_eq!(map_db_error(other, "searching memories").code(), tonic::Code::Internal);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn search_memories_returns_invalid_argument_for_oversized_or_query() {
+        let db_addr = start_test_db().await;
+        let pm_uid = "search_invalid_arg_user";
+        let harness = test_metrics();
+        let (handler, _persistence_rx) =
+            connect_handler_with_metrics(db_addr, harness.metrics.clone());
+        handler.user_registration_handler(registration_request(pm_uid)).await.unwrap();
+        handler.key_sync_handler(key_sync_request(pm_uid, None)).await.unwrap();
+        let before = harness.collect();
+
+        let filters = (0..700)
+            .map(|i| SearchMemoriesFilter {
+                value: Some(search_memories_filter::Value::NameFilter(StringFilter {
+                    value: format!("dc.msg_{i:04}"),
+                })),
+            })
+            .collect();
+        let encoded = SealedMemoryRequest {
+            request_id: 1,
+            request: Some(sealed_memory_request::Request::SearchMemoriesRequest(
+                SearchMemoriesRequest {
+                    filter: Some(SearchMemoriesFilter {
+                        value: Some(search_memories_filter::Value::OrOperator(
+                            SearchMemoriesFilters { filters },
+                        )),
+                    }),
+                    ..Default::default()
+                },
+            )),
+        }
+        .encode_to_vec();
+
+        let resp_bytes = handler.handle(&encoded).await.expect("in-band error response");
+        let resp = SealedMemoryResponse::decode(resp_bytes.as_slice()).unwrap();
+        match resp.response {
+            Some(sealed_memory_response::Response::Error(status)) => {
+                assert_eq!(status.code, tonic::Code::InvalidArgument as i32);
+            }
+            other => panic!("expected InvalidArgument error response, got: {other:?}"),
+        }
+
+        let failures = harness.collect().counter_increments(&before, "rpc_failure_count");
+        assert_eq!(failures.len(), 2, "{failures:?}");
+        assert_eq!(
+            failures.get(&vec![
+                ("request_type".to_string(), "SearchMemoriesRequest".to_string()),
+                ("status_code".to_string(), "INVALID_ARGUMENT".to_string()),
+            ]),
+            Some(&1),
+            "{failures:?}"
+        );
+        assert_eq!(
+            failures.get(&vec![
+                ("request_type".to_string(), "total".to_string()),
+                ("status_code".to_string(), "INVALID_ARGUMENT".to_string()),
+            ]),
+            Some(&1),
+            "{failures:?}"
+        );
+        // Client query error must not terminate the session.
+        assert!(handler.session_context().await.is_some());
     }
 }
