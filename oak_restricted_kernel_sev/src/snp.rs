@@ -72,7 +72,7 @@ pub fn get_snp_page_addresses<T: Translator>(info: &BootParams, mapper: &T) -> S
         if type_ == SetupDataType::CCBlob {
             break;
         }
-        setup_data_ptr = fix_identity_mapped_pointer(setup_data.next, mapper);
+        setup_data_ptr = fix_identity_mapped_pointer(setup_data.next(), mapper);
     }
 
     if setup_data_ptr.is_null() {

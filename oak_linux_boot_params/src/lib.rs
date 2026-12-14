@@ -29,7 +29,7 @@ pub use kernel_info::{
     KernelInfoChunkIter, KernelInfoHeader,
 };
 use strum::{Display, FromRepr};
-use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, TryFromBytes};
+use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, TryFromBytes, Unaligned};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Display, FromRepr)]
 #[repr(u32)]
@@ -104,7 +104,19 @@ bitflags! {
     }
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Display, FromRepr)]
+#[derive(
+    Copy,
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Display,
+    FromRepr,
+    Immutable,
+    IntoBytes,
+    KnownLayout,
+    TryFromBytes,
+)]
 #[repr(u32)]
 pub enum SetupDataType {
     None = 0,
@@ -125,9 +137,10 @@ pub enum SetupDataType {
 }
 
 #[repr(C, packed)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Immutable, IntoBytes, KnownLayout, TryFromBytes, Unaligned)]
 pub struct SetupData {
-    pub next: *const SetupData,
+    /// Physical address of the next `SetupData` node (`0` terminates the list).
+    pub next: u64,
     pub type_: SetupDataType,
     pub len: u32,
     // We omit the data field here, as it can't be represented in safe Rust.
@@ -187,6 +200,13 @@ impl UnacceptedMemoryTableHeader {
     }
 }
 
+impl SetupData {
+    /// Returns the raw pointer encoded in [`Self::next`].
+    pub const fn next(&self) -> *const SetupData {
+        self.next as *const SetupData
+    }
+}
+
 #[repr(C, packed)]
 #[derive(Clone, Copy, Debug)]
 pub struct CCSetupData {
@@ -198,7 +218,7 @@ impl CCSetupData {
     pub fn new(cc_blob: *const CCBlobSevInfo) -> Self {
         Self {
             header: SetupData {
-                next: core::ptr::null(),
+                next: 0,
                 type_: SetupDataType::CCBlob,
                 len: (size_of::<CCSetupData>() - size_of::<SetupData>()) as u32,
             },
@@ -942,7 +962,6 @@ mod tests {
         let info = hdr.kernel_info(&image).expect("valid KernelInfo");
         expect_that!(info.setup_type_max(), eq(0x8000_0009));
     }
-
     #[gtest]
     fn unaccepted_memory_table_header_round_trips_and_rejects_bad_version() {
         let header = UnacceptedMemoryTableHeader::new(0x1_0000_0000, 3840);
@@ -956,5 +975,24 @@ mod tests {
         bad_bytes.copy_from_slice(bytes);
         bad_bytes[..4].copy_from_slice(&2u32.to_le_bytes());
         expect_that!(UnacceptedMemoryTableHeader::try_read_from_bytes(&bad_bytes), err(anything()));
+    }
+
+    #[gtest]
+    fn setup_data_round_trips_and_rejects_bad_type() {
+        let setup_data = SetupData { next: 0x1234_5678, type_: SetupDataType::CCBlob, len: 4 };
+        let bytes = setup_data.as_bytes();
+        let parsed = SetupData::try_read_from_bytes(bytes).expect("valid SetupData");
+        let parsed_next = parsed.next;
+        let parsed_type = parsed.type_;
+        let parsed_len = parsed.len;
+        expect_that!(parsed_next, eq(0x1234_5678));
+        expect_that!(parsed_type, eq(SetupDataType::CCBlob));
+        expect_that!(parsed_len, eq(4));
+        expect_that!(parsed.next(), eq(0x1234_5678 as *const SetupData));
+
+        let mut bad_bytes = [0u8; size_of::<SetupData>()];
+        bad_bytes.copy_from_slice(bytes);
+        bad_bytes[8..12].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+        expect_that!(SetupData::try_read_from_bytes(&bad_bytes), err(anything()));
     }
 }

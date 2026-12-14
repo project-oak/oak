@@ -543,7 +543,7 @@ impl ZeroPage {
     /// value in the list to the `next` field in its header.
     pub fn add_setup_data(&mut self, setup_data: &'static mut oak_linux_boot_params::CCSetupData) {
         // Put our header as the first element in the linked list.
-        setup_data.header.next = self.inner.hdr.setup_data();
+        setup_data.header.next = self.inner.hdr.setup_data;
         self.inner.hdr.setup_data =
             &setup_data.header as *const oak_linux_boot_params::SetupData as u64;
     }
