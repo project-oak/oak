@@ -78,6 +78,9 @@ bitflags! {
     }
 
     /// Extended Boot protocol option flags.
+    ///
+    /// See <https://docs.kernel.org/arch/x86/boot.html#the-real-mode-kernel-header>.
+    #[derive(Copy, Clone, Debug, PartialEq, Eq)]
     pub struct XLoadFlags: u16 {
         /// This kernel has the legacy 64-bit entry point at `0x200`.
         const XLF_KERNEL_64 = 1 << 0;
@@ -89,6 +92,12 @@ bitflags! {
         const XLF_EFI_HANDOVER_64 = 1 << 3;
         /// The kernel supports kexec EFI boot with EFI runtime support.
         const XLF_EFI_KEXEC = 1 << 4;
+        /// The kernel supports 5-level paging.
+        const XLF_5LEVEL = 1 << 5;
+        /// 5-level paging is enabled by default.
+        const XLF_5LEVEL_ENABLED = 1 << 6;
+        /// The kernel supports AMD memory encryption.
+        const XLF_MEM_ENCRYPTION = 1 << 7;
     }
 }
 
