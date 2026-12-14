@@ -21,7 +21,9 @@ use core::{
 };
 
 use oak_hal::{MAX_PHYS_ADDR, MAX_PHYS_ADDR_BITS};
-use oak_linux_boot_params::{BootE820Entry, BootParams, E820EntryType, KernelInfo, XLoadFlags};
+use oak_linux_boot_params::{
+    BootE820Entry, BootParams, E820EntryType, KernelInfo, SetupDataNode, XLoadFlags,
+};
 use x86_64::{
     PhysAddr,
     structures::paging::{PageSize, PhysFrame, Size4KiB, frame::PhysFrameRange},
@@ -536,16 +538,16 @@ impl ZeroPage {
         self.inner.hdr.cmdline_size = cmdline.as_bytes().len() as u32;
     }
 
-    /// Adds a header to the list of setup headers.
+    /// Prepends a `setup_data` node to the linked list in `hdr.setup_data`.
     ///
     /// `setup_data` needs to be mutable because underneath the covers it's a
     /// C-style linked list, and we need to assign the pointer to the next
     /// value in the list to the `next` field in its header.
-    pub fn add_setup_data(&mut self, setup_data: &'static mut oak_linux_boot_params::CCSetupData) {
+    pub fn add_setup_data<T: SetupDataNode + ?Sized>(&mut self, setup_data: &'static mut T) {
         // Put our header as the first element in the linked list.
-        setup_data.header.next = self.inner.hdr.setup_data;
-        self.inner.hdr.setup_data =
-            &setup_data.header as *const oak_linux_boot_params::SetupData as u64;
+        let header = setup_data.setup_data_header_mut();
+        header.next = self.inner.hdr.setup_data;
+        self.inner.hdr.setup_data = core::ptr::from_ref(header) as u64;
     }
 
     /// Sets the address and size of the initial RAM disk.
@@ -1259,7 +1261,6 @@ mod tests {
         old_page.fill_hdr_from_setup_data(&mut buf);
         expect_that!(old_page.kernel_info(&kernel_image), eq(None));
     }
-
     #[googletest::test]
     fn xloadflags_preserves_known_bits_and_truncates_unknown_bits() {
         use googletest::prelude::*;
@@ -1269,5 +1270,33 @@ mod tests {
         zero_page.inner.hdr.xloadflags = expected.bits() | (1 << 15);
 
         expect_that!(zero_page.xloadflags().bits(), eq(expected.bits()));
+    }
+
+    #[gtest]
+    fn add_setup_data_prepends_nodes_to_linked_list() {
+        use oak_linux_boot_params::CCSetupData;
+
+        let first = Box::into_raw(Box::new(CCSetupData::new(core::ptr::null())));
+        let second = Box::into_raw(Box::new(CCSetupData::new(core::ptr::null())));
+
+        // Safety: `first` and `second` are unique heap allocations that remain
+        // live until `zero_page` goes out of scope below.
+        unsafe {
+            {
+                let mut zero_page = ZeroPage::new();
+                zero_page.add_setup_data(&mut *first);
+                zero_page.add_setup_data(&mut *second);
+
+                let first_hdr = core::ptr::from_ref((*first).setup_data_header());
+                let second_hdr = core::ptr::from_ref((*second).setup_data_header());
+                expect_that!(zero_page.inner.hdr.setup_data(), eq(second_hdr));
+                let second_next = (*second).setup_data_header().next();
+                let first_next = (*first).setup_data_header().next();
+                expect_that!(second_next, eq(first_hdr));
+                expect_that!(first_next, eq(core::ptr::null()));
+            }
+            drop(Box::from_raw(second));
+            drop(Box::from_raw(first));
+        }
     }
 }
