@@ -26,6 +26,8 @@ mod x509;
 mod parsing_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod trust_anchor_tests;
 
 use alloc::{
     format,
@@ -34,6 +36,7 @@ use alloc::{
 };
 
 use anyhow::Context;
+use const_oid::db::rfc5912::{ID_EC_PUBLIC_KEY, RSA_ENCRYPTION};
 use intoto::statement::{DefaultStatement, parse_statement};
 use oak_digest::{Sha256, raw_digest_from_contents, raw_to_hex_digest};
 use oak_proto_rust::{
@@ -43,12 +46,16 @@ use oak_proto_rust::{
         verification_material::VerificationMaterial,
     },
     oak::attestation::v1::{
-        Claim, Endorsement, KeyType, PesEndorsementReferenceValue, TsaReferenceValue, VerifyingKey,
-        VerifyingKeySet, tsa_reference_value,
+        CertificateTrustAnchorSet, Claim, Endorsement, KeyType, PesEndorsementReferenceValue,
+        TsaReferenceValue, VerifyingKey, VerifyingKeySet,
+        certificate_trust_anchor::SigningLeafConstraints, tsa_reference_value,
     },
 };
 use oak_time::Instant;
-use x509_cert::der::{Decode, Encode};
+use x509_cert::{
+    der::{Decode, Encode},
+    ext::pkix::{KeyUsages, SubjectAltName, name::GeneralName},
+};
 
 /// Claim type URI for PES publisher identity claim.
 ///
@@ -106,6 +113,55 @@ fn extract_tsa_root_certs(tsa_ref_value: Option<&TsaReferenceValue>) -> anyhow::
     }
 }
 
+/// One independently trusted way to verify a PES signature, parsed from a PES
+/// reference value.
+#[allow(clippy::large_enum_variant)]
+enum PesSignatureVerifier<'a> {
+    /// An entry of `trust_anchor_set`: the PES certificate must be `cert`
+    /// itself or be issued directly by it, and satisfy `leaf_constraints`.
+    TrustAnchor { cert: x509_cert::Certificate, leaf_constraints: &'a SigningLeafConstraints },
+    /// The legacy `key_set`: the PES public key must be one of its keys.
+    KeySet(&'a VerifyingKeySet),
+}
+
+/// Parses and validates the PES signature verifiers of a PES reference value
+/// upfront: each anchor of `trust_anchor_set` first, then `key_set`. A PES
+/// signature is accepted if it verifies with any one of them, so there must be
+/// at least one.
+fn parse_pes_signature_verifiers<'a>(
+    key_set: Option<&'a VerifyingKeySet>,
+    trust_anchor_set: Option<&'a CertificateTrustAnchorSet>,
+) -> anyhow::Result<Vec<PesSignatureVerifier<'a>>> {
+    let mut verifiers = Vec::new();
+    if let Some(trust_anchor_set) = trust_anchor_set {
+        anyhow::ensure!(
+            !trust_anchor_set.trust_anchors.is_empty(),
+            "trust_anchor_set.trust_anchors must not be empty"
+        );
+        for (idx, anchor) in trust_anchor_set.trust_anchors.iter().enumerate() {
+            let cert = x509_cert::Certificate::from_der(&anchor.trusted_certificate_der)
+                .map_err(x509::X509Error::from)
+                .with_context(|| format!("parsing trust_anchors[{idx}]"))?;
+            let leaf_constraints = anchor.signing_leaf_constraints.as_ref().with_context(|| {
+                format!("trust_anchors[{idx}]: signing_leaf_constraints must be set")
+            })?;
+            if let SigningLeafConstraints::AllowedSpiffeIds(allowed) = leaf_constraints {
+                anyhow::ensure!(
+                    !allowed.value.is_empty(),
+                    "trust_anchors[{idx}]: allowed_spiffe_ids must not be empty"
+                );
+            }
+            verifiers.push(PesSignatureVerifier::TrustAnchor { cert, leaf_constraints });
+        }
+    }
+    verifiers.extend(key_set.map(PesSignatureVerifier::KeySet));
+    anyhow::ensure!(
+        !verifiers.is_empty(),
+        "missing PES verification configuration: expected key_set or trust_anchor_set"
+    );
+    Ok(verifiers)
+}
+
 /// Verifies a PES confirmation (serialized `PublicEndorsement`) against a PES
 /// public key set and an optional Time-Stamp Authority (TSA) reference value.
 ///
@@ -147,6 +203,25 @@ pub fn verify_pes_confirmation(
     expected_endorsement_bytes: &[u8],
     trusted_endorser_key: Option<&VerifyingKey>,
     tsa_ref_value: Option<&TsaReferenceValue>,
+) -> anyhow::Result<()> {
+    verify_pes_confirmation_with_verifiers(
+        pes_confirmation_bytes,
+        &[PesSignatureVerifier::KeySet(pes_key_set)],
+        expected_endorsement_bytes,
+        trusted_endorser_key,
+        tsa_ref_value,
+        Instant::UNIX_EPOCH,
+    )
+}
+
+/// Verifies a PES confirmation with already parsed `verifiers`.
+fn verify_pes_confirmation_with_verifiers(
+    pes_confirmation_bytes: &[u8],
+    verifiers: &[PesSignatureVerifier<'_>],
+    expected_endorsement_bytes: &[u8],
+    trusted_endorser_key: Option<&VerifyingKey>,
+    tsa_ref_value: Option<&TsaReferenceValue>,
+    current_time: Instant,
 ) -> anyhow::Result<()> {
     let tsa_roots = extract_tsa_root_certs(tsa_ref_value)?;
 
@@ -198,9 +273,9 @@ pub fn verify_pes_confirmation(
     );
 
     // During PES key rotation, PES dual-signs confirmations with both the old
-    // and new keys. Once an older key is retired from `pes_key_set`,
-    // verification must still succeed as long as at least one signature matches
-    // a trusted key in `pes_key_set` (see b/556647889).
+    // and new keys. Once an older key or trust anchor is retired, verification
+    // must still succeed as long as at least one signature verifies (see
+    // b/556647889).
     anyhow::ensure!(
         !public_endorsement.endorsement_signatures.is_empty(),
         "no endorsement signatures found"
@@ -209,7 +284,13 @@ pub fn verify_pes_confirmation(
     let mut errors = Vec::new();
     let mut verified = false;
     for (idx, pes_signature) in public_endorsement.endorsement_signatures.iter().enumerate() {
-        match verify_single_pes_signature(pes_signature, pes_key_set, &pae_bytes, &tsa_roots) {
+        match verify_single_pes_signature(
+            pes_signature,
+            verifiers,
+            &pae_bytes,
+            &tsa_roots,
+            current_time,
+        ) {
             Ok(()) => {
                 verified = true;
                 break;
@@ -254,7 +335,45 @@ fn join_indexed_errors(
     last_err.context(format!("{action} ({total} tried): {}", details.join("; ")))
 }
 
+/// Verifies one PES signature with each verifier in turn, succeeding on the
+/// first one that accepts it.
 fn verify_single_pes_signature(
+    pes_signature: &PesSignature,
+    verifiers: &[PesSignatureVerifier<'_>],
+    pae_bytes: &[u8],
+    tsa_roots: &TsaRoots,
+    current_time: Instant,
+) -> anyhow::Result<()> {
+    let mut errors = Vec::new();
+    for (idx, verifier) in verifiers.iter().enumerate() {
+        let result = match verifier {
+            PesSignatureVerifier::TrustAnchor { cert, leaf_constraints } => {
+                verify_with_trust_anchor(
+                    pes_signature,
+                    pae_bytes,
+                    cert,
+                    leaf_constraints,
+                    tsa_roots,
+                    current_time,
+                )
+            }
+            PesSignatureVerifier::KeySet(key_set) => {
+                verify_with_key_set(pes_signature, key_set, pae_bytes, tsa_roots)
+            }
+        };
+        match result {
+            Ok(()) => return Ok(()),
+            Err(err) => errors.push((idx, err)),
+        }
+    }
+    // With a single verifier, report its error as is.
+    if errors.len() == 1 {
+        return Err(errors.remove(0).1);
+    }
+    Err(join_indexed_errors("verifying PES signature", "verifier", errors))
+}
+
+fn verify_with_key_set(
     pes_signature: &PesSignature,
     pes_key_set: &VerifyingKeySet,
     pae_bytes: &[u8],
@@ -347,18 +466,106 @@ fn verify_single_pes_signature(
     Ok(())
 }
 
+/// Verifies a PES signature against a single trust anchor: the PES leaf
+/// certificate must satisfy `leaf_constraints`, be `anchor` itself or be
+/// issued directly by it (no intermediate certificates), be valid (along with
+/// `anchor`) at `current_time`, and hold the key that signed `pae_bytes`.
+fn verify_with_trust_anchor(
+    pes_signature: &PesSignature,
+    pae_bytes: &[u8],
+    anchor: &x509_cert::Certificate,
+    leaf_constraints: &SigningLeafConstraints,
+    tsa_roots: &TsaRoots,
+    current_time: Instant,
+) -> anyhow::Result<()> {
+    let Some(VerificationMaterial::X509Certificate(pes_cert)) = pes_signature
+        .verification_material
+        .as_ref()
+        .and_then(|vm| vm.verification_material.as_ref())
+    else {
+        anyhow::bail!(
+            "trust_anchor_set verification requires X.509 certificate verification material"
+        );
+    };
+    let leaf = &x509_cert::Certificate::from_der(&pes_cert.der_bytes)
+        .map_err(x509::X509Error::from)
+        .context("parsing PES X.509 cert")?;
+
+    match leaf_constraints {
+        SigningLeafConstraints::Skip(_) => {}
+        SigningLeafConstraints::AllowedSpiffeIds(allowed) => {
+            let uri = single_uri_san(leaf);
+            anyhow::ensure!(
+                uri.as_ref().is_some_and(|uri| allowed.value.contains(uri)),
+                "PES leaf URI SAN {uri:?} is not in allowed_spiffe_ids"
+            );
+        }
+    }
+
+    let verify_chain = |validation_time| {
+        x509::verify_certificate_chain(
+            leaf,
+            &[],
+            core::slice::from_ref(anchor),
+            validation_time,
+            KeyUsages::DigitalSignature.into(),
+            None,
+        )
+        .context("verifying PES certificate chain")
+    };
+    match tsa_roots {
+        TsaRoots::Disabled => verify_chain(current_time)?,
+        TsaRoots::Roots(_) => {
+            // TODO: b/588341504 - Validate certificate chains at verified RFC
+            // 3161 TimeStampToken genTime in follow-up CL.
+            anyhow::bail!("TSA timestamp verification with trust_anchor_set is not yet supported");
+        }
+    }
+
+    let spki = &leaf.tbs_certificate.subject_public_key_info;
+    let sig_alg = match spki.algorithm.oid {
+        RSA_ENCRYPTION => x509::SignatureAlgorithm::RsaPkcs1v15(x509::DigestAlgorithm::Sha256),
+        ID_EC_PUBLIC_KEY => x509::SignatureAlgorithm::Ecdsa(x509::DigestAlgorithm::Sha256),
+        oid => {
+            return Err(x509::X509Error::UnsupportedSignatureAlgorithm(oid))
+                .context("resolving PES leaf signature algorithm");
+        }
+    };
+    x509::verify_spki_signature(spki, sig_alg, pae_bytes, &pes_signature.signature)
+        .context("verifying PES PAE signature")
+}
+
+/// Returns the URI in `leaf`'s `SubjectAltName` extension if it holds exactly
+/// one URI, as SPIFFE X.509-SVID §2
+/// (<https://github.com/spiffe/spiffe/blob/main/standards/X509-SVID.md#2-spiffe-id>)
+/// requires, and `None` otherwise.
+fn single_uri_san(leaf: &x509_cert::Certificate) -> Option<String> {
+    let (_critical, san) = leaf.tbs_certificate.get::<SubjectAltName>().ok().flatten()?;
+    let mut uris = san.0.iter().filter_map(|gn| match gn {
+        GeneralName::UniformResourceIdentifier(uri) => Some(uri.as_str()),
+        _ => None,
+    });
+    let uri = uris.next()?;
+    uris.next().is_none().then(|| uri.to_string())
+}
+
 /// Verifies a PES signed endorsement against a reference value.
 ///
-/// Validates the PES confirmation signature, optional RFC 3161 TSA timestamp
-/// tokens, publisher ID, required claims, validity period, and subject digest.
+/// Validates the PES confirmation signature against `trust_anchor_set` (the PES
+/// certificate must be a trust anchor or be issued directly by one, be valid at
+/// `current_time`, and satisfy its `signing_leaf_constraints`; fails closed if
+/// `tsa` selects `TimeStampToken`), `key_set`, or both, plus optional RFC 3161
+/// TSA timestamp tokens, publisher ID, required claims, validity period, and
+/// subject digest.
 ///
 /// # Arguments
 ///
 /// * `current_time`: Current UTC time as an [`Instant`].
 /// * `endorsement`: Endorsement containing the serialized in-toto statement.
 /// * `pes_confirmation`: Serialized `PublicEndorsement` from PES.
-/// * `ref_value`: Trusted PES key set, optional TSA reference value, publisher
-///   ID, and additional required claims.
+/// * `ref_value`: Trusted PES key set and/or certificate trust anchor set,
+///   optional TSA reference value, publisher ID, and additional required
+///   claims.
 pub fn verify_pes_endorsement(
     current_time: Instant,
     endorsement: &Endorsement,
@@ -367,7 +574,10 @@ pub fn verify_pes_endorsement(
 ) -> anyhow::Result<DefaultStatement> {
     // 1. Validate inputs on ref_value first to fail fast before doing
     //    cryptographic operations.
-    let key_set = ref_value.key_set.as_ref().context("missing PES key set")?;
+    let verifiers = parse_pes_signature_verifiers(
+        ref_value.key_set.as_ref(),
+        ref_value.trust_anchor_set.as_ref(),
+    )?;
 
     anyhow::ensure!(
         !ref_value.publisher_id.is_empty(),
@@ -383,12 +593,13 @@ pub fn verify_pes_endorsement(
     }
 
     // 2. Verify PES signature and optional RFC 3161 TSA timestamp tokens.
-    verify_pes_confirmation(
+    verify_pes_confirmation_with_verifiers(
         pes_confirmation,
-        key_set,
+        &verifiers,
         &endorsement.serialized,
         None,
         ref_value.tsa.as_ref(),
+        current_time,
     )
     .context("verifying PES confirmation")?;
 

@@ -1378,7 +1378,7 @@ fn test_verify_time_stamp_token_backtracks_across_cross_signed_intermediate() {
     assert_eq!(res, Ok(gen_time));
 }
 
-fn make_tsa_ref_value(trusted_certificate_der: Vec<u8>) -> TsaReferenceValue {
+pub(crate) fn make_tsa_ref_value(trusted_certificate_der: Vec<u8>) -> TsaReferenceValue {
     TsaReferenceValue {
         r#type: Some(tsa_reference_value::Type::TimeStampToken(TimeStampTokenReferenceValueSet {
             reference_values: vec![TimeStampTokenReferenceValue { trusted_certificate_der }],
@@ -1529,6 +1529,30 @@ fn test_verify_pes_endorsement_with_valid_time_stamp_token_succeeds() {
         &endorsement,
         &confirmation_with_token,
         &ref_value,
+    );
+    assert!(result.is_ok(), "verify_pes_endorsement failed: {:?}", result.err());
+
+    // Trust anchors configured next to the key set do not get in the way:
+    // they do not support TSA verification yet, and the key set still accepts
+    // the signature with its timestamp token.
+    use oak_proto_rust::oak::attestation::v1::{
+        CertificateTrustAnchor, CertificateTrustAnchorSet,
+        certificate_trust_anchor::SigningLeafConstraints,
+    };
+    let ref_value_with_anchors = PesEndorsementReferenceValue {
+        trust_anchor_set: Some(CertificateTrustAnchorSet {
+            trust_anchors: vec![CertificateTrustAnchor {
+                trusted_certificate_der: pki.root_cert.to_der().unwrap(),
+                signing_leaf_constraints: Some(SigningLeafConstraints::Skip(SkipVerification {})),
+            }],
+        }),
+        ..ref_value.clone()
+    };
+    let result = verify_pes_endorsement(
+        Instant::from_unix_millis(1000),
+        &endorsement,
+        &confirmation_with_token,
+        &ref_value_with_anchors,
     );
     assert!(result.is_ok(), "verify_pes_endorsement failed: {:?}", result.err());
 
