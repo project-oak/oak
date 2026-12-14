@@ -17,6 +17,7 @@
 #![cfg_attr(not(test), no_std)]
 
 pub mod efi;
+pub mod kernel_info;
 
 use core::{
     ffi::{CStr, c_char},
@@ -25,6 +26,10 @@ use core::{
 
 use bitflags::bitflags;
 pub use efi::*;
+pub use kernel_info::{
+    KERNEL_INFO_PROTOCOL_VERSION, KernelInfo, KernelInfoChunk, KernelInfoChunkHeader,
+    KernelInfoChunkIter, KernelInfoHeader,
+};
 use strum::{Display, FromRepr};
 use zerocopy::{FromBytes, Immutable, IntoBytes};
 
@@ -536,6 +541,19 @@ impl SetupHeader {
         XLoadFlags::from_bits(self.xloadflags)
     }
 
+    /// Parses the read-only [`KernelInfo`] structure from the protected-mode
+    /// `kernel_image` when the boot protocol is 2.15+ and
+    /// `kernel_info_offset` is non-zero.
+    pub fn kernel_info<'a>(&self, kernel_image: &'a [u8]) -> Option<&'a KernelInfo> {
+        let version = self.version;
+        let offset = self.kernel_info_offset;
+        if version < KERNEL_INFO_PROTOCOL_VERSION || offset == 0 {
+            return None;
+        }
+        let tail = kernel_image.get(usize::try_from(offset).ok()?..)?;
+        KernelInfo::try_from_bytes(tail)
+    }
+
     pub fn ramdisk(&self) -> Option<Ramdisk> {
         let size = self.ramdisk_size;
         match size {
@@ -841,5 +859,40 @@ impl CCBlobSevInfo {
             cpuid_len: size_of::<C>().try_into().unwrap(),
             _rsvd2: 0,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use googletest::prelude::*;
+    use zerocopy::FromZeros;
+
+    use super::*;
+
+    #[gtest]
+    fn setup_header_kernel_info_requires_protocol_2_15_and_valid_offset() {
+        let fixed_size = KernelInfo::MIN_FIXED_SIZE as u32;
+        let offset = 16usize;
+        let mut image = vec![0u8; offset];
+        image.extend_from_slice(KernelInfoHeader::new(fixed_size, fixed_size).as_bytes());
+        image.extend_from_slice(&0x8000_0009u32.to_le_bytes());
+
+        let mut hdr = SetupHeader::new_zeroed();
+        expect_that!(hdr.kernel_info(&image).is_none(), eq(true));
+
+        hdr.version = KERNEL_INFO_PROTOCOL_VERSION - 1;
+        hdr.kernel_info_offset = offset as u32;
+        expect_that!(hdr.kernel_info(&image).is_none(), eq(true));
+
+        hdr.version = KERNEL_INFO_PROTOCOL_VERSION;
+        hdr.kernel_info_offset = 0;
+        expect_that!(hdr.kernel_info(&image).is_none(), eq(true));
+
+        hdr.kernel_info_offset = image.len() as u32;
+        expect_that!(hdr.kernel_info(&image).is_none(), eq(true));
+
+        hdr.kernel_info_offset = offset as u32;
+        let info = hdr.kernel_info(&image).expect("valid KernelInfo");
+        expect_that!(info.setup_type_max(), eq(0x8000_0009));
     }
 }
