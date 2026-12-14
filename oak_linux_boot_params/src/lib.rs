@@ -29,7 +29,7 @@ pub use kernel_info::{
     KernelInfoChunkIter, KernelInfoHeader,
 };
 use strum::{Display, FromRepr};
-use zerocopy::{FromBytes, Immutable, IntoBytes};
+use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, TryFromBytes};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Display, FromRepr)]
 #[repr(u32)]
@@ -117,6 +117,11 @@ pub enum SetupDataType {
     CCBlob = 7,
     IMA = 8,
     RngSeed = 9,
+    /// Non-EFI unaccepted memory table carrying [`UnacceptedMemoryTableHeader`]
+    /// followed by its bitmap. Uses an out-of-tree Oak constant (`"OAK\x01"`,
+    /// bit 31 clear for `SETUP_INDIRECT` compatibility) to avoid colliding with
+    /// upstream Linux `SETUP_*` assignments.
+    UnacceptedMemory = 0x4F41_4B01,
 }
 
 #[repr(C, packed)]
@@ -126,6 +131,60 @@ pub struct SetupData {
     pub type_: SetupDataType,
     pub len: u32,
     // We omit the data field here, as it can't be represented in safe Rust.
+}
+static_assertions::assert_eq_size!(SetupData, [u8; 16usize]);
+
+/// Single-value format version for [`UnacceptedMemoryTableHeader`].
+#[derive(
+    Copy, Clone, Debug, Default, PartialEq, Eq, Immutable, IntoBytes, KnownLayout, TryFromBytes,
+)]
+#[repr(u32)]
+pub enum UnacceptedMemoryVersion {
+    #[default]
+    V1 = 1,
+}
+
+/// Granularity in bytes (`PMD_SIZE` on x86_64) covered by each bit in the
+/// bitmap trailing [`UnacceptedMemoryTableHeader`].
+///
+/// See `EFI_UNACCEPTED_UNIT_SIZE` in Linux `arch/x86/include/asm/efi.h`:
+/// <https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/arch/x86/include/asm/efi.h>
+pub const UNACCEPTED_MEMORY_UNIT_SIZE: u32 = 2 * 1024 * 1024;
+
+/// Header of Linux's `struct unaccepted_memory_table` passed via
+/// [`SetupDataType::UnacceptedMemory`].
+///
+/// Immediately followed in guest memory by a contiguous little-endian `u64`
+/// bitmap of `size` bytes (`size` should be a multiple of `8`). Bit `i` (`word
+/// = i / 64`, `mask = 1u64 << (i % 64)`) is `1` when `[phys_base + i *
+/// unit_size, phys_base + (i + 1) * unit_size)` has not yet been accepted;
+/// Linux clears bits in place as memory is accepted.
+///
+/// See <https://docs.kernel.org/arch/x86/boot.html> and Linux
+/// `include/uapi/linux/unaccepted_memory.h`.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Immutable, IntoBytes, KnownLayout, TryFromBytes)]
+pub struct UnacceptedMemoryTableHeader {
+    pub version: UnacceptedMemoryVersion,
+    pub unit_size: u32,
+    /// Guest physical address corresponding to bit `0` of the trailing bitmap.
+    pub phys_base: u64,
+    /// Byte length of the trailing bitmap.
+    pub size: u64,
+}
+static_assertions::assert_eq_size!(UnacceptedMemoryTableHeader, [u8; 24usize]);
+
+impl UnacceptedMemoryTableHeader {
+    /// Creates a header with `unit_size` set to
+    /// [`UNACCEPTED_MEMORY_UNIT_SIZE`].
+    pub const fn new(phys_base: u64, bitmap_size_bytes: u64) -> Self {
+        Self {
+            version: UnacceptedMemoryVersion::V1,
+            unit_size: UNACCEPTED_MEMORY_UNIT_SIZE,
+            phys_base,
+            size: bitmap_size_bytes,
+        }
+    }
 }
 
 #[repr(C, packed)]
@@ -850,7 +909,6 @@ impl CCBlobSevInfo {
         }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use googletest::prelude::*;
@@ -883,5 +941,20 @@ mod tests {
         hdr.kernel_info_offset = offset as u32;
         let info = hdr.kernel_info(&image).expect("valid KernelInfo");
         expect_that!(info.setup_type_max(), eq(0x8000_0009));
+    }
+
+    #[gtest]
+    fn unaccepted_memory_table_header_round_trips_and_rejects_bad_version() {
+        let header = UnacceptedMemoryTableHeader::new(0x1_0000_0000, 3840);
+        let bytes = header.as_bytes();
+        expect_that!(
+            UnacceptedMemoryTableHeader::try_read_from_bytes(bytes).ok(),
+            eq(Some(header))
+        );
+
+        let mut bad_bytes = [0u8; size_of::<UnacceptedMemoryTableHeader>()];
+        bad_bytes.copy_from_slice(bytes);
+        bad_bytes[..4].copy_from_slice(&2u32.to_le_bytes());
+        expect_that!(UnacceptedMemoryTableHeader::try_read_from_bytes(&bad_bytes), err(anything()));
     }
 }
