@@ -227,6 +227,33 @@ impl CCSetupData {
     }
 }
 
+/// A Linux `setup_data` node whose layout starts with a [`SetupData`] header
+/// immediately followed in contiguous memory by `header.len` initialized
+/// payload bytes matching `header.type_`.
+///
+/// # Safety
+///
+/// `setup_data_header` and `setup_data_header_mut` must return references to
+/// the [`SetupData`] header at offset 0 of a contiguous allocation containing
+/// at least `header.len` valid payload bytes immediately after the header.
+pub unsafe trait SetupDataNode {
+    fn setup_data_header(&self) -> &SetupData;
+    fn setup_data_header_mut(&mut self) -> &mut SetupData;
+}
+
+// Safety: `CCSetupData` uses a packed C layout with `header` at offset 0,
+// followed directly without padding by the 4-byte `cc_blob_address` field,
+// matching the payload length initialized by `CCSetupData::new`.
+unsafe impl SetupDataNode for CCSetupData {
+    fn setup_data_header(&self) -> &SetupData {
+        &self.header
+    }
+
+    fn setup_data_header_mut(&mut self) -> &mut SetupData {
+        &mut self.header
+    }
+}
+
 /// Real-mode Kernel Header.
 ///
 /// For each field, some are information from the kernel to the bootloader
