@@ -626,6 +626,8 @@ fn build_e820_from_nvram<P: crate::Platform>(
 
 #[cfg(test)]
 mod tests {
+    use googletest::prelude::*;
+
     use super::*;
     use crate::LOW_MEMORY_ACCEPT_LIMIT;
 
@@ -998,10 +1000,8 @@ mod tests {
         zero_page.validate_e820_table(47);
     }
 
-    #[googletest::test]
+    #[gtest]
     pub fn fill_hdr_from_setup_data_zeroes_initrd_fields_and_copies_header() {
-        use googletest::prelude::*;
-
         let mut zero_page = ZeroPage::new();
         let mut buf = vec![0u8; 0x1000];
         // Declare a header extending to offset 0x202 + 0x6A = 0x26C (full
@@ -1030,10 +1030,8 @@ mod tests {
         expect_that!(clamped_page.inner.hdr.header, eq(u32::from_le_bytes(*b"HdrS")));
     }
 
-    #[googletest::test]
+    #[gtest]
     pub fn fill_hdr_from_setup_data_accepts_unaligned_slice() {
-        use googletest::prelude::*;
-
         let mut zero_page = ZeroPage::new();
         let mut raw = vec![0u8; MIN_SETUP_DATA_SIZE + 1];
         let buf = &mut raw[1..];
@@ -1065,10 +1063,8 @@ mod tests {
         zero_page.fill_hdr_from_setup_data(&mut buf);
     }
 
-    #[googletest::test]
+    #[gtest]
     fn e820_ranges_in_filters_by_type_and_clips_windows() {
-        use googletest::prelude::*;
-
         let mut zero_page = ZeroPage::new();
         zero_page.inner.append_e820_entry(BootE820Entry::new(0, 0xA_0000, E820EntryType::RAM));
         zero_page.inner.append_e820_entry(BootE820Entry::new(
@@ -1127,10 +1123,8 @@ mod tests {
         )
     }
 
-    #[googletest::test]
+    #[gtest]
     fn validate_acceptance_range_rounds_inward_and_handles_empty() {
-        use googletest::prelude::*;
-
         // Aligned range passes through unchanged.
         expect_that!(
             validate_acceptance_range(0x10_0000..0x20_0000, 0xA_0000),
@@ -1171,11 +1165,9 @@ mod tests {
         );
     }
 
-    #[googletest::test]
+    #[gtest]
     #[allow(clippy::reversed_empty_ranges)]
     fn validate_acceptance_range_rejects_invalid_ranges() {
-        use googletest::prelude::*;
-
         expect_that!(
             validate_acceptance_range(0x20_0000..0x10_0000, 0xA_0000),
             err(eq(&AcceptanceRangeError::Inverted { start: 0x20_0000, end: 0x10_0000 }))
