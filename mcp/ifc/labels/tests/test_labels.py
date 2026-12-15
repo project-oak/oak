@@ -52,17 +52,17 @@ class TestIntegrityLabel:
     target = IntegrityLabel(frozenset({"verified", "trusted"}))
     assert not source.can_flow_to(target)
 
-  def test_join_unions_tags(self):
-    """Join is least upper bound (union)."""
+  def test_join_intersects_tags(self):
+    """Join is least upper bound, which is intersection for integrity."""
     a = IntegrityLabel(frozenset({"verified", "trusted"}))
     b = IntegrityLabel(frozenset({"verified"}))
-    assert a.join(b) == IntegrityLabel(frozenset({"verified", "trusted"}))
+    assert a.join(b) == IntegrityLabel(frozenset({"verified"}))
 
-  def test_meet_intersects_tags(self):
-    """Meet is greatest lower bound (intersection)."""
+  def test_meet_unions_tags(self):
+    """Meet is greatest lower bound, which is union for integrity."""
     a = IntegrityLabel(frozenset({"verified"}))
     b = IntegrityLabel(frozenset({"trusted"}))
-    assert a.meet(b) == IntegrityLabel(frozenset())
+    assert a.meet(b) == IntegrityLabel(frozenset({"verified", "trusted"}))
 
 
 class TestLabel:
@@ -87,6 +87,29 @@ class TestLabel:
     source = Label(integrity=IntegrityLabel(frozenset({"verified"})))
     target = Label(integrity=IntegrityLabel(frozenset({"verified", "trusted"})))
     assert not source.can_flow_to(target)
+
+  def test_join_does_not_endorse_untrusted_data(self):
+    """Mixing in untrusted data drops the trust tags it lacks."""
+    untrusted = Label(integrity=IntegrityLabel(frozenset()))
+    trusted = Label(integrity=IntegrityLabel(frozenset({"verified"})))
+    sink = Label(integrity=IntegrityLabel(frozenset({"verified"})))
+    combined = untrusted.join(trusted)
+    assert combined.integrity == IntegrityLabel(frozenset())
+    assert not combined.can_flow_to(sink)
+
+  def test_join_unions_secrecy_and_intersects_integrity(self):
+    a = Label(
+        secrecy=SecrecyLabel(frozenset({"pii"})),
+        integrity=IntegrityLabel(frozenset({"verified", "trusted"})),
+    )
+    b = Label(
+        secrecy=SecrecyLabel(frozenset({"medical"})),
+        integrity=IntegrityLabel(frozenset({"verified"})),
+    )
+    assert a.join(b) == Label(
+        secrecy=SecrecyLabel(frozenset({"pii", "medical"})),
+        integrity=IntegrityLabel(frozenset({"verified"})),
+    )
 
 
 class TestDeclassification:
