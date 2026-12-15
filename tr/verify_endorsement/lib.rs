@@ -321,19 +321,16 @@ fn verify_tlog(
         )
         .context("verifying C2SP tlog proof")
     });
-    let pes_outcome = match tlog.pes.as_ref() {
-        None => None,
-        Some(pes) => Some(
-            pes::verify_pes_confirmation(
-                &signed_endorsement.pes_confirmation,
-                pes.key_set.as_ref().context("missing PES key set")?,
-                &endorsement.serialized,
-                Some(trusted_endorser_key),
-                pes.tsa.as_ref(),
-            )
-            .context("verifying PES confirmation"),
-        ),
-    };
+    let pes_outcome = tlog.pes.as_ref().map(|pes| {
+        pes::verify_pes_confirmation(
+            &signed_endorsement.pes_confirmation,
+            pes,
+            &endorsement.serialized,
+            Some(trusted_endorser_key),
+            Instant::from_unix_millis(now_utc_millis),
+        )
+        .context("verifying PES confirmation")
+    });
 
     let rekor = Leg::new("Rekor", rekor_outcome, signed_endorsement.rekor_log_entry.is_empty());
     let c2sp = Leg::new("C2SP", c2sp_outcome, signed_endorsement.c2sp_tlog_proof.is_empty());
@@ -1121,16 +1118,13 @@ mod tests {
         assert!(err.contains("C2SP"), "expected C2SP error in: {err}");
     }
 
-    /// Builds `any` reference values with both C2SP and PES populated. The PES
-    /// key set is empty, so PES verification always fails.
+    /// Builds `any` reference values with both C2SP and PES populated. PES has
+    /// neither a key set nor trust anchors, so PES verification always fails.
     fn tlog_any_with_c2sp_and_failing_pes(c2sp_policy: String) -> TLogReferenceValues {
         TLogReferenceValues {
             strategy: Some(t_log_reference_values::Strategy::Any(())),
             c2sp: Some(C2sptLogProofReferenceValue { policy: c2sp_policy }),
-            pes: Some(PesReferenceValue {
-                key_set: Some(VerifyingKeySet::default()),
-                ..Default::default()
-            }),
+            pes: Some(PesReferenceValue::default()),
             ..Default::default()
         }
     }
@@ -1617,6 +1611,52 @@ mod tests {
         assert!(ref_value.claims[0].annotations.is_empty());
         assert_eq!(ref_value.claims[1].r#type, "claim_type_2");
         assert!(ref_value.claims[1].annotations.is_empty());
+    }
+
+    /// With a PES trust anchor, the PES certificate must be valid at the time
+    /// given to `verify_endorsement`.
+    #[test]
+    fn verify_endorsement_checks_pes_trust_anchor_at_given_time() {
+        use oak_proto_rust::oak::attestation::v1::{
+            CertificateTrustAnchor, CertificateTrustAnchorSet,
+            certificate_trust_anchor::SigningLeafConstraints,
+        };
+        use oak_time::make_instant;
+
+        let mut d = EndorsementData::load_for_pes_verification();
+        // Trust the PES certificate of the confirmation itself. It is valid
+        // from 2026-06-09 to 2026-10-08; the endorsement statement is valid
+        // from 2026-03-05 to 2026-09-01.
+        let pes_confirmation: serde_json::Value =
+            serde_json::from_slice(&d.signed_endorsement.pes_confirmation).unwrap();
+        let pes_cert_der = B64
+            .decode(
+                pes_confirmation["endorsementSignatures"][0]["verificationMaterial"]
+                    ["x509Certificate"]["derBytes"]
+                    .as_str()
+                    .unwrap(),
+            )
+            .unwrap();
+        d.ref_value.tlog.as_mut().unwrap().pes = Some(PesReferenceValue {
+            trust_anchor_set: Some(CertificateTrustAnchorSet {
+                trust_anchors: vec![CertificateTrustAnchor {
+                    trusted_certificate_der: pes_cert_der,
+                    signing_leaf_constraints: Some(SigningLeafConstraints::Skip(
+                        SkipVerification {},
+                    )),
+                }],
+            }),
+            ..Default::default()
+        });
+        let verify_at = |time: Instant| {
+            verify_endorsement(time.into_unix_millis(), &d.signed_endorsement, &d.ref_value)
+        };
+
+        let result = verify_at(make_instant!("2026-07-01T00:00:00Z"));
+        assert!(result.is_ok(), "{:?}", result.err());
+
+        // The endorsement statement is valid; the PES certificate is not yet.
+        assert!(verify_at(make_instant!("2026-04-01T00:00:00Z")).is_err());
     }
 
     #[test]

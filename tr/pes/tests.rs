@@ -196,6 +196,17 @@ s3rndIOZ92m4mUuXtzj9VOu0eiKL3bi0xT/w7Dp5hmD71tOrpndZA3b29fqEifFGDc/XatIvC2qq\
     (pes_confirmation_bytes, pes_key_set, trusted_endorser_key)
 }
 
+/// `verify_pes_confirmation` uses the current time only for trust anchors.
+const CURRENT_TIME_IGNORED_FOR_KEY_SET: Instant = Instant::UNIX_EPOCH;
+
+fn pes_ref(key_set: &VerifyingKeySet) -> PesReferenceValue {
+    PesReferenceValue { key_set: Some(key_set.clone()), ..Default::default() }
+}
+
+fn pes_ref_with_tsa(key_set: &VerifyingKeySet, tsa: &TsaReferenceValue) -> PesReferenceValue {
+    PesReferenceValue { tsa: Some(tsa.clone()), ..pes_ref(key_set) }
+}
+
 #[test]
 fn test_verify_pes_confirmation_success() {
     let endorsement_bytes = b"{\"artifact\":\"test\"}";
@@ -204,10 +215,10 @@ fn test_verify_pes_confirmation_success() {
     // 6. Verify!
     let result = verify_pes_confirmation(
         &pes_confirmation_bytes,
-        &pes_key_set,
+        &pes_ref(&pes_key_set),
         endorsement_bytes,
         Some(&trusted_endorser_key),
-        None,
+        CURRENT_TIME_IGNORED_FOR_KEY_SET,
     );
     assert!(result.is_ok(), "Verification failed: {:?}", result.err());
 }
@@ -248,10 +259,10 @@ fn test_verify_pes_confirmation_multiple_signatures_first_valid_second_untrusted
 
     let result = verify_pes_confirmation(
         &dual_signed_bytes,
-        &pes_key_set,
+        &pes_ref(&pes_key_set),
         endorsement_bytes,
         Some(&trusted_endorser_key),
-        None,
+        CURRENT_TIME_IGNORED_FOR_KEY_SET,
     );
     assert!(result.is_ok(), "Verification failed: {:?}", result.err());
 }
@@ -274,10 +285,10 @@ fn test_verify_pes_confirmation_multiple_signatures_first_untrusted_second_valid
 
     let result = verify_pes_confirmation(
         &dual_signed_bytes,
-        &pes_key_set,
+        &pes_ref(&pes_key_set),
         endorsement_bytes,
         Some(&trusted_endorser_key),
-        None,
+        CURRENT_TIME_IGNORED_FOR_KEY_SET,
     );
     assert!(result.is_ok(), "Verification failed: {:?}", result.err());
 }
@@ -296,10 +307,10 @@ fn test_verify_pes_confirmation_multiple_signatures_first_corrupted_second_valid
 
     let result = verify_pes_confirmation(
         &dual_signed_bytes,
-        &pes_key_set,
+        &pes_ref(&pes_key_set),
         endorsement_bytes,
         Some(&trusted_endorser_key),
-        None,
+        CURRENT_TIME_IGNORED_FOR_KEY_SET,
     );
     assert!(result.is_ok(), "Verification failed: {:?}", result.err());
 }
@@ -329,10 +340,10 @@ fn test_verify_pes_confirmation_multiple_signatures_and_multiple_keys_in_key_set
 
     let result = verify_pes_confirmation(
         &dual_signed_bytes,
-        &pes_key_set,
+        &pes_ref(&pes_key_set),
         endorsement_bytes,
         Some(&trusted_endorser_key),
-        None,
+        CURRENT_TIME_IGNORED_FOR_KEY_SET,
     );
     assert!(result.is_ok(), "Verification failed: {:?}", result.err());
 }
@@ -352,10 +363,10 @@ fn test_verify_pes_confirmation_multiple_signatures_all_invalid_fails() {
 
     let result = verify_pes_confirmation(
         &invalid_bytes,
-        &pes_key_set,
+        &pes_ref(&pes_key_set),
         endorsement_bytes,
         Some(&trusted_endorser_key),
-        None,
+        CURRENT_TIME_IGNORED_FOR_KEY_SET,
     );
     assert!(result.is_err());
     let err_msg = result.unwrap_err().to_string();
@@ -374,10 +385,10 @@ fn test_verify_pes_confirmation_empty_signatures_fails() {
 
     let result = verify_pes_confirmation(
         &empty_sig_bytes,
-        &pes_key_set,
+        &pes_ref(&pes_key_set),
         endorsement_bytes,
         Some(&trusted_endorser_key),
-        None,
+        CURRENT_TIME_IGNORED_FOR_KEY_SET,
     );
     assert!(result.is_err());
     let err_msg = result.unwrap_err().to_string();
@@ -951,10 +962,10 @@ fn test_verify_pes_confirmation_tsa_gen_time_pes_cert_validity_boundaries() {
         assert!(
             verify_pes_confirmation(
                 &confirmation,
-                &pes_key_set,
+                &pes_ref_with_tsa(&pes_key_set, &tsa_ref_value),
                 endorsement_bytes,
                 Some(&trusted_endorser_key),
-                Some(&tsa_ref_value),
+                CURRENT_TIME_IGNORED_FOR_KEY_SET,
             )
             .is_ok()
         );
@@ -967,10 +978,10 @@ fn test_verify_pes_confirmation_tsa_gen_time_pes_cert_validity_boundaries() {
         let confirmation = build_confirmation_at(invalid_gen_time);
         let err = verify_pes_confirmation(
             &confirmation,
-            &pes_key_set,
+            &pes_ref_with_tsa(&pes_key_set, &tsa_ref_value),
             endorsement_bytes,
             Some(&trusted_endorser_key),
-            Some(&tsa_ref_value),
+            CURRENT_TIME_IGNORED_FOR_KEY_SET,
         )
         .expect_err("expected failure when gen_time is outside PES certificate validity");
         assert_eq!(
@@ -1626,10 +1637,10 @@ fn test_verify_pes_confirmation_multiple_time_stamp_tokens_first_invalid_second_
         attach_time_stamp_tokens(&pes_confirmation_bytes, &[&invalid_token_der]);
     let invalid_only_err = verify_pes_confirmation(
         &invalid_only_bytes,
-        &pes_key_set,
+        &pes_ref_with_tsa(&pes_key_set, &tsa_ref_value),
         endorsement_bytes,
         Some(&trusted_endorser_key),
-        Some(&tsa_ref_value),
+        CURRENT_TIME_IGNORED_FOR_KEY_SET,
     )
     .expect_err("expected failure when only the invalid timestamp token is present");
     assert_eq!(
@@ -1644,10 +1655,10 @@ fn test_verify_pes_confirmation_multiple_time_stamp_tokens_first_invalid_second_
 
     let result = verify_pes_confirmation(
         &updated_confirmation_bytes,
-        &pes_key_set,
+        &pes_ref_with_tsa(&pes_key_set, &tsa_ref_value),
         endorsement_bytes,
         Some(&trusted_endorser_key),
-        Some(&tsa_ref_value),
+        CURRENT_TIME_IGNORED_FOR_KEY_SET,
     );
     assert!(result.is_ok(), "expected success when second token is valid, got: {:?}", result.err());
 }
@@ -1677,10 +1688,10 @@ fn test_verify_pes_confirmation_multiple_time_stamp_tokens_first_valid_second_in
         attach_time_stamp_tokens(&pes_confirmation_bytes, &[&invalid_token_der]);
     let invalid_only_err = verify_pes_confirmation(
         &invalid_only_bytes,
-        &pes_key_set,
+        &pes_ref_with_tsa(&pes_key_set, &tsa_ref_value),
         endorsement_bytes,
         Some(&trusted_endorser_key),
-        Some(&tsa_ref_value),
+        CURRENT_TIME_IGNORED_FOR_KEY_SET,
     )
     .expect_err("expected failure when only the invalid timestamp token is present");
     assert_eq!(
@@ -1694,10 +1705,10 @@ fn test_verify_pes_confirmation_multiple_time_stamp_tokens_first_valid_second_in
 
     let result = verify_pes_confirmation(
         &updated_confirmation_bytes,
-        &pes_key_set,
+        &pes_ref_with_tsa(&pes_key_set, &tsa_ref_value),
         endorsement_bytes,
         Some(&trusted_endorser_key),
-        Some(&tsa_ref_value),
+        CURRENT_TIME_IGNORED_FOR_KEY_SET,
     );
     assert!(result.is_ok(), "expected success when first token is valid, got: {:?}", result.err());
 }
@@ -1742,10 +1753,10 @@ fn test_verify_pes_confirmation_multiple_time_stamp_tokens_all_invalid_fails() {
 
     let err = verify_pes_confirmation(
         &updated_confirmation_bytes,
-        &pes_key_set,
+        &pes_ref_with_tsa(&pes_key_set, &tsa_ref_value),
         endorsement_bytes,
         Some(&trusted_endorser_key),
-        Some(&tsa_ref_value),
+        CURRENT_TIME_IGNORED_FOR_KEY_SET,
     )
     .expect_err("expected failure when all timestamp tokens are invalid");
     assert_eq!(
@@ -1777,10 +1788,10 @@ fn test_verify_pes_confirmation_tsa_verification() {
     // Verifying against the test TSA reference value succeeds.
     let result = verify_pes_confirmation(
         &updated_confirmation_bytes,
-        &pes_key_set,
+        &pes_ref_with_tsa(&pes_key_set, &tsa_ref_value),
         endorsement_bytes,
         Some(&trusted_endorser_key),
-        Some(&tsa_ref_value),
+        CURRENT_TIME_IGNORED_FOR_KEY_SET,
     );
     assert!(result.is_ok(), "expected success with valid token, got: {:?}", result.err());
 
@@ -1803,10 +1814,10 @@ fn test_verify_pes_confirmation_tsa_verification() {
     let untrusted_root_ref = make_tsa_ref_value(untrusted_root_der.clone());
     let untrusted_root_err = verify_pes_confirmation(
         &updated_confirmation_bytes,
-        &pes_key_set,
+        &pes_ref_with_tsa(&pes_key_set, &untrusted_root_ref),
         endorsement_bytes,
         Some(&trusted_endorser_key),
-        Some(&untrusted_root_ref),
+        CURRENT_TIME_IGNORED_FOR_KEY_SET,
     )
     .expect_err("expected failure when TSA root CA is untrusted");
     assert_eq!(
@@ -1824,10 +1835,10 @@ fn test_verify_pes_confirmation_tsa_verification() {
     };
     let multi_root_result = verify_pes_confirmation(
         &updated_confirmation_bytes,
-        &pes_key_set,
+        &pes_ref_with_tsa(&pes_key_set, &multi_root_ref),
         endorsement_bytes,
         Some(&trusted_endorser_key),
-        Some(&multi_root_ref),
+        CURRENT_TIME_IGNORED_FOR_KEY_SET,
     );
     assert!(
         multi_root_result.is_ok(),
@@ -1842,10 +1853,10 @@ fn test_verify_pes_confirmation_tsa_verification() {
         attach_time_stamp_tokens(&pes_confirmation_bytes, &[b"invalid token der"]);
     let bad_token_err = verify_pes_confirmation(
         &confirmation_with_bad_token,
-        &pes_key_set,
+        &pes_ref_with_tsa(&pes_key_set, &tsa_ref_value),
         endorsement_bytes,
         Some(&trusted_endorser_key),
-        Some(&tsa_ref_value),
+        CURRENT_TIME_IGNORED_FOR_KEY_SET,
     )
     .expect_err("expected failure with invalid timestamp token DER");
     assert!(
@@ -1857,10 +1868,10 @@ fn test_verify_pes_confirmation_tsa_verification() {
     );
     let disabled_result = verify_pes_confirmation(
         &confirmation_with_bad_token,
-        &pes_key_set,
+        &pes_ref(&pes_key_set),
         endorsement_bytes,
         Some(&trusted_endorser_key),
-        None,
+        CURRENT_TIME_IGNORED_FOR_KEY_SET,
     );
     assert!(
         disabled_result.is_ok(),
@@ -1871,10 +1882,10 @@ fn test_verify_pes_confirmation_tsa_verification() {
         TsaReferenceValue { r#type: Some(tsa_reference_value::Type::Skip(SkipVerification {})) };
     let skip_result = verify_pes_confirmation(
         &confirmation_with_bad_token,
-        &pes_key_set,
+        &pes_ref_with_tsa(&pes_key_set, &skip_ref_value),
         endorsement_bytes,
         Some(&trusted_endorser_key),
-        Some(&skip_ref_value),
+        CURRENT_TIME_IGNORED_FOR_KEY_SET,
     );
     assert!(
         skip_result.is_ok(),
@@ -1886,10 +1897,10 @@ fn test_verify_pes_confirmation_tsa_verification() {
     // selects time_stamp_token fails with MissingTimeStampToken.
     let missing_token_err = verify_pes_confirmation(
         &pes_confirmation_bytes,
-        &pes_key_set,
+        &pes_ref_with_tsa(&pes_key_set, &tsa_ref_value),
         endorsement_bytes,
         Some(&trusted_endorser_key),
-        Some(&tsa_ref_value),
+        CURRENT_TIME_IGNORED_FOR_KEY_SET,
     )
     .expect_err("expected failure when confirmation has no timeStampToken");
     assert_eq!(
@@ -1906,10 +1917,10 @@ fn test_verify_pes_confirmation_tsa_verification() {
     let empty_sig_bytes = rewrite_endorsement_signatures(&pes_confirmation_bytes, vec![]);
     let unset_tsa_err = verify_pes_confirmation(
         &empty_sig_bytes,
-        &pes_key_set,
+        &pes_ref_with_tsa(&pes_key_set, &TsaReferenceValue { r#type: None }),
         endorsement_bytes,
         Some(&trusted_endorser_key),
-        Some(&TsaReferenceValue { r#type: None }),
+        CURRENT_TIME_IGNORED_FOR_KEY_SET,
     )
     .expect_err("expected failure when TsaReferenceValue.type is None");
     assert!(
@@ -1919,10 +1930,10 @@ fn test_verify_pes_confirmation_tsa_verification() {
 
     let empty_roots_err = verify_pes_confirmation(
         &empty_sig_bytes,
-        &pes_key_set,
+        &pes_ref_with_tsa(&pes_key_set, &make_tsa_ref_value(vec![])),
         endorsement_bytes,
         Some(&trusted_endorser_key),
-        Some(&make_tsa_ref_value(vec![])),
+        CURRENT_TIME_IGNORED_FOR_KEY_SET,
     )
     .expect_err("expected failure with empty trusted_certificate_der");
     assert_eq!(
@@ -1933,10 +1944,10 @@ fn test_verify_pes_confirmation_tsa_verification() {
 
     let malformed_roots_err = verify_pes_confirmation(
         &empty_sig_bytes,
-        &pes_key_set,
+        &pes_ref_with_tsa(&pes_key_set, &make_tsa_ref_value(b"not valid der".to_vec())),
         endorsement_bytes,
         Some(&trusted_endorser_key),
-        Some(&make_tsa_ref_value(b"not valid der".to_vec())),
+        CURRENT_TIME_IGNORED_FOR_KEY_SET,
     )
     .expect_err("expected failure with malformed trusted_certificate_der");
     assert!(
@@ -2052,10 +2063,10 @@ fn test_verify_pes_confirmation_multiple_signatures_tsa_fallback() {
     );
     let all_bad_err = verify_pes_confirmation(
         &all_bad_bytes,
-        &pes_key_set,
+        &pes_ref_with_tsa(&pes_key_set, &tsa_ref_value),
         endorsement_bytes,
         Some(&trusted_endorser_key),
-        Some(&tsa_ref_value),
+        CURRENT_TIME_IGNORED_FOR_KEY_SET,
     )
     .expect_err("expected failure when all signatures fail TSA verification");
     let all_bad_msg = format!("{all_bad_err:#}");
@@ -2079,10 +2090,10 @@ fn test_verify_pes_confirmation_multiple_signatures_tsa_fallback() {
     );
     let cross_bound_err = verify_pes_confirmation(
         &cross_bound_bytes,
-        &pes_key_set,
+        &pes_ref_with_tsa(&pes_key_set, &tsa_ref_value),
         endorsement_bytes,
         Some(&trusted_endorser_key),
-        Some(&tsa_ref_value),
+        CURRENT_TIME_IGNORED_FOR_KEY_SET,
     )
     .expect_err("expected failure when timestamp token covers a different PES signature");
     assert_eq!(
@@ -2101,10 +2112,10 @@ fn test_verify_pes_confirmation_multiple_signatures_tsa_fallback() {
         );
         let result = verify_pes_confirmation(
             &fallback_bytes,
-            &pes_key_set,
+            &pes_ref_with_tsa(&pes_key_set, &tsa_ref_value),
             endorsement_bytes,
             Some(&trusted_endorser_key),
-            Some(&tsa_ref_value),
+            CURRENT_TIME_IGNORED_FOR_KEY_SET,
         );
         assert!(
             result.is_ok(),
@@ -2123,10 +2134,10 @@ fn test_verify_pes_confirmation_multiple_signatures_tsa_fallback() {
         );
         let result = verify_pes_confirmation(
             &first_valid_bytes,
-            &pes_key_set,
+            &pes_ref_with_tsa(&pes_key_set, &tsa_ref_value),
             endorsement_bytes,
             Some(&trusted_endorser_key),
-            Some(&tsa_ref_value),
+            CURRENT_TIME_IGNORED_FOR_KEY_SET,
         );
         assert!(
             result.is_ok(),
@@ -2183,10 +2194,10 @@ fn test_verify_pes_endorsement_with_globalsign_token_fails_mismatched_signatures
         // PES signature, so the signature has no verified timestamp.
         let confirmation_err = verify_pes_confirmation(
             &confirmation_with_token,
-            &pes_key_set,
+            &pes_ref_with_tsa(&pes_key_set, &tsa_ref_value),
             &endorsement_bytes,
             Some(&trusted_endorser_key),
-            Some(&tsa_ref_value),
+            CURRENT_TIME_IGNORED_FOR_KEY_SET,
         )
         .expect_err("expected validation to fail due to mismatched signatures");
         assert_eq!(
@@ -2220,10 +2231,10 @@ fn test_verify_pes_endorsement_with_globalsign_token_fails_mismatched_signatures
         attach_time_stamp_tokens(&pes_confirmation_bytes, &[&globalsign_token_der]);
     let untrusted_confirmation_err = verify_pes_confirmation(
         &confirmation_with_bundled_root,
-        &pes_key_set,
+        &pes_ref_with_tsa(&pes_key_set, &untrusted_tsa_ref),
         &endorsement_bytes,
         Some(&trusted_endorser_key),
-        Some(&untrusted_tsa_ref),
+        CURRENT_TIME_IGNORED_FOR_KEY_SET,
     )
     .expect_err("expected failure when GlobalSign root is not in trusted TSA roots");
     assert_eq!(

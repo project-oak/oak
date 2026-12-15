@@ -494,7 +494,17 @@ fn test_certificate_validity_at_current_time() {
     assert!(f.verify(&conf, &anchors).is_ok());
 
     // The certificate has expired; the endorsement statement is still valid.
-    assert!(f.verify_at(make_instant!("2028-06-01T00:00:00Z"), &conf, &anchors).is_err());
+    let after_expiry = make_instant!("2028-06-01T00:00:00Z");
+    assert!(f.verify_at(after_expiry, &conf, &anchors).is_err());
+
+    // `verify_pes_confirmation` checks the certificate at the given time too.
+    let pes_ref_value =
+        PesReferenceValue { trust_anchor_set: anchors.trust_anchor_set, ..Default::default() };
+    let verify_confirmation = |time| {
+        verify_pes_confirmation(&conf, &pes_ref_value, &f.endorsement.serialized, None, time)
+    };
+    assert!(verify_confirmation(valid_time()).is_ok());
+    assert!(verify_confirmation(after_expiry).is_err());
 }
 
 /// A [`Fixture`] plus a TSA to timestamp the PES signature made by `leaf_key`.

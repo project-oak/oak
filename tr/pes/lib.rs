@@ -47,7 +47,7 @@ use oak_proto_rust::{
     },
     oak::attestation::v1::{
         CertificateTrustAnchorSet, Claim, Endorsement, KeyType, PesEndorsementReferenceValue,
-        TsaReferenceValue, VerifyingKey, VerifyingKeySet,
+        PesReferenceValue, TsaReferenceValue, VerifyingKey, VerifyingKeySet,
         certificate_trust_anchor::SigningLeafConstraints, tsa_reference_value,
     },
 };
@@ -162,59 +162,46 @@ fn parse_pes_signature_verifiers<'a>(
     Ok(verifiers)
 }
 
-/// Verifies a PES confirmation (serialized `PublicEndorsement`) against a PES
-/// public key set and an optional Time-Stamp Authority (TSA) reference value.
+/// Verifies a PES confirmation (serialized `PublicEndorsement`) against a
+/// reference value.
 ///
-/// Verification succeeds if at least one signature in
-/// `PublicEndorsement.endorsement_signatures` matches a trusted key in
-/// `pes_key_set`, verifies cryptographically, and — when `tsa_ref_value`
-/// selects [`tsa_reference_value::Type::TimeStampToken`] — carries at least one
-/// RFC 3161 `TimeStampToken` (<https://www.rfc-editor.org/rfc/rfc3161>) whose
-/// CMS signature, message imprint, TSA certificate chain against a trusted root
-/// CA in `tsa_ref_value`, and issuance time within the PES X.509 certificate
-/// validity window are all valid.
-///
-/// If `tsa_ref_value` is `None` or `Some` with
-/// [`tsa_reference_value::Type::Skip`] selected, TSA timestamp verification is
-/// skipped and only the PES confirmation signature is verified. If
-/// `tsa_ref_value` is `Some` with `type` unset (`None`), verification fails.
+/// Validates the PES confirmation signature (against `trust_anchor_set` or
+/// `key_set`), optional RFC 3161 TSA timestamp tokens, the endorser key, and
+/// that the confirmation is for the expected endorsement.
 ///
 /// # Arguments
 ///
-/// * `pes_confirmation_bytes`: The serialized `PublicEndorsement` from PES.
-/// * `pes_key_set`: The trusted public keys for verifying the PES signature.
-/// * `expected_endorsement_bytes`: The expected serialized endorsement that
-///   should match the one in the confirmation.
-/// * `trusted_endorser_key`: An optional trusted endorser key. When `Some`, the
-///   endorser key in the PES confirmation is verified to match this key. When
-///   `None`, endorser key matching is skipped (trust is established via PES
-///   signature and publisher ID).
-/// * `tsa_ref_value`: Optional TSA reference value (see
-///   `oak.attestation.v1.TsaReferenceValue` in
-///   `proto/attestation/reference_value.proto`) controlling validation of RFC
-///   3161 timestamp tokens attached to PES signatures.
-///
-/// # Returns
-///
-/// `Ok(())` if verification succeeds, or an error otherwise.
+/// * `pes_confirmation_bytes`: Serialized `PublicEndorsement` from PES.
+/// * `pes_ref_value`: Trusted PES key set and/or certificate trust anchor set,
+///   and optional TSA reference value.
+/// * `expected_endorsement_bytes`: Serialized endorsement the confirmation must
+///   be for.
+/// * `trusted_endorser_key`: When `Some`, the endorser key in the confirmation
+///   must match it.
+/// * `current_time`: Current UTC time as an [`Instant`].
 pub fn verify_pes_confirmation(
     pes_confirmation_bytes: &[u8],
-    pes_key_set: &VerifyingKeySet,
+    pes_ref_value: &PesReferenceValue,
     expected_endorsement_bytes: &[u8],
     trusted_endorser_key: Option<&VerifyingKey>,
-    tsa_ref_value: Option<&TsaReferenceValue>,
+    current_time: Instant,
 ) -> anyhow::Result<()> {
+    let verifiers = parse_pes_signature_verifiers(
+        pes_ref_value.key_set.as_ref(),
+        pes_ref_value.trust_anchor_set.as_ref(),
+    )?;
     verify_pes_confirmation_with_verifiers(
         pes_confirmation_bytes,
-        &[PesSignatureVerifier::KeySet(pes_key_set)],
+        &verifiers,
         expected_endorsement_bytes,
         trusted_endorser_key,
-        tsa_ref_value,
-        Instant::UNIX_EPOCH,
+        pes_ref_value.tsa.as_ref(),
+        current_time,
     )
 }
 
-/// Verifies a PES confirmation with already parsed `verifiers`.
+/// Verifies a PES confirmation with already parsed `verifiers`. See
+/// [`verify_pes_confirmation`].
 fn verify_pes_confirmation_with_verifiers(
     pes_confirmation_bytes: &[u8],
     verifiers: &[PesSignatureVerifier<'_>],
