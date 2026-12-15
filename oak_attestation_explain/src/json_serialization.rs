@@ -525,8 +525,13 @@ fn serialize_c2sp_tlog_proof_reference_value(
     json!({})
 }
 
-fn serialize_pes_reference_value(_instance: &PesReferenceValue) -> serde_json::Value {
-    json!({})
+fn serialize_pes_reference_value(instance: &PesReferenceValue) -> serde_json::Value {
+    let PesReferenceValue { key_set, trust_anchor_set, tsa } = instance;
+    json!({
+        "key_set": key_set.as_ref().map(serialize_verifying_key_set),
+        "trust_anchor_set": trust_anchor_set.as_ref().map(serialize_certificate_trust_anchor_set),
+        "tsa": tsa.as_ref().map(serialize_tsa_reference_value),
+    })
 }
 
 fn serialize_tlog_reference_values(instance: &TLogReferenceValues) -> serde_json::Value {
@@ -635,19 +640,48 @@ fn serialize_tsa_reference_value(instance: &TsaReferenceValue) -> serde_json::Va
     }
 }
 
+fn serialize_certificate_trust_anchor(instance: &CertificateTrustAnchor) -> serde_json::Value {
+    let CertificateTrustAnchor { trusted_certificate_der, signing_leaf_constraints } = instance;
+    let mut result = json!({
+        "trusted_certificate_der": hex::encode(trusted_certificate_der),
+    });
+    match signing_leaf_constraints {
+        Some(certificate_trust_anchor::SigningLeafConstraints::Skip(instance)) => {
+            result["skip"] = serialize_skip_verification(instance);
+        }
+        Some(certificate_trust_anchor::SigningLeafConstraints::AllowedSpiffeIds(instance)) => {
+            result["allowed_spiffe_ids"] = serialize_string_literals(instance);
+        }
+        None => {}
+    }
+    result
+}
+
+fn serialize_certificate_trust_anchor_set(
+    instance: &CertificateTrustAnchorSet,
+) -> serde_json::Value {
+    let CertificateTrustAnchorSet { trust_anchors } = instance;
+    json!({
+        "trust_anchors": trust_anchors
+            .iter()
+            .map(serialize_certificate_trust_anchor)
+            .collect::<Vec<_>>(),
+    })
+}
+
 pub fn serialize_pes_endorsement_reference_value(
     instance: &PesEndorsementReferenceValue,
 ) -> serde_json::Value {
     let PesEndorsementReferenceValue {
         key_set,
+        trust_anchor_set,
         publisher_id,
         additional_required_claims,
         tsa,
-        // TODO: b/588341210 - Implementation missing
-        trust_anchor_set: _,
     } = instance;
     json!({
         "key_set": key_set.as_ref().map(serialize_verifying_key_set),
+        "trust_anchor_set": trust_anchor_set.as_ref().map(serialize_certificate_trust_anchor_set),
         "publisher_id": publisher_id,
         "additional_required_claims": additional_required_claims.as_ref().map(serialize_claim_reference_value),
         "tsa": tsa.as_ref().map(serialize_tsa_reference_value),
@@ -1146,10 +1180,7 @@ pub fn serialize_reference_values(instance: &ReferenceValues) -> serde_json::Val
 
 #[cfg(test)]
 mod tests {
-    use oak_proto_rust::oak::attestation::v1::{
-        EndorsementReferenceValue, MpmReferenceValue, MpmVersionIds, SkipVerification,
-        mpm_reference_value,
-    };
+    use oak_proto_rust::oak::attestation::v1::certificate_trust_anchor::SigningLeafConstraints;
 
     use super::*;
 
@@ -1193,5 +1224,115 @@ mod tests {
         assert_eq!(arr.len(), 2);
         assert_eq!(arr[0], serde_json::json!("v1.0"));
         assert_eq!(arr[1], serde_json::json!("v2.0"));
+    }
+
+    #[test]
+    fn serialize_certificate_trust_anchor_set_variants_and_empty() {
+        assert_eq!(
+            serialize_certificate_trust_anchor_set(&CertificateTrustAnchorSet::default()),
+            serde_json::json!({ "trust_anchors": [] })
+        );
+
+        let anchor_set = CertificateTrustAnchorSet {
+            trust_anchors: vec![
+                CertificateTrustAnchor {
+                    trusted_certificate_der: vec![0x30, 0x82, 0x0a, 0xff],
+                    signing_leaf_constraints: Some(SigningLeafConstraints::AllowedSpiffeIds(
+                        StringLiterals {
+                            value: vec![
+                                "spiffe://example.org/pes-1".to_string(),
+                                "spiffe://example.org/pes-2".to_string(),
+                            ],
+                        },
+                    )),
+                },
+                CertificateTrustAnchor {
+                    trusted_certificate_der: vec![0x01, 0x02],
+                    signing_leaf_constraints: Some(SigningLeafConstraints::AllowedSpiffeIds(
+                        StringLiterals::default(),
+                    )),
+                },
+                CertificateTrustAnchor {
+                    trusted_certificate_der: vec![0x03, 0x04],
+                    signing_leaf_constraints: Some(SigningLeafConstraints::Skip(
+                        SkipVerification {},
+                    )),
+                },
+                CertificateTrustAnchor::default(),
+            ],
+        };
+
+        assert_eq!(
+            serialize_certificate_trust_anchor_set(&anchor_set),
+            serde_json::json!({
+                "trust_anchors": [
+                    {
+                        "trusted_certificate_der": "30820aff",
+                        "allowed_spiffe_ids": [
+                            "spiffe://example.org/pes-1",
+                            "spiffe://example.org/pes-2",
+                        ],
+                    },
+                    {
+                        "trusted_certificate_der": "0102",
+                        "allowed_spiffe_ids": [],
+                    },
+                    {
+                        "trusted_certificate_der": "0304",
+                        "skip": {},
+                    },
+                    {
+                        "trusted_certificate_der": "",
+                    },
+                ],
+            })
+        );
+    }
+
+    #[test]
+    fn serialize_pes_endorsement_reference_value_trust_anchor_set() {
+        assert_eq!(
+            serialize_pes_endorsement_reference_value(&PesEndorsementReferenceValue::default()),
+            serde_json::json!({ "publisher_id": "" })
+        );
+
+        let with_anchors = PesEndorsementReferenceValue {
+            key_set: Some(VerifyingKeySet::default()),
+            trust_anchor_set: Some(CertificateTrustAnchorSet::default()),
+            publisher_id: "pub-1".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            serialize_pes_endorsement_reference_value(&with_anchors),
+            serde_json::json!({
+                "key_set": { "keys": [] },
+                "trust_anchor_set": { "trust_anchors": [] },
+                "publisher_id": "pub-1",
+            })
+        );
+    }
+
+    #[test]
+    fn serialize_pes_reference_value_fields() {
+        assert_eq!(
+            serialize_pes_reference_value(&PesReferenceValue::default()),
+            serde_json::json!({})
+        );
+
+        let populated = PesReferenceValue {
+            key_set: Some(VerifyingKeySet::default()),
+            trust_anchor_set: Some(CertificateTrustAnchorSet::default()),
+            tsa: Some(TsaReferenceValue {
+                r#type: Some(tsa_reference_value::Type::Skip(SkipVerification {})),
+            }),
+        };
+        assert_eq!(
+            serialize_pes_reference_value(&populated),
+            serde_json::json!({
+                "key_set": { "keys": [] },
+                "trust_anchor_set": { "trust_anchors": [] },
+                "tsa": { "skip": {} },
+            })
+        );
     }
 }

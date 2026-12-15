@@ -14,7 +14,7 @@
 # limitations under the License.
 #
 
-load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test_suite")
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test", "rust_test_suite")
 
 package(
     default_visibility = ["//:default_visibility"],
@@ -36,6 +36,12 @@ rust_library(
         "@oak_crates_index//:yaml_serde",
         "@oak_crates_index//:zerocopy",
     ],
+)
+
+rust_test(
+    name = "oak_attestation_explain_tests",
+    crate = ":oak_attestation_explain",
+    target_compatible_with = ["@platforms//os:linux"],
 )
 
 rust_test_suite(
