@@ -114,6 +114,9 @@ pub enum TimeStampTokenError {
     #[error("missing TimeStampToken in PES signature")]
     MissingTimeStampToken,
 
+    #[error("no TimeStampToken in PES signature has a valid timestamp")]
+    NoValidSignatureTimestamp,
+
     #[error("unexpected CMS content type {0}, expected id-signedData")]
     UnexpectedContentType(ObjectIdentifier),
 

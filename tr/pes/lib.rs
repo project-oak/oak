@@ -344,6 +344,9 @@ fn verify_single_pes_signature(
     tsa_roots: &TsaRoots,
     current_time: Instant,
 ) -> anyhow::Result<()> {
+    let signature_timestamps = get_signature_timestamps_if_required(pes_signature, tsa_roots);
+    let signature_timestamps = signature_timestamps.as_deref();
+
     let mut errors = Vec::new();
     for (idx, verifier) in verifiers.iter().enumerate() {
         let result = match verifier {
@@ -353,12 +356,12 @@ fn verify_single_pes_signature(
                     pae_bytes,
                     cert,
                     leaf_constraints,
-                    tsa_roots,
+                    signature_timestamps,
                     current_time,
                 )
             }
             PesSignatureVerifier::KeySet(key_set) => {
-                verify_with_key_set(pes_signature, key_set, pae_bytes, tsa_roots)
+                verify_with_key_set(pes_signature, key_set, pae_bytes, signature_timestamps)
             }
         };
         match result {
@@ -373,11 +376,17 @@ fn verify_single_pes_signature(
     Err(join_indexed_errors("verifying PES signature", "verifier", errors))
 }
 
+/// Verifies a PES signature against the key set. Succeeds if the PES public
+/// key of the signature:
+/// - is one of the keys in `pes_key_set`,
+/// - is the key that signed `pae_bytes`,
+/// - comes in an X.509 certificate that is valid at some timestamp in
+///   `signature_timestamps`, unless `signature_timestamps` is `None`.
 fn verify_with_key_set(
     pes_signature: &PesSignature,
     pes_key_set: &VerifyingKeySet,
     pae_bytes: &[u8],
-    tsa_roots: &TsaRoots,
+    signature_timestamps: Option<&[Instant]>,
 ) -> anyhow::Result<()> {
     let pes_vm = pes_signature
         .verification_material
@@ -420,62 +429,83 @@ fn verify_with_key_set(
         }
     }
 
-    if let TsaRoots::Roots(tsa_root_certs) = tsa_roots {
-        anyhow::ensure!(
-            !pes_signature.time_stamp_token.is_empty(),
-            time_stamp_token::TimeStampTokenError::MissingTimeStampToken
-        );
+    if let Some(signature_timestamps) = signature_timestamps {
         let pes_cert = pes_cert.as_ref().ok_or_else(|| {
             anyhow::anyhow!(
-                "verification material for PES signature must be an X.509 certificate when timestamp token is present"
+                "verification material for PES signature must be an X.509 certificate when TSA verification is enabled"
             )
         })?;
-        let mut token_errors = Vec::new();
-        let mut token_verified = false;
-        for (idx, token) in pes_signature.time_stamp_token.iter().enumerate() {
-            match time_stamp_token::verify_time_stamp_token(
-                &token.der_bytes,
-                &pes_signature.signature,
-                tsa_root_certs,
-            ) {
-                Ok(gen_time) => match x509::verify_cert_validity_contains(pes_cert, gen_time)
-                    .context("checking PES certificate validity")
-                {
-                    Ok(()) => {
-                        token_verified = true;
-                        break;
-                    }
-                    Err(err) => {
-                        token_errors.push((idx, err));
-                    }
-                },
-                Err(err) => {
-                    token_errors.push((idx, anyhow::Error::new(err)));
-                }
-            }
-        }
-        if !token_verified {
-            return Err(join_indexed_errors(
-                "verifying RFC 3161 timestamp tokens",
-                "time_stamp_token",
-                token_errors,
-            ));
-        }
+        anyhow::ensure!(
+            signature_timestamps
+                .iter()
+                .any(|&timestamp| x509::verify_cert_validity_contains(pes_cert, timestamp).is_ok()),
+            no_valid_signature_timestamp(pes_signature)
+        );
     }
 
     Ok(())
 }
 
-/// Verifies a PES signature against a single trust anchor: the PES leaf
-/// certificate must satisfy `leaf_constraints`, be `anchor` itself or be
-/// issued directly by it (no intermediate certificates), be valid (along with
-/// `anchor`) at `current_time`, and hold the key that signed `pae_bytes`.
+/// Returns the verified timestamps of `pes_signature` if `tsa_roots` requires
+/// a timestamp, and `None` otherwise.
+fn get_signature_timestamps_if_required(
+    pes_signature: &PesSignature,
+    tsa_roots: &TsaRoots,
+) -> Option<Vec<Instant>> {
+    match tsa_roots {
+        TsaRoots::Disabled => None,
+        TsaRoots::Roots(tsa_root_certs) => {
+            Some(get_verified_signature_timestamps(pes_signature, tsa_root_certs))
+        }
+    }
+}
+
+/// Returns the timestamps of the RFC 3161 tokens of `pes_signature` that
+/// verify under `tsa_root_certs`. Tokens that do not verify are skipped.
+fn get_verified_signature_timestamps(
+    pes_signature: &PesSignature,
+    tsa_root_certs: &[x509_cert::Certificate],
+) -> Vec<Instant> {
+    pes_signature
+        .time_stamp_token
+        .iter()
+        .filter_map(|token| {
+            time_stamp_token::verify_time_stamp_token(
+                &token.der_bytes,
+                &pes_signature.signature,
+                tsa_root_certs,
+            )
+            .ok()
+        })
+        .collect()
+}
+
+/// The error for a PES signature that has no verified timestamp at which its
+/// certificate is valid: either it carries no RFC 3161 token, or none of its
+/// tokens gives such a timestamp.
+fn no_valid_signature_timestamp(pes_signature: &PesSignature) -> anyhow::Error {
+    let error = if pes_signature.time_stamp_token.is_empty() {
+        time_stamp_token::TimeStampTokenError::MissingTimeStampToken
+    } else {
+        time_stamp_token::TimeStampTokenError::NoValidSignatureTimestamp
+    };
+    anyhow::Error::new(error).context("verifying RFC 3161 timestamp tokens")
+}
+
+/// Verifies a PES signature against a single trust anchor. Succeeds if the
+/// PES leaf certificate of the signature:
+/// - satisfies `leaf_constraints`,
+/// - is `anchor` itself or is issued directly by it,
+/// - is valid, together with `anchor`, at `current_time` if
+///   `signature_timestamps` is `None`, and otherwise at some timestamp in
+///   `signature_timestamps`,
+/// - holds the key that signed `pae_bytes`.
 fn verify_with_trust_anchor(
     pes_signature: &PesSignature,
     pae_bytes: &[u8],
     anchor: &x509_cert::Certificate,
     leaf_constraints: &SigningLeafConstraints,
-    tsa_roots: &TsaRoots,
+    signature_timestamps: Option<&[Instant]>,
     current_time: Instant,
 ) -> anyhow::Result<()> {
     let Some(VerificationMaterial::X509Certificate(pes_cert)) = pes_signature
@@ -513,13 +543,12 @@ fn verify_with_trust_anchor(
         )
         .context("verifying PES certificate chain")
     };
-    match tsa_roots {
-        TsaRoots::Disabled => verify_chain(current_time)?,
-        TsaRoots::Roots(_) => {
-            // TODO: b/588341504 - Validate certificate chains at verified RFC
-            // 3161 TimeStampToken genTime in follow-up CL.
-            anyhow::bail!("TSA timestamp verification with trust_anchor_set is not yet supported");
-        }
+    match signature_timestamps {
+        None => verify_chain(current_time)?,
+        Some(signature_timestamps) => anyhow::ensure!(
+            signature_timestamps.iter().any(|&timestamp| verify_chain(timestamp).is_ok()),
+            no_valid_signature_timestamp(pes_signature)
+        ),
     }
 
     let spki = &leaf.tbs_certificate.subject_public_key_info;
@@ -551,12 +580,9 @@ fn single_uri_san(leaf: &x509_cert::Certificate) -> Option<String> {
 
 /// Verifies a PES signed endorsement against a reference value.
 ///
-/// Validates the PES confirmation signature against `trust_anchor_set` (the PES
-/// certificate must be a trust anchor or be issued directly by one, be valid at
-/// `current_time`, and satisfy its `signing_leaf_constraints`; fails closed if
-/// `tsa` selects `TimeStampToken`), `key_set`, or both, plus optional RFC 3161
-/// TSA timestamp tokens, publisher ID, required claims, validity period, and
-/// subject digest.
+/// Validates the PES confirmation signature (against `trust_anchor_set` or
+/// `key_set`), optional RFC 3161 TSA timestamp tokens, publisher ID, required
+/// claims, validity period, and subject digest.
 ///
 /// # Arguments
 ///

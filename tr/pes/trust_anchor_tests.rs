@@ -38,7 +38,10 @@ use x509_cert::{
 
 use super::*;
 use crate::{
-    tests::{TEST_RSA_2048_PKCS8_DER_B64, make_tsa_ref_value},
+    tests::{
+        TEST_RSA_2048_PKCS8_DER_B64, TestPki, attach_time_stamp_tokens, build_test_tsa_pki,
+        make_tsa_ref_value,
+    },
     x509::chain_tests::{CertSpec, build_cert, default_ca_extensions, make_ext, p256_key},
 };
 
@@ -73,21 +76,58 @@ fn leaf_exts(uris: &[&str]) -> Vec<Extension> {
     exts
 }
 
-/// Self-signed CA certificate, DER-encoded.
-fn ca_der(cn: &str, key: &p256::ecdsa::SigningKey) -> Vec<u8> {
+/// Self-signed CA certificate, DER-encoded, valid `not_before` to `not_after`.
+fn ca_der_valid(
+    cn: &str,
+    key: &p256::ecdsa::SigningKey,
+    not_before: Instant,
+    not_after: Instant,
+) -> Vec<u8> {
     build_cert(&CertSpec {
         version: Version::V3,
         serial: 1,
         issuer_cn: cn,
         subject_cn: cn,
-        not_before: make_instant!("2025-01-01T00:00:00Z"),
-        not_after: make_instant!("2030-01-01T00:00:00Z"),
+        not_before,
+        not_after,
         subject_key: key,
         issuer_key: key,
         extensions: default_ca_extensions(None),
     })
     .to_der()
     .unwrap()
+}
+
+/// Self-signed CA certificate, DER-encoded, valid 2025-01-01 to 2030-01-01.
+fn ca_der(cn: &str, key: &p256::ecdsa::SigningKey) -> Vec<u8> {
+    ca_der_valid(
+        cn,
+        key,
+        make_instant!("2025-01-01T00:00:00Z"),
+        make_instant!("2030-01-01T00:00:00Z"),
+    )
+}
+
+/// PES signing certificate for `leaf_key`, valid `not_before` to `not_after`.
+fn leaf_cert_valid(
+    issuer_cn: &str,
+    issuer_key: &p256::ecdsa::SigningKey,
+    leaf_key: &p256::ecdsa::SigningKey,
+    extensions: Vec<Extension>,
+    not_before: Instant,
+    not_after: Instant,
+) -> Certificate {
+    build_cert(&CertSpec {
+        version: Version::V3,
+        serial: 2,
+        issuer_cn,
+        subject_cn: "PES Leaf",
+        not_before,
+        not_after,
+        subject_key: leaf_key,
+        issuer_key,
+        extensions,
+    })
 }
 
 /// PES signing certificate for `leaf_key`, valid 2026-01-01 to 2028-01-01.
@@ -97,17 +137,14 @@ fn leaf_cert(
     leaf_key: &p256::ecdsa::SigningKey,
     extensions: Vec<Extension>,
 ) -> Certificate {
-    build_cert(&CertSpec {
-        version: Version::V3,
-        serial: 2,
+    leaf_cert_valid(
         issuer_cn,
-        subject_cn: "PES Leaf",
-        not_before: make_instant!("2026-01-01T00:00:00Z"),
-        not_after: make_instant!("2028-01-01T00:00:00Z"),
-        subject_key: leaf_key,
         issuer_key,
+        leaf_key,
         extensions,
-    })
+        make_instant!("2026-01-01T00:00:00Z"),
+        make_instant!("2028-01-01T00:00:00Z"),
+    )
 }
 
 fn sign_p256(key: &p256::ecdsa::SigningKey, msg: &[u8]) -> Vec<u8> {
@@ -450,7 +487,7 @@ fn test_leaf_key_types() {
 }
 
 #[test]
-fn test_certificate_validity_and_tsa() {
+fn test_certificate_validity_at_current_time() {
     let f = Fixture::new();
     let conf = f.cert_conf(&f.leaf(leaf_exts(&[ID])));
     let anchors = ref_value(None, Some(vec![anchor(&f.root, ids(&[ID]))]));
@@ -458,9 +495,129 @@ fn test_certificate_validity_and_tsa() {
 
     // The certificate has expired; the endorsement statement is still valid.
     assert!(f.verify_at(make_instant!("2028-06-01T00:00:00Z"), &conf, &anchors).is_err());
+}
 
-    // TODO: b/588341504 - Requiring a timestamp token is not supported for
-    // trust anchors yet.
-    let tsa = Some(make_tsa_ref_value(f.root.clone()));
-    assert!(f.verify(&conf, &PesEndorsementReferenceValue { tsa, ..anchors }).is_err());
+/// A [`Fixture`] plus a TSA to timestamp the PES signature made by `leaf_key`.
+struct TsaFixture {
+    f: Fixture,
+    tsa: TestPki,
+    /// TSA root certificate (DER) that the reference value trusts.
+    trusted_tsa_root: Vec<u8>,
+    sig: Vec<u8>,
+}
+
+impl TsaFixture {
+    fn new() -> Self {
+        let f = Fixture::new();
+        let tsa = build_test_tsa_pki();
+        let trusted_tsa_root = tsa.root_cert.to_der().unwrap();
+        let sig = sign_p256(&f.leaf_key, &f.pae);
+        Self { f, tsa, trusted_tsa_root, sig }
+    }
+
+    /// Certificate for `leaf_key` issued by `root`, valid `not_before` to
+    /// `not_after`.
+    fn leaf_valid(&self, not_before: Instant, not_after: Instant) -> Certificate {
+        let (f, exts) = (&self.f, leaf_exts(&[ID]));
+        leaf_cert_valid("Root", &f.root_key, &f.leaf_key, exts, not_before, not_after)
+    }
+
+    /// `root` valid `not_before` to `not_after` instead.
+    fn anchor_valid(&self, not_before: Instant, not_after: Instant) -> Vec<u8> {
+        ca_der_valid("Root", &self.f.root_key, not_before, not_after)
+    }
+
+    /// Token of the TSA for the PES signature, timestamped at `time`.
+    fn token_at(&self, time: Instant) -> Vec<u8> {
+        self.tsa.issue_token(&self.sig, time)
+    }
+
+    /// Verifies, on 2027-06-15, a confirmation carrying `leaf` and `tokens`
+    /// against a reference value that trusts `anchor_der` and requires a
+    /// timestamp from a TSA under `trusted_tsa_root`.
+    fn verify(
+        &self,
+        leaf: &Certificate,
+        anchor_der: &[u8],
+        tokens: &[&[u8]],
+    ) -> anyhow::Result<DefaultStatement> {
+        let conf = attach_time_stamp_tokens(&self.f.conf(cert_vm(leaf), &self.sig), tokens);
+        let ref_value = PesEndorsementReferenceValue {
+            tsa: Some(make_tsa_ref_value(self.trusted_tsa_root.clone())),
+            ..ref_value(None, Some(vec![anchor(anchor_der, ids(&[ID]))]))
+        };
+        self.f.verify_at(make_instant!("2027-06-15T00:00:00Z"), &conf, &ref_value)
+    }
+}
+
+/// The leaf and the anchor must be valid at the timestamp, not at the time of
+/// verification (2027-06-15).
+#[test]
+fn test_accepted_with_required_timestamp() {
+    let t = TsaFixture::new();
+    let (leaf, anchor) = (&t.f.leaf(leaf_exts(&[ID])), &t.f.root);
+    let leaf_until_2027 =
+        &t.leaf_valid(make_instant!("2026-01-01T00:00:00Z"), make_instant!("2027-01-01T00:00:00Z"));
+    let anchor_until_2027 = &t
+        .anchor_valid(make_instant!("2025-01-01T00:00:00Z"), make_instant!("2027-01-01T00:00:00Z"));
+    let token_jun_2026: &[u8] = &t.token_at(make_instant!("2026-06-15T00:00:00Z"));
+    let token_jun_2027: &[u8] = &t.token_at(make_instant!("2027-06-15T00:00:00Z"));
+
+    for (label, leaf, anchor, tokens) in [
+        ("timestamped within leaf and anchor validity", leaf, anchor, vec![token_jun_2026]),
+        ("leaf expired since it was timestamped", leaf_until_2027, anchor, vec![token_jun_2026]),
+        ("anchor expired since it was timestamped", leaf, anchor_until_2027, vec![token_jun_2026]),
+        (
+            "three tokens, only the last one usable",
+            leaf_until_2027,
+            anchor,
+            vec![b"junk".as_slice(), token_jun_2027, token_jun_2026],
+        ),
+    ] {
+        let result = t.verify(leaf, anchor, &tokens);
+        assert!(result.is_ok(), "{label}: {:?}", result.err());
+    }
+}
+
+#[test]
+fn test_rejected_with_required_timestamp() {
+    let t = TsaFixture::new();
+    let (leaf, anchor) = (&t.f.leaf(leaf_exts(&[ID])), &t.f.root);
+    let token_jun_2026: &[u8] = &t.token_at(make_instant!("2026-06-15T00:00:00Z"));
+    assert!(t.verify(leaf, anchor, &[token_jun_2026]).is_ok());
+
+    let token_jun_2027: &[u8] = &t.token_at(make_instant!("2027-06-15T00:00:00Z"));
+    let token_for_other_signature: &[u8] =
+        &t.tsa.issue_token(b"other signature", make_instant!("2026-06-15T00:00:00Z"));
+    let leaf_from_sep_2026 =
+        &t.leaf_valid(make_instant!("2026-09-01T00:00:00Z"), make_instant!("2028-01-01T00:00:00Z"));
+    let leaf_until_2027 =
+        &t.leaf_valid(make_instant!("2026-01-01T00:00:00Z"), make_instant!("2027-01-01T00:00:00Z"));
+    let anchor_from_sep_2026 = &t
+        .anchor_valid(make_instant!("2026-09-01T00:00:00Z"), make_instant!("2030-01-01T00:00:00Z"));
+    let anchor_until_2027 = &t
+        .anchor_valid(make_instant!("2025-01-01T00:00:00Z"), make_instant!("2027-01-01T00:00:00Z"));
+
+    // Each row changes one thing from the accepted call above.
+    for (label, leaf, anchor, tokens) in [
+        ("signature has no token", leaf, anchor, vec![]),
+        ("token for a different signature", leaf, anchor, vec![token_for_other_signature]),
+        ("timestamped before leaf validity", leaf_from_sep_2026, anchor, vec![token_jun_2026]),
+        ("timestamped after leaf validity", leaf_until_2027, anchor, vec![token_jun_2027]),
+        ("timestamped before anchor validity", leaf, anchor_from_sep_2026, vec![token_jun_2026]),
+        ("timestamped after anchor validity", leaf, anchor_until_2027, vec![token_jun_2027]),
+    ] {
+        assert!(t.verify(leaf, anchor, &tokens).is_err(), "{label}");
+    }
+}
+
+#[test]
+fn test_rejected_with_timestamp_from_untrusted_tsa() {
+    let mut t = TsaFixture::new();
+    let (leaf, anchor) = (t.f.leaf(leaf_exts(&[ID])), t.f.root.clone());
+    let token = t.token_at(make_instant!("2026-06-15T00:00:00Z"));
+    assert!(t.verify(&leaf, &anchor, &[&token]).is_ok());
+
+    t.trusted_tsa_root = t.f.other_root.clone();
+    assert!(t.verify(&leaf, &anchor, &[&token]).is_err());
 }

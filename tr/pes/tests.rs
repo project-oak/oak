@@ -631,14 +631,28 @@ fn test_parse_pes_confirmation_json_file() {
     );
 }
 
-struct TestPki {
-    root_cert: x509_cert::Certificate,
+pub(crate) struct TestPki {
+    pub(crate) root_cert: x509_cert::Certificate,
     intermediate_cert: x509_cert::Certificate,
     signer_cert: x509_cert::Certificate,
     signer_key: p256::ecdsa::SigningKey,
 }
 
-fn build_test_tsa_pki() -> TestPki {
+impl TestPki {
+    pub(crate) fn issue_token(&self, pes_signature: &[u8], gen_time: Instant) -> Vec<u8> {
+        build_test_time_stamp_token_der(
+            pes_signature,
+            gen_time,
+            &[&self.signer_cert, &self.intermediate_cert],
+            "Test TSA Intermediate CA",
+            3,
+            None,
+            &self.signer_key,
+        )
+    }
+}
+
+pub(crate) fn build_test_tsa_pki() -> TestPki {
     use oak_time::make_instant;
     use x509_cert::{Version, der::asn1::OctetString, ext::pkix::SubjectKeyIdentifier};
 
@@ -960,8 +974,8 @@ fn test_verify_pes_confirmation_tsa_gen_time_pes_cert_validity_boundaries() {
         )
         .expect_err("expected failure when gen_time is outside PES certificate validity");
         assert_eq!(
-            err.downcast_ref::<x509::X509Error>(),
-            Some(&x509::X509Error::CertificateValidityPeriod),
+            err.downcast_ref::<time_stamp_token::TimeStampTokenError>(),
+            Some(&time_stamp_token::TimeStampTokenError::NoValidSignatureTimestamp),
             "unexpected error chain: {err:#}"
         );
     }
@@ -1474,7 +1488,10 @@ fn extract_pes_signature_bytes(pes_confirmation_bytes: &[u8]) -> Vec<u8> {
     STANDARD.decode(sig_b64).unwrap()
 }
 
-fn attach_time_stamp_tokens(pes_confirmation_bytes: &[u8], tokens_der: &[&[u8]]) -> Vec<u8> {
+pub(crate) fn attach_time_stamp_tokens(
+    pes_confirmation_bytes: &[u8],
+    tokens_der: &[&[u8]],
+) -> Vec<u8> {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     let mut json_val: serde_json::Value = serde_json::from_slice(pes_confirmation_bytes).unwrap();
     json_val["endorsementSignatures"][0]["timeStampToken"] = serde_json::Value::Array(
@@ -1490,15 +1507,7 @@ fn build_valid_test_token_der(pes_signature: &[u8], pki: &TestPki) -> Vec<u8> {
     use oak_time::make_instant;
     // PES cert validity is 2026-05-07T15:52:37Z .. 2027-05-07T15:52:37Z.
     // Use a fractional-second RFC 3161 genTime inside that window.
-    build_test_time_stamp_token_der(
-        pes_signature,
-        make_instant!("2026-06-15T12:00:00.25Z"),
-        &[&pki.signer_cert, &pki.intermediate_cert],
-        "Test TSA Intermediate CA",
-        3,
-        None,
-        &pki.signer_key,
-    )
+    pki.issue_token(pes_signature, make_instant!("2026-06-15T12:00:00.25Z"))
 }
 
 #[test]
@@ -1532,9 +1541,8 @@ fn test_verify_pes_endorsement_with_valid_time_stamp_token_succeeds() {
     );
     assert!(result.is_ok(), "verify_pes_endorsement failed: {:?}", result.err());
 
-    // Trust anchors configured next to the key set do not get in the way:
-    // they do not support TSA verification yet, and the key set still accepts
-    // the signature with its timestamp token.
+    // A non-matching trust anchor next to the key set falls back to the key
+    // set.
     use oak_proto_rust::oak::attestation::v1::{
         CertificateTrustAnchor, CertificateTrustAnchorSet,
         certificate_trust_anchor::SigningLeafConstraints,
@@ -1626,7 +1634,7 @@ fn test_verify_pes_confirmation_multiple_time_stamp_tokens_first_invalid_second_
     .expect_err("expected failure when only the invalid timestamp token is present");
     assert_eq!(
         invalid_only_err.downcast_ref::<time_stamp_token::TimeStampTokenError>(),
-        Some(&time_stamp_token::TimeStampTokenError::MessageImprintMismatch),
+        Some(&time_stamp_token::TimeStampTokenError::NoValidSignatureTimestamp),
         "unexpected error chain: {invalid_only_err:#}"
     );
 
@@ -1677,7 +1685,7 @@ fn test_verify_pes_confirmation_multiple_time_stamp_tokens_first_valid_second_in
     .expect_err("expected failure when only the invalid timestamp token is present");
     assert_eq!(
         invalid_only_err.downcast_ref::<time_stamp_token::TimeStampTokenError>(),
-        Some(&time_stamp_token::TimeStampTokenError::MessageImprintMismatch),
+        Some(&time_stamp_token::TimeStampTokenError::NoValidSignatureTimestamp),
         "unexpected error chain: {invalid_only_err:#}"
     );
 
@@ -1742,7 +1750,7 @@ fn test_verify_pes_confirmation_multiple_time_stamp_tokens_all_invalid_fails() {
     .expect_err("expected failure when all timestamp tokens are invalid");
     assert_eq!(
         err.downcast_ref::<time_stamp_token::TimeStampTokenError>(),
-        Some(&time_stamp_token::TimeStampTokenError::MessageImprintMismatch),
+        Some(&time_stamp_token::TimeStampTokenError::NoValidSignatureTimestamp),
         "unexpected error chain: {err:#}"
     );
 }
@@ -1776,9 +1784,9 @@ fn test_verify_pes_confirmation_tsa_verification() {
     );
     assert!(result.is_ok(), "expected success with valid token, got: {:?}", result.err());
 
-    // Verifying against an untrusted TSA root CA fails with
-    // UntrustedCertificateChain, while a multi-root reference value containing
-    // both the untrusted root and the issuing root succeeds.
+    // Verifying against an untrusted TSA root CA fails, while a multi-root
+    // reference value containing both the untrusted root and the issuing root
+    // succeeds.
     let untrusted_root_key = p256_key(0x55);
     let untrusted_root_cert = build_cert(&CertSpec {
         version: Version::V3,
@@ -1803,9 +1811,7 @@ fn test_verify_pes_confirmation_tsa_verification() {
     .expect_err("expected failure when TSA root CA is untrusted");
     assert_eq!(
         untrusted_root_err.downcast_ref::<time_stamp_token::TimeStampTokenError>(),
-        Some(&time_stamp_token::TimeStampTokenError::X509(
-            x509::X509Error::UntrustedCertificateChain
-        )),
+        Some(&time_stamp_token::TimeStampTokenError::NoValidSignatureTimestamp),
         "unexpected error chain: {untrusted_root_err:#}"
     );
     let multi_root_ref = TsaReferenceValue {
@@ -1845,7 +1851,7 @@ fn test_verify_pes_confirmation_tsa_verification() {
     assert!(
         matches!(
             bad_token_err.downcast_ref::<time_stamp_token::TimeStampTokenError>(),
-            Some(time_stamp_token::TimeStampTokenError::Der(_))
+            Some(time_stamp_token::TimeStampTokenError::NoValidSignatureTimestamp)
         ),
         "unexpected error chain: {bad_token_err:#}"
     );
@@ -2038,8 +2044,8 @@ fn test_verify_pes_confirmation_multiple_signatures_tsa_fallback() {
     let sig_b_with_valid_token =
         with_time_stamp_tokens(&sig_b_without_token, &[&valid_token_b_der]);
 
-    // When all signatures fail TSA verification, errors for every signature and
-    // their underlying TSA causes are reported.
+    // When all signatures fail TSA verification, errors for every signature
+    // are reported.
     let all_bad_bytes = rewrite_endorsement_signatures(
         &pes_confirmation_bytes,
         vec![sig_a_without_token.clone(), sig_b_with_bad_token.clone()],
@@ -2054,15 +2060,13 @@ fn test_verify_pes_confirmation_multiple_signatures_tsa_fallback() {
     .expect_err("expected failure when all signatures fail TSA verification");
     let all_bad_msg = format!("{all_bad_err:#}");
     assert!(
-        all_bad_msg.contains("signature[0]: missing TimeStampToken")
-            && all_bad_msg.contains("signature[1]")
-            && all_bad_msg.contains("time_stamp_token[0]"),
+        all_bad_msg.contains("signature[0]") && all_bad_msg.contains("signature[1]"),
         "expected error details for all attempted signatures, got: {all_bad_msg}"
     );
     assert!(
         matches!(
             all_bad_err.downcast_ref::<time_stamp_token::TimeStampTokenError>(),
-            Some(time_stamp_token::TimeStampTokenError::Der(_))
+            Some(time_stamp_token::TimeStampTokenError::NoValidSignatureTimestamp)
         ),
         "unexpected error chain: {all_bad_err:#}"
     );
@@ -2083,7 +2087,7 @@ fn test_verify_pes_confirmation_multiple_signatures_tsa_fallback() {
     .expect_err("expected failure when timestamp token covers a different PES signature");
     assert_eq!(
         cross_bound_err.downcast_ref::<time_stamp_token::TimeStampTokenError>(),
-        Some(&time_stamp_token::TimeStampTokenError::MessageImprintMismatch),
+        Some(&time_stamp_token::TimeStampTokenError::NoValidSignatureTimestamp),
         "unexpected error chain: {cross_bound_err:#}"
     );
 
@@ -2175,10 +2179,8 @@ fn test_verify_pes_endorsement_with_globalsign_token_fails_mismatched_signatures
             attach_time_stamp_tokens(&pes_confirmation_bytes, &[token_der]);
 
         // Verify via both `verify_pes_confirmation` and
-        // `verify_pes_endorsement`: all GlobalSign CMS signature, EKU,
-        // certificate chain (against GlobalSign Root CA - R6), and PES
-        // certificate validity window checks pass, and validation fails at the
-        // final step due to mismatched signature imprint.
+        // `verify_pes_endorsement`: the GlobalSign token does not cover this
+        // PES signature, so the signature has no verified timestamp.
         let confirmation_err = verify_pes_confirmation(
             &confirmation_with_token,
             &pes_key_set,
@@ -2189,7 +2191,7 @@ fn test_verify_pes_endorsement_with_globalsign_token_fails_mismatched_signatures
         .expect_err("expected validation to fail due to mismatched signatures");
         assert_eq!(
             confirmation_err.downcast_ref::<time_stamp_token::TimeStampTokenError>(),
-            Some(&time_stamp_token::TimeStampTokenError::MessageImprintMismatch),
+            Some(&time_stamp_token::TimeStampTokenError::NoValidSignatureTimestamp),
             "unexpected error chain: {confirmation_err:#}"
         );
 
@@ -2202,15 +2204,14 @@ fn test_verify_pes_endorsement_with_globalsign_token_fails_mismatched_signatures
         .expect_err("expected endorsement verification to fail due to mismatched signatures");
         assert_eq!(
             endorsement_err.downcast_ref::<time_stamp_token::TimeStampTokenError>(),
-            Some(&time_stamp_token::TimeStampTokenError::MessageImprintMismatch),
+            Some(&time_stamp_token::TimeStampTokenError::NoValidSignatureTimestamp),
             "unexpected error chain: {endorsement_err:#}"
         );
     }
 
     // Even though `globalsign_token_der` bundles the self-signed GlobalSign
     // Root CA - R6 in `SignedData.certificates`, trusting a different root CA
-    // rejects the token with UntrustedCertificateChain rather than implicitly
-    // trusting the bundled root.
+    // rejects the token rather than implicitly trusting the bundled root.
     let untrusted_pki = build_test_tsa_pki();
     let untrusted_tsa_ref = make_tsa_ref_value(untrusted_pki.root_cert.to_der().unwrap());
     let untrusted_ref_value =
@@ -2227,9 +2228,7 @@ fn test_verify_pes_endorsement_with_globalsign_token_fails_mismatched_signatures
     .expect_err("expected failure when GlobalSign root is not in trusted TSA roots");
     assert_eq!(
         untrusted_confirmation_err.downcast_ref::<time_stamp_token::TimeStampTokenError>(),
-        Some(&time_stamp_token::TimeStampTokenError::X509(
-            x509::X509Error::UntrustedCertificateChain
-        )),
+        Some(&time_stamp_token::TimeStampTokenError::NoValidSignatureTimestamp),
         "unexpected error chain: {untrusted_confirmation_err:#}"
     );
     let untrusted_endorsement_err = verify_pes_endorsement(
@@ -2241,9 +2240,7 @@ fn test_verify_pes_endorsement_with_globalsign_token_fails_mismatched_signatures
     .expect_err("expected endorsement failure when GlobalSign root is not in trusted TSA roots");
     assert_eq!(
         untrusted_endorsement_err.downcast_ref::<time_stamp_token::TimeStampTokenError>(),
-        Some(&time_stamp_token::TimeStampTokenError::X509(
-            x509::X509Error::UntrustedCertificateChain
-        )),
+        Some(&time_stamp_token::TimeStampTokenError::NoValidSignatureTimestamp),
         "unexpected error chain: {untrusted_endorsement_err:#}"
     );
 }
