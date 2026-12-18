@@ -47,3 +47,18 @@ kt_jvm_test(
         "@rules_kotlin//kotlin/compiler:kotlin-test",
     ],
 )
+
+kt_jvm_test(
+    name = "OakSessionTlsDefaultProviderTest",
+    srcs = ["OakSessionTlsDefaultProviderTest.kt"],
+    data = ["//oak_session/tls/testing:test_keys"],
+    target_compatible_with = ["@platforms//os:linux"],
+    test_class = "com.google.oak.session.tls.OakSessionTlsDefaultProviderTest",
+    deps = [
+        "//java/src/main/java/com/google/oak/session/tls:oak_session_tls",
+        "//java/src/main/java/com/google/oak/util:file_util",
+        "@maven//:junit_junit",
+        "@maven//:org_jetbrains_kotlinx_kotlinx_coroutines_core",
+        "@rules_kotlin//kotlin/compiler:kotlin-test",
+    ],
+)

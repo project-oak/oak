@@ -35,6 +35,8 @@ class OakSessionTls internal constructor(private val engine: SSLEngine) {
 
   companion object {
     private const val MAX_TLS_FRAME_SIZE = 16 * 1024 + 256 // 16KB + overhead
+    private const val SESSION_BINDING_TOKEN_LABEL = "EXPORTER-oak-session-binding"
+    private const val SESSION_BINDING_TOKEN_LENGTH = 32
   }
 
   /**
@@ -139,4 +141,40 @@ class OakSessionTls internal constructor(private val engine: SSLEngine) {
       throw OakSessionTlsException("decryption failed", e)
     }
   }
+
+  /**
+   * Derives a 32-byte session binding token from this established TLS 1.3 session using RFC 8446
+   * Section 7.5 keying material export with the fixed label `"EXPORTER-oak-session-binding"` and
+   * [info] as the exporter context.
+   *
+   * Security contract:
+   * - The returned token is a public value (safe to transmit or sign in the clear) and must never
+   *   be used as cryptographic key material.
+   * - The token binds only to the TLS channel, not to peer identity. It only proves peer
+   *   association once authenticated end-to-end (for example, signed by an attested key); clients
+   *   may install a [CustomCertVerifier] that bypasses certificate verification, and servers may
+   *   run without client authentication.
+   * - Both peers derive the exact same token for the same [info]. If both sides sign binding
+   *   tokens, callers must use role-distinct [info] values to prevent reflection attacks.
+   *
+   * Provider requirements:
+   * - **JVM**: requires a Conscrypt-backed [SSLEngine] (either pass `Conscrypt.newProvider()` to
+   *   `Config.Builder.provider` or install Conscrypt globally as the default JSSE provider).
+   *   Standard JDK JSSE providers throw [OakSessionTlsException].
+   * - **Android**: requires API 31+ and the platform [SSLEngine] via `android.net.ssl.SSLEngines`.
+   *   Leave `Config.Builder.provider` unset (`null`); caller-supplied custom or bundled Conscrypt
+   *   providers are not supported for [getSessionBindingToken] on Android.
+   *
+   * @param info application-specific context bytes for domain separation
+   * @return a 32-byte session binding token bound to this TLS session
+   * @throws OakSessionTlsException if the underlying engine is unsupported or export fails
+   */
+  @Throws(OakSessionTlsException::class)
+  fun getSessionBindingToken(info: ByteArray): ByteArray =
+    KeyingMaterialExporter.export(
+      engine = engine,
+      label = SESSION_BINDING_TOKEN_LABEL,
+      context = info,
+      length = SESSION_BINDING_TOKEN_LENGTH,
+    )
 }

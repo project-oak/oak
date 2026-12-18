@@ -20,6 +20,8 @@ import com.google.oak.util.FileUtil
 import java.nio.ByteBuffer
 import java.security.cert.CertificateException
 import java.util.concurrent.ArrayBlockingQueue
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
@@ -625,6 +627,49 @@ class OakSessionTlsTest {
       result.server!!.session,
       "hello from client explicitly using provider".toByteArray(),
     )
+  }
+
+  @Test
+  fun testGetSessionBindingTokenMatchesAndDiffers() {
+    val serverProvider =
+      OakSessionTlsContext.createIdentityProviderFromFiles(
+        TEST_SERVER_KEY_PATH,
+        TEST_SERVER_CERT_PATH,
+      )
+    val serverCtx =
+      OakSessionTlsContext.create(OakSessionServerTlsContext.Config.builder(serverProvider).build())
+    val clientCtx =
+      OakSessionTlsContext.create(
+        OakSessionClientTlsContext.Config.builder()
+          .serverTrustAnchorProvider(
+            OakSessionTlsContext.createTrustAnchorProviderFromFile(TEST_CA_CERT_PATH)
+          )
+          .build()
+      )
+
+    val first = runHandshake(clientCtx, serverCtx)
+    val second = runHandshake(clientCtx, serverCtx)
+    val clientSession = first.client!!.session
+    val serverSession = first.server!!.session
+
+    val info = "session-binding-info-a".toByteArray()
+    val clientToken = clientSession.getSessionBindingToken(info)
+    val clientTokenAgain = clientSession.getSessionBindingToken(info)
+    val serverToken = serverSession.getSessionBindingToken(info)
+    assertEquals(32, clientToken.size)
+    assertArrayEquals(clientToken, clientTokenAgain)
+    assertArrayEquals(clientToken, serverToken)
+
+    val clientEmptyInfo = clientSession.getSessionBindingToken(ByteArray(0))
+    val serverEmptyInfo = serverSession.getSessionBindingToken(ByteArray(0))
+    assertEquals(32, clientEmptyInfo.size)
+    assertArrayEquals(clientEmptyInfo, serverEmptyInfo)
+    assertFalse(clientEmptyInfo.contentEquals(clientToken))
+
+    val diffInfo = clientSession.getSessionBindingToken("session-binding-info-b".toByteArray())
+    val diffSession = second.client!!.session.getSessionBindingToken(info)
+    assertFalse(clientToken.contentEquals(diffInfo))
+    assertFalse(clientToken.contentEquals(diffSession))
   }
 
   // -- Helper methods --

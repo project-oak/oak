@@ -20,6 +20,7 @@
 
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/string_view.h"
 #include "absl/synchronization/mutex.h"
 #include "gtest/gtest.h"
 #include "oak_session/tls/util.h"
@@ -1122,6 +1123,58 @@ TEST(OakSessionTlsTest, CleanShutdownDoesNotLoopInfinitely) {
   auto decrypted = result.server->session->Decrypt(*shutdown_frame);
   ASSERT_THAT(decrypted, IsOk());
   EXPECT_TRUE(decrypted->empty());
+}
+
+TEST(OakSessionTlsTest, GetSessionBindingTokenMatchesAndDiffers) {
+  auto server_provider =
+      util::CreateFromFiles(kTestServerKeyPath, kTestServerCertPath);
+  ASSERT_THAT(server_provider, IsOk());
+  auto server_ctx = OakSessionTlsContext::Create(ServerContextConfig{
+      .tls_identity_provider = std::move(*server_provider),
+  });
+  ASSERT_THAT(server_ctx, IsOk());
+
+  auto client_ctx = OakSessionTlsContext::Create(ClientContextConfig{
+      .server_trust_anchor_provider =
+          std::move(*util::CreateTrustAnchorFromFile(kTestCaCertPath)),
+  });
+  ASSERT_THAT(client_ctx, IsOk());
+
+  auto first = RunHandshake(**client_ctx, **server_ctx);
+  ASSERT_THAT(first.client, IsOk());
+  ASSERT_THAT(first.server, IsOk());
+
+  auto second = RunHandshake(**client_ctx, **server_ctx);
+  ASSERT_THAT(second.client, IsOk());
+  ASSERT_THAT(second.server, IsOk());
+
+  constexpr absl::string_view kInfo = "session-binding-info-a";
+  auto client_token = first.client->session->GetSessionBindingToken(kInfo);
+  auto client_token_again =
+      first.client->session->GetSessionBindingToken(kInfo);
+  auto server_token = first.server->session->GetSessionBindingToken(kInfo);
+  ASSERT_THAT(client_token, IsOk());
+  ASSERT_THAT(client_token_again, IsOk());
+  ASSERT_THAT(server_token, IsOk());
+  EXPECT_EQ(client_token->size(), 32u);
+  EXPECT_EQ(*client_token, *client_token_again);
+  EXPECT_EQ(*client_token, *server_token);
+
+  auto client_empty_info = first.client->session->GetSessionBindingToken("");
+  auto server_empty_info = first.server->session->GetSessionBindingToken("");
+  ASSERT_THAT(client_empty_info, IsOk());
+  ASSERT_THAT(server_empty_info, IsOk());
+  EXPECT_EQ(client_empty_info->size(), 32u);
+  EXPECT_EQ(*client_empty_info, *server_empty_info);
+  EXPECT_NE(*client_empty_info, *client_token);
+
+  auto diff_info =
+      first.client->session->GetSessionBindingToken("session-binding-info-b");
+  auto diff_session = second.client->session->GetSessionBindingToken(kInfo);
+  ASSERT_THAT(diff_info, IsOk());
+  ASSERT_THAT(diff_session, IsOk());
+  EXPECT_NE(*client_token, *diff_info);
+  EXPECT_NE(*client_token, *diff_session);
 }
 }  // namespace
 }  // namespace oak::session::tls

@@ -65,6 +65,16 @@ fun interface ReceiveFunction {
  *
  * This class wraps standard JSSE and supports custom security providers (e.g. Conscrypt) to ensure
  * the same underlying cryptographic operations as the C++ `OakSessionTlsContext`.
+ *
+ * **Session binding token provider requirements**:
+ * - On **JVM**, [OakSessionTls.getSessionBindingToken] requires a Conscrypt-backed [SSLEngine].
+ *   Pass `Conscrypt.newProvider()` via `Config.Builder.provider` or install Conscrypt globally as
+ *   the highest-priority JSSE provider; using the default JDK JSSE provider (`SunJSSE`) will cause
+ *   [OakSessionTls.getSessionBindingToken] to throw [OakSessionTlsException].
+ * - On **Android**, [OakSessionTls.getSessionBindingToken] requires API 31+ and the platform
+ *   [SSLEngine] (`android.net.ssl.SSLEngines`). Leave `Config.Builder.provider` unset (`null`);
+ *   custom or bundled Conscrypt providers on Android are not supported for session binding token
+ *   export.
  */
 interface OakSessionTlsContext {
 
@@ -265,7 +275,17 @@ class OakSessionClientTlsContext(private val config: Config) : OakSessionTlsCont
       /** Sets the expected server identity for SNI and hostname verification. */
       fun expectedServerName(name: String) = apply { this.expectedServerName = name }
 
-      /** Sets the security provider (e.g. Conscrypt) for standard JSSE. */
+      /**
+       * Sets the security provider (e.g. Conscrypt) for standard JSSE.
+       *
+       * On JVM, [OakSessionTls.getSessionBindingToken] requires a Conscrypt-backed [SSLEngine]
+       * (either passed here or installed globally as the default JSSE provider); leaving this unset
+       * with the default JDK provider causes [OakSessionTls.getSessionBindingToken] to throw.
+       *
+       * On Android, leave this unset (`null`) when using [OakSessionTls.getSessionBindingToken]:
+       * `android.net.ssl.SSLEngines` only supports the platform [SSLEngine], so custom or bundled
+       * Conscrypt providers are unsupported for session binding token export.
+       */
       fun provider(provider: java.security.Provider) = apply { this.provider = provider }
 
       /** Sets the KeyStore type to use for JSSE key/trust managers. */
@@ -390,7 +410,17 @@ class OakSessionServerTlsContext(private val config: Config) : OakSessionTlsCont
         this.customCertVerifier = verifier
       }
 
-      /** Sets the security provider (e.g. Conscrypt) for standard JSSE. */
+      /**
+       * Sets the security provider (e.g. Conscrypt) for standard JSSE.
+       *
+       * On JVM, [OakSessionTls.getSessionBindingToken] requires a Conscrypt-backed [SSLEngine]
+       * (either passed here or installed globally as the default JSSE provider); leaving this unset
+       * with the default JDK provider causes [OakSessionTls.getSessionBindingToken] to throw.
+       *
+       * On Android, leave this unset (`null`) when using [OakSessionTls.getSessionBindingToken]:
+       * `android.net.ssl.SSLEngines` only supports the platform [SSLEngine], so custom or bundled
+       * Conscrypt providers are unsupported for session binding token export.
+       */
       fun provider(provider: java.security.Provider) = apply { this.provider = provider }
 
       /** Sets the KeyStore type to use for JSSE key/trust managers. */

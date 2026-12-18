@@ -47,7 +47,8 @@
           inherit (pkgs) lib stdenv;
           androidSdk =
             (pkgs.androidenv.composeAndroidPackages {
-              platformVersions = [ "30" ];
+              # API 31+ is required for android.net.ssl.SSLEngines.exportKeyingMaterial.
+              platformVersions = [ "31" ];
               buildToolsVersions = [ "30.0.0" ];
               includeEmulator = false;
               includeNDK = false;

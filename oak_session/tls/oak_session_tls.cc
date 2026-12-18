@@ -17,6 +17,7 @@
 #include "oak_session/tls/oak_session_tls.h"
 
 #include <cerrno>
+#include <cstdint>
 #include <cstring>
 
 #include "absl/base/call_once.h"
@@ -43,6 +44,10 @@ constexpr int kReadBufferSize = kMaxTlsFrameSize;
 namespace oak::session::tls {
 
 namespace {
+constexpr absl::string_view kSessionBindingTokenLabel =
+    "EXPORTER-oak-session-binding";
+constexpr size_t kSessionBindingTokenLength = 32;
+
 absl::StatusOr<std::string> BioReadAll(BIO* bio);
 absl::StatusOr<std::string> SslReadAll(SSL* ssl);
 absl::Status SetTlsIdentity(SSL* ssl, const TlsIdentity& tls_identity);
@@ -125,7 +130,7 @@ int VerifyCallback(X509_STORE_CTX* ctx, void* arg) {
   return 1;
 }
 
-std::string GetSslErrorDetails(int ssl_error, SSL* ssl = nullptr) {
+std::string GetSslErrorDetails(int ssl_error, const SSL* ssl = nullptr) {
   std::string err_str;
   const char* ssl_err_desc = SSL_error_description(ssl_error);
   if (ssl_err_desc != nullptr) {
@@ -577,6 +582,30 @@ absl::StatusOr<std::string> OakSessionTls::Shutdown() {
 
 uint16_t OakSessionTls::GetNegotiatedGroup() const {
   return SSL_get_group_id(ssl_.get());
+}
+
+absl::StatusOr<std::string> OakSessionTls::ExportKeyingMaterial(
+    absl::string_view label, size_t out_len, absl::string_view context) const {
+  std::string out(out_len, '\0');
+  const uint8_t* context_data =
+      context.empty() ? nullptr
+                      : reinterpret_cast<const uint8_t*>(context.data());
+
+  if (SSL_export_keying_material(
+          ssl_.get(), reinterpret_cast<uint8_t*>(out.data()), out.size(),
+          label.data(), label.size(), context_data, context.size(),
+          /*use_context=*/1) != 1) {
+    return absl::InternalError(
+        absl::StrFormat("Failed to export TLS keying material. Details: %s",
+                        GetSslErrorDetails(SSL_ERROR_SSL, ssl_.get())));
+  }
+  return out;
+}
+
+absl::StatusOr<std::string> OakSessionTls::GetSessionBindingToken(
+    absl::string_view info) const {
+  return ExportKeyingMaterial(kSessionBindingTokenLabel,
+                              kSessionBindingTokenLength, info);
 }
 
 namespace {

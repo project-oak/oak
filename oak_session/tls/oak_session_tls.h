@@ -17,6 +17,7 @@
 #ifndef OAK_TLS_SESSION_OAK_SESSION_TLS_INITIALIZER_H_
 #define OAK_TLS_SESSION_OAK_SESSION_TLS_INITIALIZER_H_
 
+#include <cstddef>
 #include <functional>
 #include <optional>
 #include <vector>
@@ -367,9 +368,36 @@ class OakSessionTls {
   //   - SSL_GROUP_X25519 (29): Classical X25519
   uint16_t GetNegotiatedGroup() const;
 
+  // Derives a 32-byte session binding token from this established TLS 1.3
+  // session using RFC 8446 Section 7.5 keying material export with the fixed
+  // label "EXPORTER-oak-session-binding" and `info` as the exporter context.
+  //
+  // Security contract:
+  // - The returned token is a public value (safe to transmit or sign in the
+  //   clear) and must never be used as cryptographic key material.
+  // - The token binds only to the TLS channel, not to peer identity. It only
+  //   proves peer association once authenticated end-to-end (for example,
+  //   signed by an attested key); clients may install a `CustomCertVerifier`
+  //   that bypasses certificate verification, and servers may run without
+  //   client authentication.
+  // - Both peers derive the exact same token for the same `info`. If both
+  //   sides sign binding tokens, callers must use role-distinct `info` values
+  //   to prevent reflection attacks.
+  //
+  // Callers must synchronize access to `OakSessionTls` externally; do not call
+  // concurrently with `Encrypt`, `Decrypt`, or `Shutdown`.
+  absl::StatusOr<std::string> GetSessionBindingToken(
+      absl::string_view info) const;
+
  private:
   // Initializers construct sessions.
   friend class OakSessionTlsInitializer;
+
+  // Exports `out_len` bytes of TLS 1.3 keying material per RFC 8446 Section
+  // 7.5. Kept private until a second caller needs a distinct exporter label.
+  absl::StatusOr<std::string> ExportKeyingMaterial(
+      absl::string_view label, size_t out_len,
+      absl::string_view context = "") const;
 
   OakSessionTls(bssl::UniquePtr<SSL> ssl, BIO* bio_read, BIO* bio_write)
       : ssl_(std::move(ssl)), bio_read_(bio_read), bio_write_(bio_write) {};

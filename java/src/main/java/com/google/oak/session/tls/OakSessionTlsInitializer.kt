@@ -111,7 +111,20 @@ class OakSessionTlsInitializer internal constructor(private val engine: SSLEngin
         val result = engine.unwrap(incomingNet, appBuffer)
 
         when (result.status!!) {
-          SSLEngineResult.Status.OK -> runDelegatedTasks(engine)
+          SSLEngineResult.Status.OK -> {
+            runDelegatedTasks(engine)
+            // Some JSSE providers (such as SunJSSE in TLS 1.3 middlebox compatibility mode)
+            // transition to NEED_WRAP mid-flight (for example, to emit ChangeCipherSpec right after
+            // ServerHello) and refuse to unwrap subsequent buffered records until wrapped.
+            if (
+              incomingNet.hasRemaining() &&
+                engine.handshakeStatus == SSLEngineResult.HandshakeStatus.NEED_WRAP
+            ) {
+              drainWrap(engine)
+            } else if (result.bytesConsumed() == 0 && result.bytesProduced() == 0) {
+              continueProcessing = false
+            }
+          }
           SSLEngineResult.Status.BUFFER_OVERFLOW -> {
             val expanded = ByteBuffer.allocate(appBuffer.capacity() * 2)
             appBuffer.flip()

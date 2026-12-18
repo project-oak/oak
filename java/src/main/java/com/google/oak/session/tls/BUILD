@@ -25,12 +25,14 @@ package(
 kt_jvm_library(
     name = "oak_session_tls",
     srcs = [
+        "KeyingMaterialExporterJvm.kt",
         "OakSessionTls.kt",
         "OakSessionTlsContext.kt",
         "OakSessionTlsException.kt",
         "OakSessionTlsInitializer.kt",
     ],
     target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@maven//:org_conscrypt_conscrypt_openjdk_uber"],
 )
 
 kt_jvm_library(
@@ -47,6 +49,7 @@ kt_jvm_library(
 kt_android_library(
     name = "oak_session_tls_android",
     srcs = [
+        "KeyingMaterialExporterAndroid.kt",
         "OakSessionTls.kt",
         "OakSessionTlsContext.kt",
         "OakSessionTlsException.kt",
