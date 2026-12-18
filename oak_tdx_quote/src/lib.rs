@@ -44,6 +44,26 @@ use thiserror::Error;
 const QUOTE_HEADER_SIZE: usize = 48;
 const QUOTE_BODY_SIZE: usize = 584;
 
+/// The only TD Quote version that these structures describe.
+///
+/// The version selects the layout of everything that follows it, so a quote
+/// announcing a different version has to be rejected rather than read as if
+/// it were version 4. See Table 6 ("Quote Header") of the Intel TDX DCAP
+/// Quoting Library API specification.
+const SUPPORTED_QUOTE_VERSION: u16 = 4;
+
+/// The `att_key_type` of ECDSA-256-with-P-256, the only attestation key type
+/// defined for version 4 quotes and the only one whose signatures the
+/// consumers of this crate verify.
+const SUPPORTED_ATT_KEY_TYPE: u16 = 2;
+
+/// The `tee_type` of Intel TDX.
+///
+/// Another TEE type puts a different report structure where
+/// [`TdxQuoteBody`] is expected: an SGX quote (`tee_type` `0x00000000`)
+/// carries a 384 byte enclave report in place of the 584 byte TD report.
+const TEE_TYPE_TDX: u32 = 0x0000_0081;
+
 /// Maximum supported nesting depth for the certification data chain. A valid
 /// quote nests a single `QeReportCertificationData` whose own certification
 /// data is a PCK certificate chain, so this bound sits well above any
@@ -186,6 +206,17 @@ impl<'a> TdxQuoteHeader<'a> {
         let (rest, version) = le_u16(bytes)?;
         let (rest, att_key_type) = le_u16(rest)?;
         let (rest, tee_type) = le_u32(rest)?;
+        // These three fields state how the rest of the quote is laid out and
+        // which algorithm signs it. A signature covers the bytes, not the way
+        // they are read, so a quote announcing a layout that these structures
+        // do not implement is rejected here instead of being read at version 4
+        // TDX offsets.
+        if version != SUPPORTED_QUOTE_VERSION
+            || att_key_type != SUPPORTED_ATT_KEY_TYPE
+            || tee_type != TEE_TYPE_TDX
+        {
+            return Err(nom::Err::Failure(nom::error::Error::new(bytes, ErrorKind::Verify)));
+        }
         let (rest, reserved) = le_u32(rest)?;
         let (rest, qe_vendor_id) = take(16usize)(rest)?;
         let (rest, user_data) = take(20usize)(rest)?;
@@ -715,5 +746,64 @@ mod tests {
         // overflows the stack; the bound makes it a clean parse error instead.
         let bytes = nested_cert_data(MAX_QE_CERT_DATA_DEPTH + 4);
         assert!(QeCertificationData::parse(&bytes, 0).is_err());
+    }
+
+    // Builds the 48 bytes of a quote header carrying the given version,
+    // attestation key type and TEE type.
+    fn header_bytes(version: u16, att_key_type: u16, tee_type: u32) -> Vec<u8> {
+        let mut v = Vec::new();
+        v.extend_from_slice(&version.to_le_bytes());
+        v.extend_from_slice(&att_key_type.to_le_bytes());
+        v.extend_from_slice(&tee_type.to_le_bytes());
+        v.extend_from_slice(&0u32.to_le_bytes()); // reserved
+        v.extend_from_slice(&[0u8; 16]); // qe_vendor_id
+        v.extend_from_slice(&[0u8; 20]); // user_data
+        assert_that!(v.len(), eq(QUOTE_HEADER_SIZE));
+        v
+    }
+
+    // Builds a quote whose header carries the given values and whose body is
+    // all zeroes.
+    fn quote_bytes(version: u16, att_key_type: u16, tee_type: u32) -> Vec<u8> {
+        let mut v = header_bytes(version, att_key_type, tee_type);
+        v.extend_from_slice(&[0u8; QUOTE_BODY_SIZE]);
+        v
+    }
+
+    #[test]
+    fn supported_header_values_parse() {
+        let bytes = header_bytes(SUPPORTED_QUOTE_VERSION, SUPPORTED_ATT_KEY_TYPE, TEE_TYPE_TDX);
+        assert!(TdxQuoteHeader::parse(&bytes).is_ok());
+    }
+
+    #[test]
+    fn unsupported_quote_version_is_rejected() {
+        let bytes = header_bytes(5, SUPPORTED_ATT_KEY_TYPE, TEE_TYPE_TDX);
+        assert!(TdxQuoteHeader::parse(&bytes).is_err());
+    }
+
+    #[test]
+    fn unsupported_att_key_type_is_rejected() {
+        let bytes = header_bytes(SUPPORTED_QUOTE_VERSION, 3, TEE_TYPE_TDX);
+        assert!(TdxQuoteHeader::parse(&bytes).is_err());
+    }
+
+    #[test]
+    fn non_tdx_tee_type_is_rejected() {
+        // `0x00000000` is Intel SGX, which reports a 384 byte enclave report
+        // where a TD report is expected.
+        let bytes = header_bytes(SUPPORTED_QUOTE_VERSION, SUPPORTED_ATT_KEY_TYPE, 0x0000_0000);
+        assert!(TdxQuoteHeader::parse(&bytes).is_err());
+    }
+
+    #[test]
+    fn quote_with_non_tdx_tee_type_is_rejected() {
+        // The same bytes differing only in `tee_type` are accepted for TDX and
+        // rejected for SGX, rather than both being read at TD report offsets.
+        let tdx = quote_bytes(SUPPORTED_QUOTE_VERSION, SUPPORTED_ATT_KEY_TYPE, TEE_TYPE_TDX);
+        assert!(TdxQuoteWrapper::new(tdx.as_slice()).parse_quote().is_ok());
+
+        let sgx = quote_bytes(SUPPORTED_QUOTE_VERSION, SUPPORTED_ATT_KEY_TYPE, 0x0000_0000);
+        assert!(TdxQuoteWrapper::new(sgx.as_slice()).parse_quote().is_err());
     }
 }
