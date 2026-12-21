@@ -19,11 +19,13 @@
 import io
 import unittest
 
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 import pandas as pd
 
 from oak_gcp.examples.compliance.anonymizer.server import (
     app as anon_app,
+    _apply_calibrated_dp_noise,
     _decode_data,
 )
 from oak_gcp.examples.compliance.evaluator.server import (
@@ -223,6 +225,34 @@ class TestComplianceLadder(unittest.TestCase):
     )
     self.assertEqual(resp.status_code, 400)
     self.assertIn("Invalid domain bounds", resp.json()["detail"])
+
+  def test_dp_noise_rejects_non_positive_epsilon(self):
+    """Verifies that a non-positive epsilon is rejected with HTTP 400 instead of releasing unperturbed values (SEC-02)."""
+    original = pd.read_csv(io.StringIO(SAMPLE_CSV))
+    for epsilon in (-1.0, 0.0):
+      with self.subTest(epsilon=epsilon):
+        resp = self.anon_client.post(
+            "/anonymize",
+            json={
+                "data": SAMPLE_CSV,
+                "k": 2,
+                # Any intensity off the ladder forwards the requested epsilon.
+                "intensity": "custom",
+                "apply_dp": True,
+                "epsilon": epsilon,
+            },
+        )
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn(
+            "Invalid differential privacy epsilon", resp.json()["detail"]
+        )
+
+    # The same epsilon reaching the DP step would leave values untouched.
+    for epsilon in (-1.0, 0.0):
+      with self.subTest(epsilon=epsilon, call="direct"):
+        with self.assertRaises(HTTPException) as caught:
+          _apply_calibrated_dp_noise(original, epsilon=epsilon)
+        self.assertEqual(caught.exception.status_code, 400)
 
   def test_evaluator_exact_mask_matching_rejects_prefix_spoofing(self):
     """Verifies that values with raw data appended to valid mask prefixes are rejected (MED-02)."""
