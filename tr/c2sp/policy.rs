@@ -167,11 +167,10 @@ impl Policy {
 
                     // Validate: log keys must be Ed25519 (0x01) or
                     // ML-DSA-44 (0x06).
-                    #[cfg(feature = "ml_dsa")]
-                    let ml_dsa_ok = matches!(vkey.verifying_key, VerifyingKey::MlDsa44SubtreeV1(_));
-                    #[cfg(not(feature = "ml_dsa"))]
-                    let ml_dsa_ok = false;
-                    if !matches!(vkey.verifying_key, VerifyingKey::Ed25519(_)) && !ml_dsa_ok {
+                    if !matches!(
+                        vkey.verifying_key,
+                        VerifyingKey::Ed25519(_) | VerifyingKey::MlDsa44SubtreeV1(_)
+                    ) {
                         return Err(PolicyError::Parse {
                             line: lineno + 1,
                             reason: "log key must have Ed25519 (0x01) or ML-DSA-44 (0x06) type"
@@ -220,13 +219,10 @@ impl Policy {
 
                     // Validate: witness keys must be a cosignature type
                     // (0x04 or 0x06).
-                    #[cfg(feature = "ml_dsa")]
-                    let ml_dsa_ok = matches!(vkey.verifying_key, VerifyingKey::MlDsa44SubtreeV1(_));
-                    #[cfg(not(feature = "ml_dsa"))]
-                    let ml_dsa_ok = false;
-                    if !matches!(vkey.verifying_key, VerifyingKey::Ed25519CosignatureV1(_))
-                        && !ml_dsa_ok
-                    {
+                    if !matches!(
+                        vkey.verifying_key,
+                        VerifyingKey::Ed25519CosignatureV1(_) | VerifyingKey::MlDsa44SubtreeV1(_)
+                    ) {
                         return Err(PolicyError::Parse {
                             line: lineno + 1,
                             reason: "witness key must have a cosignature type (0x04 or 0x06)"
@@ -740,12 +736,10 @@ mod tests {
 
     #[test]
     fn parse_ml_dsa_log_key_succeeds() {
-        use oak_crypto_tink::ml_dsa_44;
-
-        let kp = ml_dsa_44::generate_key_pair().unwrap();
+        let sk = ml_dsa::SigningKey::<ml_dsa::MlDsa44>::from_seed(&ml_dsa::Seed::from([0x42; 32]));
         let lkey = NoteVerifyingKey::new(
             "example.com/log",
-            VerifyingKey::MlDsa44SubtreeV1(kp.verifying_key().clone()),
+            VerifyingKey::MlDsa44SubtreeV1(ml_dsa::Keypair::verifying_key(&sk)),
         );
         let policy_text = alloc::format!("{}quorum none\n", log_line(&lkey));
         let policy = Policy::parse(&policy_text).unwrap();

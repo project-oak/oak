@@ -33,8 +33,11 @@ use alloc::{
 
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use ed25519_dalek::{Signature, Signer, Verifier};
-#[cfg(feature = "ml_dsa")]
-use oak_crypto_tink::ml_dsa_44;
+use ml_dsa::{
+    EncodedSignature as MlDsaEncodedSignature, EncodedVerifyingKey as MlDsaEncodedVerifyingKey,
+    MlDsa44, Signature as MlDsaSignature, SigningKey as MlDsaSigningKey,
+    VerifyingKey as MlDsaVerifyingKey,
+};
 use oak_digest::Sha256;
 use oak_time::Instant;
 use thiserror::Error;
@@ -66,7 +69,6 @@ pub enum SignatureType {
     /// Timestamped ML-DSA-44 subtree signature
     /// ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final),
     /// [c2sp.org/tlog-cosignature](https://c2sp.org/tlog-cosignature)).
-    #[cfg(feature = "ml_dsa")]
     MlDsa44SubtreeV1 = 0x06,
 }
 
@@ -81,7 +83,6 @@ impl SignatureType {
         match b {
             0x01 => Ok(Self::Ed25519),
             0x04 => Ok(Self::Ed25519CosignatureV1),
-            #[cfg(feature = "ml_dsa")]
             0x06 => Ok(Self::MlDsa44SubtreeV1),
             _ => Err(NoteError::MalformedVerifyingKey),
         }
@@ -92,8 +93,7 @@ impl SignatureType {
         self,
         checkpoint_text: &str,
         timestamp: Instant,
-        #[cfg(not(feature = "ml_dsa"))] _cosigner_name: &str,
-        #[cfg(feature = "ml_dsa")] cosigner_name: &str,
+        cosigner_name: &str,
     ) -> Result<Vec<u8>, NoteError> {
         match self {
             Self::Ed25519 => Ok(checkpoint_text.as_bytes().to_vec()),
@@ -101,7 +101,6 @@ impl SignatureType {
                 let epoch_secs = timestamp.into_unix_seconds() as u64;
                 Ok(format!("cosignature/v1\ntime {}\n{}", epoch_secs, checkpoint_text).into_bytes())
             }
-            #[cfg(feature = "ml_dsa")]
             Self::MlDsa44SubtreeV1 => {
                 let checkpoint = crate::Checkpoint::parse(checkpoint_text)?;
                 let epoch_secs = timestamp.into_unix_seconds() as u64;
@@ -128,7 +127,6 @@ impl SignatureType {
     /// Appends a TLS presentation language
     /// [`opaque<1..2^8-1>`](https://www.rfc-editor.org/rfc/rfc8446#section-3.4)
     /// field to `buf`: a 1-byte length prefix followed by the raw bytes.
-    #[cfg(feature = "ml_dsa")]
     fn push_opaque_u8(buf: &mut Vec<u8>, data: &[u8]) -> Result<(), NoteError> {
         if data.len() > 255 {
             return Err(NoteError::OpaqueDataTooLong);
@@ -153,8 +151,7 @@ pub enum SigningKey {
     Ed25519CosignatureV1(ed25519_dalek::SigningKey),
     /// ML-DSA-44 key — signs the `subtree/v1` message (type 0x06).
     /// Used by both log origins and witnesses.
-    #[cfg(feature = "ml_dsa")]
-    MlDsa44SubtreeV1(ml_dsa_44::KeyPair),
+    MlDsa44SubtreeV1(MlDsaSigningKey<MlDsa44>),
 }
 
 /// The verifying key material stored in a [`NoteVerifyingKey`].
@@ -176,8 +173,7 @@ pub enum VerifyingKey {
     ///
     /// See [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) and
     /// [c2sp.org/tlog-cosignature](https://c2sp.org/tlog-cosignature).
-    #[cfg(feature = "ml_dsa")]
-    MlDsa44SubtreeV1(ml_dsa_44::VerifyingKey),
+    MlDsa44SubtreeV1(MlDsaVerifyingKey<MlDsa44>),
 }
 
 impl Eq for VerifyingKey {}
@@ -188,7 +184,6 @@ impl VerifyingKey {
         match self {
             Self::Ed25519(_) => SignatureType::Ed25519,
             Self::Ed25519CosignatureV1(_) => SignatureType::Ed25519CosignatureV1,
-            #[cfg(feature = "ml_dsa")]
             Self::MlDsa44SubtreeV1(_) => SignatureType::MlDsa44SubtreeV1,
         }
     }
@@ -220,11 +215,10 @@ impl NoteSigningKey {
                 SignatureType::Ed25519CosignatureV1,
                 &signing_key.verifying_key().to_bytes(),
             ),
-            #[cfg(feature = "ml_dsa")]
-            SigningKey::MlDsa44SubtreeV1(key_pair) => compute_key_id(
+            SigningKey::MlDsa44SubtreeV1(signing_key) => compute_key_id(
                 origin,
                 SignatureType::MlDsa44SubtreeV1,
-                key_pair.verifying_key().as_ref(),
+                ml_dsa::Keypair::verifying_key(signing_key).encode().as_slice(),
             ),
         };
         Self { signing_key, origin: origin.to_string(), key_id_hint }
@@ -237,9 +231,8 @@ impl NoteSigningKey {
             SigningKey::Ed25519CosignatureV1(signing_key) => {
                 VerifyingKey::Ed25519CosignatureV1(signing_key.verifying_key())
             }
-            #[cfg(feature = "ml_dsa")]
-            SigningKey::MlDsa44SubtreeV1(key_pair) => {
-                VerifyingKey::MlDsa44SubtreeV1(key_pair.verifying_key().clone())
+            SigningKey::MlDsa44SubtreeV1(signing_key) => {
+                VerifyingKey::MlDsa44SubtreeV1(ml_dsa::Keypair::verifying_key(signing_key))
             }
         };
         NoteVerifyingKey {
@@ -251,6 +244,10 @@ impl NoteSigningKey {
 
     /// Produces a [`NoteSignature`] over the given checkpoint, dispatching
     /// based on the key variant.
+    ///
+    /// For [`SigningKey::MlDsa44SubtreeV1`], this uses deterministic FIPS 204
+    /// signing with an empty context string (intended for testing; production
+    /// signers should use hedged/randomized signing).
     pub fn sign(
         &self,
         checkpoint_text: &str,
@@ -268,10 +265,11 @@ impl NoteSigningKey {
                 TimestampedSignature { timestamp, signature: signature.to_bytes().to_vec() }
                     .to_bytes()
             }
-            #[cfg(feature = "ml_dsa")]
-            SigningKey::MlDsa44SubtreeV1(kp) => {
-                let sig = kp.sign(&message).map_err(|_| NoteError::SignatureVerificationFailed)?;
-                TimestampedSignature { timestamp, signature: sig.as_ref().to_vec() }.to_bytes()
+            SigningKey::MlDsa44SubtreeV1(sk) => {
+                let sig = ml_dsa::Signer::try_sign(sk, &message)
+                    .map_err(|_| NoteError::SignatureVerificationFailed)?;
+                TimestampedSignature { timestamp, signature: sig.encode().as_slice().to_vec() }
+                    .to_bytes()
             }
         };
 
@@ -283,7 +281,6 @@ impl NoteSigningKey {
         match &self.signing_key {
             SigningKey::Ed25519(_) => SignatureType::Ed25519,
             SigningKey::Ed25519CosignatureV1(_) => SignatureType::Ed25519CosignatureV1,
-            #[cfg(feature = "ml_dsa")]
             SigningKey::MlDsa44SubtreeV1(_) => SignatureType::MlDsa44SubtreeV1,
         }
     }
@@ -343,10 +340,11 @@ impl NoteVerifyingKey {
                 SignatureType::Ed25519CosignatureV1,
                 &verifying_key.to_bytes(),
             ),
-            #[cfg(feature = "ml_dsa")]
-            VerifyingKey::MlDsa44SubtreeV1(verifying_key) => {
-                compute_key_id(origin, SignatureType::MlDsa44SubtreeV1, verifying_key.as_ref())
-            }
+            VerifyingKey::MlDsa44SubtreeV1(verifying_key) => compute_key_id(
+                origin,
+                SignatureType::MlDsa44SubtreeV1,
+                verifying_key.encode().as_slice(),
+            ),
         };
         Self { verifying_key, origin: origin.to_string(), key_id_hint }
     }
@@ -394,11 +392,10 @@ impl NoteVerifyingKey {
                         .map_err(|_| NoteError::MalformedVerifyingKey)?,
                 )
             }
-            #[cfg(feature = "ml_dsa")]
             SignatureType::MlDsa44SubtreeV1 => {
-                let vk = ml_dsa_44::VerifyingKey::try_from(&key_bytes[1..])
+                let encoded = MlDsaEncodedVerifyingKey::<MlDsa44>::try_from(&key_bytes[1..])
                     .map_err(|_| NoteError::MalformedVerifyingKey)?;
-                VerifyingKey::MlDsa44SubtreeV1(vk)
+                VerifyingKey::MlDsa44SubtreeV1(MlDsaVerifyingKey::decode(&encoded))
             }
         };
 
@@ -413,8 +410,7 @@ impl NoteVerifyingKey {
             VerifyingKey::Ed25519(vk) | VerifyingKey::Ed25519CosignatureV1(vk) => {
                 buf.extend_from_slice(&vk.to_bytes());
             }
-            #[cfg(feature = "ml_dsa")]
-            VerifyingKey::MlDsa44SubtreeV1(vk) => buf.extend_from_slice(vk.as_ref()),
+            VerifyingKey::MlDsa44SubtreeV1(vk) => buf.extend_from_slice(vk.encode().as_slice()),
         }
         format!("{}+{}+{}", self.origin, hex::encode(self.key_id_hint), B64.encode(&buf))
     }
@@ -444,7 +440,6 @@ impl NoteVerifyingKey {
                 )?;
                 verify_ed25519(vk, &message, &sig.sig_bytes[8..])
             }
-            #[cfg(feature = "ml_dsa")]
             VerifyingKey::MlDsa44SubtreeV1(vk) => {
                 if sig.sig_bytes.len() <= 8 {
                     return Err(NoteError::MalformedSignature);
@@ -476,15 +471,15 @@ fn verify_ed25519(
 
 /// Performs ML-DSA-44 signature verification using
 /// [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final).
-#[cfg(feature = "ml_dsa")]
 fn verify_ml_dsa_44(
-    verifying_key: &ml_dsa_44::VerifyingKey,
+    verifying_key: &MlDsaVerifyingKey<MlDsa44>,
     message: &[u8],
     signature: &[u8],
 ) -> Result<(), NoteError> {
-    let sig =
-        ml_dsa_44::Signature::try_from(signature).map_err(|_| NoteError::MalformedSignature)?;
-    if verifying_key.verify(message, &sig) {
+    let encoded = MlDsaEncodedSignature::<MlDsa44>::try_from(signature)
+        .map_err(|_| NoteError::MalformedSignature)?;
+    let sig = MlDsaSignature::decode(&encoded).ok_or(NoteError::SignatureVerificationFailed)?;
+    if verifying_key.verify_with_context(message, &[], &sig) {
         Ok(())
     } else {
         Err(NoteError::SignatureVerificationFailed)
@@ -706,8 +701,8 @@ mod tests {
             SignatureType::Ed25519CosignatureV1
         );
 
-        let kp = ml_dsa_44::generate_key_pair().unwrap();
-        let ml_key = NoteSigningKey::new("ml-witness", SigningKey::MlDsa44SubtreeV1(kp));
+        let sk = MlDsaSigningKey::<MlDsa44>::from_seed(&ml_dsa::Seed::from([44u8; 32]));
+        let ml_key = NoteSigningKey::new("ml-witness", SigningKey::MlDsa44SubtreeV1(sk));
         assert_eq!(
             ml_key.verifying_key().verifying_key.signature_type(),
             SignatureType::MlDsa44SubtreeV1
@@ -716,10 +711,10 @@ mod tests {
 
     #[test]
     fn test_ml_dsa_vkey_roundtrip() {
-        let kp = ml_dsa_44::generate_key_pair().unwrap();
+        let sk = MlDsaSigningKey::<MlDsa44>::from_seed(&ml_dsa::Seed::from([45u8; 32]));
         let vkey = NoteVerifyingKey::new(
             "ml-dsa-witness.example.com",
-            VerifyingKey::MlDsa44SubtreeV1(kp.verifying_key().clone()),
+            VerifyingKey::MlDsa44SubtreeV1(ml_dsa::Keypair::verifying_key(&sk)),
         );
         assert_eq!(vkey.verifying_key.signature_type(), SignatureType::MlDsa44SubtreeV1);
 
@@ -730,8 +725,8 @@ mod tests {
 
     #[test]
     fn test_ml_dsa_cosignature_verify() {
-        // Generate a real ML-DSA-44 keypair.
-        let kp = ml_dsa_44::generate_key_pair().unwrap();
+        // Derive a deterministic ML-DSA-44 keypair.
+        let sk = MlDsaSigningKey::<MlDsa44>::from_seed(&ml_dsa::Seed::from([46u8; 32]));
 
         let cosigner_name = "ml-dsa-witness.example.com";
         let log_origin = "example.com/log";
@@ -747,17 +742,17 @@ mod tests {
             .unwrap();
 
         // Sign the message.
-        let sig = kp.sign(&message).unwrap();
+        let sig = ml_dsa::Signer::try_sign(&sk, &message).unwrap();
 
         // Build the timestamped signature (8-byte timestamp || sig).
         let mut ts_sig = Vec::new();
         ts_sig.extend_from_slice(&1700000000_u64.to_be_bytes());
-        ts_sig.extend_from_slice(sig.as_ref());
+        ts_sig.extend_from_slice(sig.encode().as_slice());
 
         // Build the NoteVerifyingKey from the real public key.
         let vkey = NoteVerifyingKey::new(
             cosigner_name,
-            VerifyingKey::MlDsa44SubtreeV1(kp.verifying_key().clone()),
+            VerifyingKey::MlDsa44SubtreeV1(ml_dsa::Keypair::verifying_key(&sk)),
         );
 
         // Build a NoteSignature.
@@ -773,8 +768,8 @@ mod tests {
 
     #[test]
     fn test_ml_dsa_cosignature_wrong_key() {
-        let kp1 = ml_dsa_44::generate_key_pair().unwrap();
-        let kp2 = ml_dsa_44::generate_key_pair().unwrap();
+        let sk1 = MlDsaSigningKey::<MlDsa44>::from_seed(&ml_dsa::Seed::from([47u8; 32]));
+        let sk2 = MlDsaSigningKey::<MlDsa44>::from_seed(&ml_dsa::Seed::from([48u8; 32]));
 
         let cosigner_name = "witness.example.com";
         let log_origin = "example.com/log";
@@ -787,16 +782,16 @@ mod tests {
         let message = SignatureType::MlDsa44SubtreeV1
             .message(&checkpoint_text, timestamp, cosigner_name)
             .unwrap();
-        let sig = kp1.sign(&message).unwrap();
+        let sig = ml_dsa::Signer::try_sign(&sk1, &message).unwrap();
 
         let mut ts_sig = Vec::new();
         ts_sig.extend_from_slice(&1700000001_u64.to_be_bytes());
-        ts_sig.extend_from_slice(sig.as_ref());
+        ts_sig.extend_from_slice(sig.encode().as_slice());
 
-        // Build verifying key from kp2 (wrong key).
+        // Build verifying key from sk2 (wrong key).
         let vkey = NoteVerifyingKey::new(
             cosigner_name,
-            VerifyingKey::MlDsa44SubtreeV1(kp2.verifying_key().clone()),
+            VerifyingKey::MlDsa44SubtreeV1(ml_dsa::Keypair::verifying_key(&sk2)),
         );
         let note_sig = NoteSignature {
             origin: cosigner_name.to_string(),
@@ -810,10 +805,10 @@ mod tests {
 
     #[test]
     fn test_ml_dsa_cosignature_wrong_length() {
-        let kp = ml_dsa_44::generate_key_pair().unwrap();
+        let sk = MlDsaSigningKey::<MlDsa44>::from_seed(&ml_dsa::Seed::from([49u8; 32]));
         let vkey = NoteVerifyingKey::new(
             "witness",
-            VerifyingKey::MlDsa44SubtreeV1(kp.verifying_key().clone()),
+            VerifyingKey::MlDsa44SubtreeV1(ml_dsa::Keypair::verifying_key(&sk)),
         );
 
         // Signature with wrong length (too short).
@@ -832,7 +827,7 @@ mod tests {
 
     #[test]
     fn test_ml_dsa_log_signing_roundtrip() {
-        let kp = ml_dsa_44::generate_key_pair().unwrap();
+        let sk = MlDsaSigningKey::<MlDsa44>::from_seed(&ml_dsa::Seed::from([50u8; 32]));
         let log_origin = "example.com/log";
         let tree_size: u64 = 100;
         let root_hash = Sha256::from([0xCC_u8; 32]);
@@ -840,7 +835,7 @@ mod tests {
         let timestamp = Instant::from_unix_seconds(1700000000);
         let checkpoint = alloc::format!("{log_origin}\n{tree_size}\n{root_b64}\n");
 
-        let log_key = NoteSigningKey::new(log_origin, SigningKey::MlDsa44SubtreeV1(kp));
+        let log_key = NoteSigningKey::new(log_origin, SigningKey::MlDsa44SubtreeV1(sk));
         let sig = log_key.sign(&checkpoint, timestamp).unwrap();
         let vkey = log_key.verifying_key();
         assert!(vkey.verify(&checkpoint, &sig).is_ok());

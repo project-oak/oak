@@ -1292,6 +1292,16 @@ crate.spec(
     version = "1.0.2",
 )
 crate.spec(
+    default_features = False,
+    features = [
+        "alloc",
+        "zeroize",
+    ],
+    package = "ml-dsa",
+    repositories = ALL_REPOSITORIES,
+    version = "0.1.3",
+)
+crate.spec(
     default_features = True,
     features = [],
     package = "mockall",
@@ -1698,6 +1708,10 @@ crate.spec(
     repositories = ALL_STD,
     version = "0.14.1",
 )
+
+# Pin rustls to =0.23.47 because 0.23.48+ deprecated ring::default_provider and
+# ClientConfig/ServerConfig/WebPki*Verifier::builder, breaking oak_session_tls
+# under clippy's -D warnings.
 crate.spec(
     default_features = False,
     features = [
@@ -1706,7 +1720,7 @@ crate.spec(
     ],
     package = "rustls",
     repositories = ALL_STD,
-    version = "0.23.45",
+    version = "=0.23.47",
 )
 crate.spec(
     default_features = True,

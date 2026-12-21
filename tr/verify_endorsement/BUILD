@@ -43,17 +43,14 @@ rust_test(
     data = [
         "//oak_attestation_verification/testdata:endorsement",
     ],
-    target_compatible_with = [
-        "@platforms//cpu:x86_64",
-        "@platforms//os:linux",
-    ],
+    target_compatible_with = ["@platforms//os:linux"],
     deps = [
         "//oak_attestation_verification:test_util",
-        "//oak_crypto:oak_crypto_tink",
         "@oak_crates_index//:base64",
         "@oak_crates_index//:ecdsa",
         "@oak_crates_index//:ed25519-dalek",
         "@oak_crates_index//:hex",
+        "@oak_crates_index//:ml-dsa",
         "@oak_crates_index//:p256",
         "@oak_crates_index//:serde_json",
     ],

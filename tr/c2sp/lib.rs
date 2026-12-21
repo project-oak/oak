@@ -370,7 +370,7 @@ mod tests {
     use alloc::vec;
 
     use base64::{Engine, engine::general_purpose::STANDARD as B64};
-    use oak_crypto_tink::ml_dsa_44;
+    use ml_dsa::{MlDsa44, Seed, SigningKey as MlDsaSigningKey};
     use oak_time::Instant;
 
     use super::*;
@@ -448,8 +448,9 @@ mod tests {
         }
 
         fn subtree_v1(origin: &str) -> Self {
-            let kp = ml_dsa_44::generate_key_pair().expect("generating ML-DSA-44 key pair");
-            let note_key = NoteSigningKey::new(origin, SigningKey::MlDsa44SubtreeV1(kp));
+            let seed: [u8; 32] = Sha256::from_contents(origin.as_bytes()).into();
+            let sk = MlDsaSigningKey::<MlDsa44>::from_seed(&Seed::from(seed));
+            let note_key = NoteSigningKey::new(origin, SigningKey::MlDsa44SubtreeV1(sk));
             let verifying_key = note_key.verifying_key();
             Self { origin: origin.into(), signing_key: Some(note_key), verifying_key }
         }

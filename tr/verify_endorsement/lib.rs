@@ -465,7 +465,7 @@ mod tests {
 
     use base64::{Engine, engine::general_purpose::STANDARD as B64};
     use c2sp::{Checkpoint, NoteSigningKey, SigningKey};
-    use oak_crypto_tink::ml_dsa_44;
+    use ml_dsa::{MlDsa44, Seed, SigningKey as MlDsaSigningKey};
     use oak_proto_rust::oak::attestation::v1::{
         C2sptLogProofReferenceValue, Endorsement, PesReferenceValue, SignedEndorsement,
     };
@@ -1258,8 +1258,8 @@ mod tests {
     fn verify_c2sp_tlog_proof_succeeds_with_ml_dsa_log() {
         let e = make_test_endorsement(b"ml-dsa log endorsement");
         let origin = "test.ml-dsa.example.com/log";
-        let kp = ml_dsa_44::generate_key_pair().unwrap();
-        let log_key = NoteSigningKey::new(origin, SigningKey::MlDsa44SubtreeV1(kp));
+        let sk = MlDsaSigningKey::<MlDsa44>::from_seed(&Seed::from([44u8; 32]));
+        let log_key = NoteSigningKey::new(origin, SigningKey::MlDsa44SubtreeV1(sk));
 
         let (proof_text, vkey) = make_test_tlog_proof(&e.entry, origin, &log_key);
 
@@ -1276,8 +1276,8 @@ mod tests {
         let e = make_test_endorsement(b"ml-dsa log + ed25519 witness");
         let log_origin = "test.ml-dsa.example.com/log";
         let witness_origin = "test-witness.example.com";
-        let kp = ml_dsa_44::generate_key_pair().unwrap();
-        let log_key = NoteSigningKey::new(log_origin, SigningKey::MlDsa44SubtreeV1(kp));
+        let sk = MlDsaSigningKey::<MlDsa44>::from_seed(&Seed::from([44u8; 32]));
+        let log_key = NoteSigningKey::new(log_origin, SigningKey::MlDsa44SubtreeV1(sk));
         let witness_key = NoteSigningKey::new(
             witness_origin,
             SigningKey::Ed25519CosignatureV1(ed25519_dalek::SigningKey::from_bytes(&[43u8; 32])),
@@ -1326,8 +1326,8 @@ mod tests {
             log_origin,
             SigningKey::Ed25519(ed25519_dalek::SigningKey::from_bytes(&[42u8; 32])),
         );
-        let kp = ml_dsa_44::generate_key_pair().unwrap();
-        let witness_key = NoteSigningKey::new(witness_origin, SigningKey::MlDsa44SubtreeV1(kp));
+        let sk = MlDsaSigningKey::<MlDsa44>::from_seed(&Seed::from([45u8; 32]));
+        let witness_key = NoteSigningKey::new(witness_origin, SigningKey::MlDsa44SubtreeV1(sk));
 
         use oak_digest::{Sha2Digest as Digest, Sha256Hasher as Sha256};
         let root_hash: [u8; 32] =
@@ -1367,8 +1367,8 @@ mod tests {
     fn verify_tlog_all_succeeds_with_ml_dsa_c2sp() {
         let e = make_test_endorsement(b"ml-dsa all-strategy endorsement");
         let origin = "test.ml-dsa.example.com/log";
-        let kp = ml_dsa_44::generate_key_pair().unwrap();
-        let log_key = NoteSigningKey::new(origin, SigningKey::MlDsa44SubtreeV1(kp));
+        let sk = MlDsaSigningKey::<MlDsa44>::from_seed(&Seed::from([44u8; 32]));
+        let log_key = NoteSigningKey::new(origin, SigningKey::MlDsa44SubtreeV1(sk));
         let (proof_text, vkey) = make_test_tlog_proof(&e.entry, origin, &log_key);
 
         let tlog = create_tlog_reference_values_all(None, Some(make_log_policy(&vkey)));
