@@ -135,6 +135,9 @@ archive_override(
         "//:third_party/boringssl/patches/06_rust_wrapper.patch",
         "//:third_party/boringssl/patches/07_oak_rand_source.patch",
         "//:third_party/boringssl/patches/08_rust_build.patch",
+        # Candidate to upstream to BoringSSL so this one-line patch can be
+        # dropped on a future BoringSSL bump.
+        "//:third_party/boringssl/patches/09_rust_rustls_no_std.patch",
     ],
     strip_prefix = "boringssl-0.20261208.0",
     urls = ["https://github.com/google/boringssl/releases/download/0.20261208.0/boringssl-0.20261208.0.tar.gz"],
@@ -1717,9 +1720,19 @@ crate.spec(
     features = [
         "ring",
         "std",
+        "tls12",
     ],
     package = "rustls",
     repositories = ALL_STD,
+    version = "=0.23.47",
+)
+crate.spec(
+    default_features = False,
+    features = [
+        "tls12",
+    ],
+    package = "rustls",
+    repositories = ALL_NO_STD,
     version = "=0.23.47",
 )
 crate.spec(
@@ -1734,6 +1747,13 @@ crate.spec(
     features = [],
     package = "rustls-pki-types",
     repositories = ALL_STD,
+    version = "1.14.0",
+)
+crate.spec(
+    default_features = False,
+    features = ["alloc"],
+    package = "rustls-pki-types",
+    repositories = ALL_NO_STD,
     version = "1.14.0",
 )
 crate.spec(

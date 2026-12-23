@@ -285,7 +285,7 @@ fn measure_noise(
 fn measure_tls(args: &Args, rows: &mut Vec<Row>) {
     let (certs, key) = load_certs_and_key();
     let server_config = Arc::new(
-        ServerConfig::builder()
+        ServerConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
             .with_no_client_auth()
             .with_single_cert(certs.clone(), key)
             .expect("bad certificate/key"),
@@ -302,7 +302,9 @@ fn measure_tls(args: &Args, rows: &mut Vec<Row>) {
     let mut root_store = rustls::RootCertStore::empty();
     root_store.add(certs[0].clone()).unwrap();
     let mut client_config =
-        ClientConfig::builder().with_root_certificates(root_store).with_no_client_auth();
+        ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
+            .with_root_certificates(root_store)
+            .with_no_client_auth();
     // Same reason as `benchmark.rs`: a resumed handshake sends no certificate
     // and generates no signature, so it is not the exchange the Noise legs
     // perform. Asserted below rather than trusted.

@@ -15,6 +15,8 @@
 #
 
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_rust//rust:defs.bzl", "rust_library")
+load("//bazel:defs.bzl", "any_platform")
 
 package(
     default_visibility = ["//:internal"],
@@ -38,8 +40,31 @@ cc_library(
         "@platforms//os:none",
     ],
     deps = [
-        "//third_party/llvm_libc:llvm_libc",
+        "//third_party/llvm_libc",
         "//third_party/llvm_libc:llvm_libcxx",
         "@boringssl//:crypto",
     ],
+)
+
+# BoringSSL's official `rustls::crypto::CryptoProvider` adapter, built over
+# `bssl_crypto` (including `X25519MLKEM768`) for both Linux and bare-metal
+# `os:none`.
+rust_library(
+    name = "bssl_rustls_adapters",
+    srcs = ["@boringssl//rust:bssl_rustls_adapters_srcs"],
+    crate_name = "bssl_rustls_adapters",
+    crate_root = "@boringssl//rust:bssl-rustls-adapters/src/lib.rs",
+    edition = "2024",
+    target_compatible_with = any_platform([
+        "//:x86_64-linux-setting",
+        "//:x86_64-none-setting",
+    ]) + ["@platforms//cpu:x86_64"],
+    deps = [
+        "@boringssl//rust:bssl_crypto",
+        "@boringssl//rust:bssl_sys",
+        "@oak_crates_index//:rustls",
+    ] + select({
+        "@platforms//os:none": [":boringssl_crypto"],
+        "//conditions:default": [],
+    }),
 )

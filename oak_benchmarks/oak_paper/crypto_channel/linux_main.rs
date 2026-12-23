@@ -80,10 +80,11 @@ fn main() {
             linux_server::load_certs_and_key()
         }) {
             Ok((certs, key)) => {
-                let server_config = ServerConfig::builder()
-                    .with_no_client_auth()
-                    .with_single_cert(certs, key)
-                    .expect("bad certificate/key");
+                let server_config =
+                    ServerConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
+                        .with_no_client_auth()
+                        .with_single_cert(certs, key)
+                        .expect("bad certificate/key");
                 let server_config = Arc::new(server_config);
 
                 let addr = format!("{}:{}", args.host, args.tls_port);

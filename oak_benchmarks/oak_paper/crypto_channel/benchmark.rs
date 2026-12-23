@@ -433,7 +433,9 @@ fn new_attested_noise_client_stream(addr: SocketAddr) -> Box<dyn MessageStream> 
 /// the only exchange all three can perform is a full one.
 fn tls_client_config(root_store: rustls::RootCertStore) -> Arc<ClientConfig> {
     let mut client_config =
-        ClientConfig::builder().with_root_certificates(root_store).with_no_client_auth();
+        ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
+            .with_root_certificates(root_store)
+            .with_no_client_auth();
     client_config.resumption = rustls::client::Resumption::disabled();
     Arc::new(client_config)
 }
@@ -490,7 +492,7 @@ fn tls_local_tcp_benchmark(c: &mut Criterion) {
     init_rustls();
     let (certs, key) = load_certs_and_key();
 
-    let server_config = ServerConfig::builder()
+    let server_config = ServerConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
         .with_no_client_auth()
         .with_single_cert(certs.clone(), key)
         .expect("bad certificate/key");

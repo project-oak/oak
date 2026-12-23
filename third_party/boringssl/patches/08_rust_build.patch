@@ -2,7 +2,7 @@ diff --git a/rust/BUILD.bazel b/rust/BUILD.bazel
 new file mode 100644
 --- /dev/null
 +++ b/rust/BUILD.bazel
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,155 @@
 +# Copyright 2026 The BoringSSL Authors
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -23,6 +23,16 @@ new file mode 100644
 +
 +package(
 +    default_visibility = ["//visibility:public"],
++)
++
++exports_files(["bssl-rustls-adapters/src/lib.rs"])
++
++filegroup(
++    name = "bssl_rustls_adapters_srcs",
++    srcs = glob(
++        ["bssl-rustls-adapters/src/**/*.rs"],
++        exclude = ["bssl-rustls-adapters/src/tests.rs"],
++    ),
 +)
 +
 +# Thin cc_library that makes the upstream wrapper.h available to
@@ -64,6 +74,35 @@ new file mode 100644
 +    wrap_static_fns = True,
 +)
 +
++filegroup(
++    name = "bssl_sys_bindgen_c_thunks",
++    srcs = [":bssl_sys_bindgen"],
++    output_group = "bindgen_c_thunks",
++)
++
++cc_library(
++    name = "bssl_sys_bindgen_c_thunks_lib",
++    srcs = [":bssl_sys_bindgen_c_thunks"],
++    # `-I.` lets bindgen's generated thunk `.c` resolve its repo-relative
++    # `#include` of `wrapper.h` from the exec root.
++    copts = ["-I."] + select({
++        # Keep in sync with BUILD.bazel (//:crypto) in 03b_oak_build_bazel.patch;
++        # both must agree on -DOPENSSL_OAK so thunks see the same headers.
++        "@platforms//os:none": [
++            "-DOPENSSL_OAK",
++            "-ffreestanding",
++            "-nostdlibinc",
++            "-mrdrnd",
++            "-fno-stack-protector",
++        ],
++        "//conditions:default": [],
++    }),
++    deps = [":boringssl_wrapper"] + select({
++        "@platforms//os:none": ["@@//third_party/llvm_libc:llvm_libc"],
++        "//conditions:default": [],
++    }),
++)
++
 +# Macro crate for BoringSSL Rust bindings.
 +#
 +# Provides the bssl_enum! macro used by bssl_sys to define type-safe
@@ -98,6 +137,7 @@ new file mode 100644
 +    deps = [
 +        "//:crypto",
 +        ":bssl_macros",
++        ":bssl_sys_bindgen_c_thunks_lib",
 +    ],
 +)
 +

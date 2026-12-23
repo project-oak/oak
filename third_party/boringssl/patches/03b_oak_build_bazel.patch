@@ -1,8 +1,10 @@
 --- a/BUILD.bazel
 +++ b/BUILD.bazel
-@@ -75,1 +75,13 @@
+@@ -75,1 +75,15 @@
 -    copts = ["-DBORINGSSL_IMPLEMENTATION"],
 +    copts = ["-DBORINGSSL_IMPLEMENTATION"] + select({
++        # Keep in sync with rust/BUILD.bazel (:bssl_sys_bindgen_c_thunks_lib)
++        # in 08_rust_build.patch; both must agree on -DOPENSSL_OAK.
 +        "@platforms//os:none": [
 +            "-DOPENSSL_OAK",
 +            "-ffreestanding",
@@ -15,10 +17,10 @@
 +        ],
 +        "//conditions:default": [],
 +    }),
-@@ -85,1 +97,2 @@
+@@ -85,1 +99,2 @@
          ],
 +        "@platforms//os:none": [],
-@@ -88,1 +101,8 @@
+@@ -88,1 +103,8 @@
      visibility = ["//visibility:public"],
 +    deps = select({
 +        "@platforms//os:none": [

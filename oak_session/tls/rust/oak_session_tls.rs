@@ -574,8 +574,9 @@ impl OakSessionTlsClientContext {
     /// [`new_initialized_session`](Self::new_initialized_session) instead.
     pub fn new_session(&self) -> Result<OakSessionTlsInitializer, InitializationError> {
         let verifier = self.build_verifier()?;
-        let builder =
-            ClientConfig::builder().dangerous().with_custom_certificate_verifier(verifier);
+        let builder = ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
+            .dangerous()
+            .with_custom_certificate_verifier(verifier);
 
         let mut client_config = if let Some(provider) = &self.tls_identity_provider {
             let identity = provider
@@ -682,9 +683,11 @@ impl OakSessionTlsServerContext {
     pub fn new_session(&self) -> Result<OakSessionTlsInitializer, InitializationError> {
         let client_verifier = self.build_client_verifier()?;
         let builder = if let Some(verifier) = client_verifier {
-            ServerConfig::builder().with_client_cert_verifier(verifier)
+            ServerConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
+                .with_client_cert_verifier(verifier)
         } else {
-            ServerConfig::builder().with_no_client_auth()
+            ServerConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
+                .with_no_client_auth()
         };
 
         let identity = self

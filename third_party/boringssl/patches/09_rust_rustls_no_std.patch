@@ -1,0 +1,9 @@
+--- a/rust/bssl-rustls-adapters/src/lib.rs
++++ b/rust/bssl-rustls-adapters/src/lib.rs
+@@ -62,5 +62,6 @@
+ //!     .with_no_client_auth();
+ //! ```
+ 
++#![cfg_attr(not(test), no_std)]
+ extern crate alloc;
+ extern crate core;
