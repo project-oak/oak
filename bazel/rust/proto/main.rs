@@ -47,6 +47,7 @@ fn main() -> anyhow::Result<()> {
 
     // Generate a file per proto package included in `files_to_compile`.
     let mut compile_config = prost_build::Config::new();
+    compile_config.btree_map(["."]);
     compile_config.out_dir(out_dir.clone()).protoc_executable(protoc);
     for extern_path in parse_extern_paths(&extern_paths)? {
         compile_config.extern_path(extern_path.proto_path, extern_path.rust_path);
@@ -95,8 +96,12 @@ fn parse_extern_paths(extern_paths: &str) -> anyhow::Result<Vec<ExternPath>> {
 }
 
 fn proto_lib_as_code(file: &proto_gen::ProtoLib, include_prefix: &String) -> String {
+    // Generated prost code only uses `::core` and `::prost::alloc` (including
+    // `BTreeMap` for map fields), whose types are identical to `std`'s, so
+    // `#![no_std]` crates remain backwards-compatible with `std` consumers.
     format!(
-        "// Do not lint generated code.
+        "#![no_std]
+// Do not lint generated code.
 #![allow(clippy::all, clippy::pedantic, clippy::nursery)]
 {}",
         mods_as_code(file.mods.values(), include_prefix)
