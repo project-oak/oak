@@ -24,7 +24,7 @@ extern crate std;
 pub mod client;
 
 pub mod basic_framed;
-mod frame;
+pub mod frame;
 pub mod message;
 pub mod server;
 

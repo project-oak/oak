@@ -309,3 +309,92 @@ fn test_read_frame_rejects_a_stream_that_lost_bytes() {
     let error = framed.read_frame(&mut message_buffer).unwrap_err().to_string();
     assert!(error.contains("desynchronised"), "{error}");
 }
+
+#[test]
+fn test_raw_message_roundtrip_single_multi_and_back_to_back() {
+    let mut store = MessageStore::default();
+    let payloads = [
+        b"hello raw frame".to_vec(),
+        vec![0xAB; frame::MAX_BODY_SIZE],
+        vec![0xCD; frame::MAX_BODY_SIZE + 1],
+        mock_payload(),
+    ];
+
+    for payload in &payloads {
+        frame::write_raw_message(&mut store, payload).unwrap();
+    }
+    for expected in &payloads {
+        let got = frame::read_raw_message(&mut store, frame::DEFAULT_MAX_MESSAGE_BYTES).unwrap();
+        assert_eq!(&got, expected);
+    }
+    assert!(store.inner.is_empty());
+}
+
+#[test]
+fn test_write_raw_message_rejects_empty_payload() {
+    let mut store = MessageStore::default();
+    frame::write_raw_message(&mut store, &[]).unwrap_err();
+    assert!(store.inner.is_empty());
+}
+
+#[test]
+fn test_read_raw_message_enforces_max_bytes() {
+    let payload = mock_payload();
+    let mut store = MessageStore::default();
+    frame::write_raw_message(&mut store, &payload).unwrap();
+    let got = frame::read_raw_message(&mut store, payload.len()).unwrap();
+    assert_eq!(got, payload);
+
+    frame::write_raw_message(&mut store, &payload).unwrap();
+    let err = frame::read_raw_message(&mut store, payload.len() - 1).unwrap_err().to_string();
+    assert!(err.contains("max_bytes"), "{err}");
+}
+
+#[test]
+fn test_read_raw_message_rejects_corrupt_headers_and_flags() {
+    let cases = [
+        (
+            "non-zero padding",
+            raw_header([0, 0, 1, 0], 16, (frame::Flags::START | frame::Flags::END).bits()),
+            "padding",
+        ),
+        (
+            "length leaves no body",
+            raw_header(
+                [0; frame::PADDING_SIZE],
+                u16::try_from(frame::BODY_OFFSET).unwrap(),
+                (frame::Flags::START | frame::Flags::END).bits(),
+            ),
+            "does not exceed",
+        ),
+        (
+            "length exceeds max",
+            raw_header(
+                [0; frame::PADDING_SIZE],
+                u16::try_from(frame::MAX_SIZE + 1).unwrap(),
+                (frame::Flags::START | frame::Flags::END).bits(),
+            ),
+            "exceeds the",
+        ),
+        ("undefined flags", raw_header([0; frame::PADDING_SIZE], 16, 4), "undefined bits"),
+        ("missing START on first frame", encode_frame(frame::Flags::END.bits(), b"abc"), "START"),
+        (
+            "duplicate START on continuation frame",
+            [
+                encode_frame(frame::Flags::START.bits(), b"abc"),
+                encode_frame((frame::Flags::START | frame::Flags::END).bits(), b"def"),
+            ]
+            .concat(),
+            "two frames with the START flag",
+        ),
+    ];
+
+    for (label, bytes, expected_substr) in cases {
+        let mut store = MessageStore::default();
+        store.write_all(&bytes).unwrap();
+        let err = frame::read_raw_message(&mut store, frame::DEFAULT_MAX_MESSAGE_BYTES)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(expected_substr), "{label}: unexpected error '{err}'");
+    }
+}

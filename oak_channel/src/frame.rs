@@ -25,7 +25,7 @@ use bitflags::bitflags;
 use bytes::{BufMut, BytesMut};
 use oak_core::timer::Timer;
 
-use crate::Channel;
+use crate::{Channel, Read, Write};
 
 pub const PADDING_SIZE: usize = 4;
 
@@ -54,6 +54,9 @@ static PADDING: &[u8] = &[0; PADDING_SIZE];
 pub const MAX_SIZE: usize = 4000;
 pub const MAX_BODY_SIZE: usize = MAX_SIZE - BODY_OFFSET;
 
+/// Default maximum reassembled raw message size (16 MiB).
+pub const DEFAULT_MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
+
 /// Rust implementation of the Frame structure defined in
 /// `/oak_channel/SPEC.md`.
 #[derive(Clone, Default, Debug)]
@@ -63,7 +66,7 @@ pub struct Frame<'a> {
 }
 
 impl Frame<'_> {
-    fn write<C: Channel + ?Sized>(&self, channel: &mut C) -> Result<(), anyhow::Error> {
+    fn write<W: Write + ?Sized>(&self, writer: &mut W) -> Result<(), anyhow::Error> {
         let frame_length = {
             let length = BODY_OFFSET.checked_add(self.body.len()).expect("body length overflow");
             Length::try_from(length).map_err(|_error| {
@@ -73,12 +76,41 @@ impl Frame<'_> {
                 ))
             })?
         };
-        channel.write_all(PADDING)?;
-        channel.write_all(&frame_length.to_le_bytes())?;
-        channel.write_all(&self.flags.bits().to_le_bytes())?;
-        channel.write_all(self.body)?;
+        writer.write_all(PADDING)?;
+        writer.write_all(&frame_length.to_le_bytes())?;
+        writer.write_all(&self.flags.bits().to_le_bytes())?;
+        writer.write_all(self.body)?;
         Ok(())
     }
+}
+
+fn parse_header(header: &[u8; BODY_OFFSET]) -> anyhow::Result<(usize, Flags)> {
+    let padding_bytes = &header[..PADDING_SIZE];
+    if padding_bytes != PADDING {
+        anyhow::bail!("frame stream is desynchronised: header padding is {padding_bytes:02x?}");
+    }
+    let length_bytes: [u8; LENGTH_SIZE] =
+        header[PADDING_SIZE..PADDING_SIZE + LENGTH_SIZE].try_into().unwrap();
+    let length: usize = Length::from_le_bytes(length_bytes).into();
+    if length <= BODY_OFFSET {
+        anyhow::bail!(
+            "frame stream is desynchronised: frame length {length} does not exceed the {BODY_OFFSET}-byte header"
+        );
+    }
+    if length > MAX_SIZE {
+        anyhow::bail!(
+            "frame stream is desynchronised: frame length {length} exceeds the {MAX_SIZE}-byte maximum"
+        );
+    }
+    let flags_bytes: [u8; FLAGS_SIZE] =
+        header[PADDING_SIZE + LENGTH_SIZE..BODY_OFFSET].try_into().unwrap();
+    let bits = u16::from_le_bytes(flags_bytes);
+    let Some(flags) = Flags::from_bits(bits) else {
+        anyhow::bail!(
+            "frame stream is desynchronised: header flags {bits:#06x} have undefined bits set"
+        );
+    };
+    Ok((length, flags))
 }
 
 pub struct Framed {
@@ -94,44 +126,16 @@ impl Framed {
         &mut self,
         message_buffer: &'a mut BytesMut,
     ) -> anyhow::Result<(Frame<'a>, Timer)> {
-        let mut padding_bytes = [0; PADDING_SIZE];
-        self.inner.read_exact(&mut padding_bytes)?;
+        let mut header = [0u8; BODY_OFFSET];
+        self.inner.read_exact(&mut header[..PADDING_SIZE])?;
         // As the read() above can block indefinitely we'll start measuring the
         // time it took to read the data _after_ we've read the padding bytes.
         // Strictly speaking we should start measuring the time as we're reading
         // the first padding byte, but this should be close enough to get a
         // rough idea.
         let timer = Timer::new_rdtsc();
-        if padding_bytes != [0; PADDING_SIZE] {
-            anyhow::bail!("frame stream is desynchronised: header padding is {padding_bytes:02x?}");
-        }
-        let length: usize = {
-            let mut length_bytes = [0; LENGTH_SIZE];
-            self.inner.read_exact(&mut length_bytes)?;
-            let length = Length::from_le_bytes(length_bytes).into();
-            if length <= BODY_OFFSET {
-                anyhow::bail!(
-                    "frame stream is desynchronised: frame length {length} does not exceed the {BODY_OFFSET}-byte header"
-                );
-            };
-            if length > MAX_SIZE {
-                anyhow::bail!(
-                    "frame stream is desynchronised: frame length {length} exceeds the {MAX_SIZE}-byte maximum"
-                );
-            };
-            length
-        };
-        let flags = {
-            let mut flags_bytes = [0; FLAGS_SIZE];
-            self.inner.read_exact(&mut flags_bytes)?;
-            let bits = u16::from_le_bytes(flags_bytes);
-            let Some(flags) = Flags::from_bits(bits) else {
-                anyhow::bail!(
-                    "frame stream is desynchronised: header flags {bits:#06x} have undefined bits set"
-                );
-            };
-            flags
-        };
+        self.inner.read_exact(&mut header[PADDING_SIZE..])?;
+        let (length, flags) = parse_header(&header)?;
 
         let body = {
             let body_length: usize =
@@ -176,4 +180,47 @@ pub fn bytes_into_frames(data: &[u8]) -> anyhow::Result<Vec<Frame<'_>>> {
         .set(Flags::END, true);
 
     Ok(frames)
+}
+
+/// Reads a single framed raw payload (`START`..`END`), enforcing `max_bytes`.
+pub fn read_raw_message<R: Read + ?Sized>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> anyhow::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut header = [0u8; BODY_OFFSET];
+    let mut saw_start = false;
+    loop {
+        reader.read_exact(&mut header)?;
+        let (length, flags) = parse_header(&header)?;
+
+        if !saw_start {
+            if !flags.contains(Flags::START) {
+                anyhow::bail!("expected a frame with the START flag set");
+            }
+            saw_start = true;
+        } else if flags.contains(Flags::START) {
+            anyhow::bail!("received two frames with the START flag set");
+        }
+
+        let body_len = length - BODY_OFFSET;
+        let new_len =
+            out.len().checked_add(body_len).filter(|&n| n <= max_bytes).ok_or_else(|| {
+                anyhow::anyhow!("framed message exceeded max_bytes ({max_bytes})")
+            })?;
+        let prev_len = out.len();
+        out.resize(new_len, 0);
+        reader.read_exact(&mut out[prev_len..new_len])?;
+        if flags.contains(Flags::END) {
+            return Ok(out);
+        }
+    }
+}
+
+/// Writes a non-empty raw payload as `FrameChannel` frames and flushes.
+pub fn write_raw_message<W: Write + ?Sized>(writer: &mut W, payload: &[u8]) -> anyhow::Result<()> {
+    for frame in bytes_into_frames(payload)? {
+        frame.write(writer)?;
+    }
+    writer.flush()
 }
