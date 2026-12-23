@@ -14,86 +14,60 @@
 // limitations under the License.
 //
 
-// These C ABI functions are required by the Rust core library.
+//! C `libm` exports backed by the `libm` crate for bare-metal enclaves.
+//!
+//! `//third_party/llvm_libc` intentionally omits `libm.a` from its static
+//! outputs, so any unexported C math symbol referenced by C/C++ enclave code
+//! would otherwise resolve to Rust's prebuilt `+soft-float` `compiler_builtins`
+//! (mismatching Clang's SSE2 `%xmm0` ABI). Exporting the standard `f32`/`f64`
+//! entrypoints here under Oak's `-soft-float,+sse,+sse2,+avx` enclave toolchain
+//! ensures every C/C++ math call uses the matching hard-float ABI.
 
-#[unsafe(no_mangle)]
-pub extern "C" fn fmodf(a: f32, b: f32) -> f32 {
-    libm::fmodf(a, b)
+/// Generates `#[unsafe(no_mangle)] pub extern "C"` wrappers that forward each
+/// listed C math symbol to the identically named function in the `libm` crate.
+///
+/// The macro takes the C signature first (either 1-argument or 2-argument),
+/// followed by a colon and the list of symbol names to export:
+///
+/// - `export_libm!(fn(f64) -> f64: sqrt, floor);` expands to:
+///   `#[unsafe(no_mangle)] pub extern "C" fn sqrt(x: f64) -> f64 {
+///   libm::sqrt(x) }` (and the same for `floor`).
+/// - `export_libm!(fn(f64, f64) -> f64: pow);` expands to:
+///   `#[unsafe(no_mangle)] pub extern "C" fn pow(x: f64, y: f64) -> f64 {
+///   libm::pow(x, y) }`
+macro_rules! export_libm {
+    (fn($ty:ty) -> $ret:ty: $($name:ident),+ $(,)?) => {
+        $(
+            #[unsafe(no_mangle)]
+            pub extern "C" fn $name(x: $ty) -> $ret {
+                libm::$name(x)
+            }
+        )+
+    };
+    (fn($ty1:ty, $ty2:ty) -> $ret:ty: $($name:ident),+ $(,)?) => {
+        $(
+            #[unsafe(no_mangle)]
+            pub extern "C" fn $name(x: $ty1, y: $ty2) -> $ret {
+                libm::$name(x, y)
+            }
+        )+
+    };
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn fmod(a: f64, b: f64) -> f64 {
-    libm::fmod(a, b)
-}
+// Single-precision C math entrypoints.
+export_libm!(fn(f32) -> f32: ceilf, cosf, expf, expm1f, logf, roundf, sinf, sqrtf, tanhf);
+export_libm!(fn(f32, f32) -> f32: fmaxf, fminf, fmodf, powf);
 
-// These functions are required by oak_tensorflow_enclave.
+// Double-precision C math entrypoints.
+export_libm!(fn(f64) -> f64:
+    acos, acosh, asin, asinh, atan, atanh, cbrt, ceil, cos, cosh, exp, expm1, fabs, floor, log,
+    log10, log1p, log2, round, sin, sinh, sqrt, tan, tanh, trunc
+);
+export_libm!(fn(f64, f64) -> f64: atan2, fmax, fmin, fmod, hypot, pow);
 
+// Exported directly rather than via `export_libm!` because the `libm` crate
+// does not provide `lrint`, requiring forwarding to `libm::rint` with a cast.
 #[unsafe(no_mangle)]
-pub extern "C" fn sqrtf(x: f32) -> f32 {
-    libm::sqrtf(x)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn logf(x: f32) -> f32 {
-    libm::logf(x)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cosf(x: f32) -> f32 {
-    libm::cosf(x)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn sinf(x: f32) -> f32 {
-    libm::sinf(x)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn exp(x: f64) -> f64 {
-    libm::exp(x)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn roundf(x: f32) -> f32 {
-    libm::roundf(x)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn expf(x: f32) -> f32 {
-    libm::expf(x)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn expm1f(x: f32) -> f32 {
-    libm::expm1f(x)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn round(x: f64) -> f64 {
-    libm::round(x)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn fminf(x: f32, y: f32) -> f32 {
-    libm::fminf(x, y)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn fmaxf(x: f32, y: f32) -> f32 {
-    libm::fmaxf(x, y)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn tanhf(x: f32) -> f32 {
-    libm::tanhf(x)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn powf(x: f32, y: f32) -> f32 {
-    libm::powf(x, y)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn ceilf(x: f32) -> f32 {
-    libm::ceilf(x)
+pub extern "C" fn lrint(x: f64) -> core::ffi::c_long {
+    libm::rint(x) as core::ffi::c_long
 }
