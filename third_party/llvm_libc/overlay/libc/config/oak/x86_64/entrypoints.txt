@@ -148,6 +148,7 @@ set(TARGET_LIBC_ENTRYPOINTS
     # so that callback currently reports failure (see oak_enclave_runtime_support).
     libc.src.time.timespec_get
     libc.src.time.time
+    libc.src.time.gettimeofday
 )
 
 set(TARGET_LIBM_ENTRYPOINTS

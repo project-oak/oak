@@ -26,7 +26,7 @@ implementations.
 | OSUtil | `libc/src/__support/OSUtil/oak/` | `exit()` and `write_to_stderr()` |
 | stdlib | `libc/src/stdlib/oak/` | `malloc`/`free`/`calloc`/`realloc`/`aligned_alloc` (Oak-specific, Rust heap); `abort` (re-exports baremetal); `getenv` (Oak-specific, always `NULL` — no environment) |
 | stdio | `libc/src/stdio/oak/` | `printf`, `puts`, `putchar`, `getchar`, `vprintf`, `remove`, plus the `FILE`-stream functions `fprintf`, `vfprintf`, `fputc`, `fputs`, `fwrite`, `fread`, `fgets`, `feof`, `ferror` (all re-export baremetal); `fclose`/`fflush`/`fseek`/`ftell` (Oak-specific: no-ops / failures, since streams are unbuffered and non-seekable) |
-| time | `libc/src/time/oak/` | `timespec_get` (re-exports baremetal; routes to the `__llvm_libc_timespec_get_utc` vendor callback); `time` (Oak-specific, reports the epoch — no wall clock) |
+| time | `libc/src/time/oak/` | `timespec_get` (re-exports baremetal; routes to the `__llvm_libc_timespec_get_utc` vendor callback); `time`, `gettimeofday` (Oak-specific, report the epoch — no wall clock) |
 
 ## Vendor callbacks
 

@@ -19,3 +19,13 @@ add_entrypoint_object(
     libc.hdr.types.time_t
 )
 
+add_entrypoint_object(
+  gettimeofday
+  SRCS
+    gettimeofday.cpp
+  HDRS
+    ../gettimeofday.h
+  DEPENDS
+    libc.hdr.types.struct_timeval
+)
+

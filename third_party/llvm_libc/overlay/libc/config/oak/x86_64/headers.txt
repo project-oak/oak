@@ -11,6 +11,7 @@ set(TARGET_PUBLIC_HEADERS
     libc.include.stdlib
     libc.include.string
     libc.include.strings
+    libc.include.sys_time
     libc.include.sys_types
     libc.include.time
 )
