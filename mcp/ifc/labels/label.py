@@ -16,9 +16,11 @@ T = TypeVar("T", bound="BaseLabel")
 class BaseLabel:
   """Base class for labels with lattice operations.
 
-  Labels form a lattice under subset ordering:
+  The defaults assume subset ordering, where more tags is higher:
   - Join (⊔) = union (least upper bound)
   - Meet (⊓) = intersection (greatest lower bound)
+
+  Subclasses ordered the other way round must invert both.
   """
 
   tags: FrozenSet[Tag] = frozenset()
@@ -56,6 +58,19 @@ class IntegrityLabel(BaseLabel):
   def can_flow_to(self, target: IntegrityLabel) -> bool:
     """Check if data can flow to target (target ⊆ source)."""
     return target.tags <= self.tags
+
+  def join(self, other: IntegrityLabel) -> IntegrityLabel:
+    """Least upper bound (intersection of tags).
+
+    Integrity is ordered by reverse subset, so the lowest label both
+    operands can flow to carries only the tags they share. Keeping a tag
+    that one side lacks would endorse it, which needs an `Endorsement`.
+    """
+    return IntegrityLabel(self.tags & other.tags)
+
+  def meet(self, other: IntegrityLabel) -> IntegrityLabel:
+    """Greatest lower bound (union of tags)."""
+    return IntegrityLabel(self.tags | other.tags)
 
 
 @dataclass(frozen=True)
