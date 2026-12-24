@@ -19,7 +19,11 @@ use alloc::fmt;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use jwt::{Token, Unverified, Verified, VerifyWithKey};
 use oak_time::Instant;
-use x509_cert::{Certificate, der::Decode};
+use x509_cert::{
+    Certificate,
+    der::Decode,
+    ext::pkix::{BasicConstraints, KeyUsage},
+};
 use x509_verify::VerifyingKey;
 
 use crate::jwt::{Claims, Header, algorithm::CertificateAlgorithm};
@@ -54,6 +58,14 @@ pub enum AttestationVerificationError {
     InvalidSoftwareName { want: &'static str, got: String },
     #[error("{want} is a required software attribute, but only got {got:?}")]
     MissingRequiredSupportAttribute { want: &'static str, got: Vec<String> },
+    #[error("issuer certificate is not a CA certificate")]
+    IssuerIsNotCa,
+    #[error(
+        "issuer certificate path length constraint {path_len} exceeded by {intermediates_below} certificates"
+    )]
+    PathLenConstraintExceeded { path_len: u8, intermediates_below: usize },
+    #[error("issuer certificate key usage does not permit certificate signing")]
+    IssuerCannotSignCertificates,
     #[error("unknown error: {0}")]
     UnknownError(&'static str),
 }
@@ -205,7 +217,10 @@ pub fn report_attestation_token(
     // by the root.)
     let mut issuer = Box::new(root.clone());
     let mut issuer_report = None;
-    for base64_der in token.header().x509_chain.iter().rev() {
+    // A certificate's index in the chain is also the number of certificates
+    // that sit between its issuer and the end entity certificate which signed
+    // the token, which is what the issuer's path length constraint bounds.
+    for (index, base64_der) in token.header().x509_chain.iter().enumerate().rev() {
         issuer_report = Some(try {
             let certificate = Box::new(
                 Certificate::from_der(
@@ -216,7 +231,7 @@ pub fn report_attestation_token(
                 .map_err(AttestationVerificationError::X509DerDecodeError)?,
             );
             let validity = verify_certificate_validity(certificate.as_ref(), current_time);
-            let verification = verify_certificate(issuer.as_ref(), certificate.as_ref());
+            let verification = verify_certificate(issuer.as_ref(), certificate.as_ref(), index);
             issuer = certificate;
             CertificateReport {
                 validity,
@@ -322,8 +337,55 @@ fn verify_certificate_validity(
 fn verify_certificate(
     issuer: &Certificate,
     certificate: &Certificate,
+    intermediates_below: usize,
 ) -> Result<(), AttestationVerificationError> {
+    verify_issuer_constraints(issuer, intermediates_below)?;
     VerifyingKey::try_from(issuer)?.verify(certificate)?;
+    Ok(())
+}
+
+/// Verifies that `issuer` is permitted to issue the next certificate in the
+/// chain, per RFC 5280 Section 6.1.4
+/// (<https://www.rfc-editor.org/rfc/rfc5280#section-6.1.4>): `basicConstraints`
+/// must be present with `cA` set, `keyUsage` (when present) must permit
+/// certificate signing, and `pathLenConstraint` must allow the
+/// `intermediates_below` certificates that sit between `issuer` and the end
+/// entity certificate which signed the token.
+///
+/// Self-issued certificates are exempt. The only position a self-issued
+/// certificate can occupy is the trust anchor, because every other certificate
+/// is verified against the key of the one above it, and the trust anchor is
+/// trusted by configuration rather than through its own extensions.
+fn verify_issuer_constraints(
+    issuer: &Certificate,
+    intermediates_below: usize,
+) -> Result<(), AttestationVerificationError> {
+    if issuer.tbs_certificate.subject == issuer.tbs_certificate.issuer {
+        return Ok(());
+    }
+
+    let (_critical, basic_constraints) = issuer
+        .tbs_certificate
+        .get::<BasicConstraints>()?
+        .ok_or(AttestationVerificationError::IssuerIsNotCa)?;
+    if !basic_constraints.ca {
+        return Err(AttestationVerificationError::IssuerIsNotCa);
+    }
+    if let Some(path_len) = basic_constraints.path_len_constraint
+        && intermediates_below > path_len as usize
+    {
+        return Err(AttestationVerificationError::PathLenConstraintExceeded {
+            path_len,
+            intermediates_below,
+        });
+    }
+
+    if let Some((_critical, key_usage)) = issuer.tbs_certificate.get::<KeyUsage>()?
+        && !key_usage.key_cert_sign()
+    {
+        return Err(AttestationVerificationError::IssuerCannotSignCertificates);
+    }
+
     Ok(())
 }
 
@@ -473,6 +535,68 @@ mod tests {
                 issuer_report: Ok(CertificateReport {
                     validity: Ok(()),
                     verification: Ok(()),
+                    ref issuer_report,
+                })
+            } if matches!(
+                issuer_report.as_ref(),
+                IssuerReport::OtherCertificate(Ok(CertificateReport {
+                    validity: Ok(()),
+                    verification: Ok(()),
+                    issuer_report,
+                })) if matches!(issuer_report.as_ref(), IssuerReport::Root)
+            )
+        );
+
+        Ok(())
+    }
+
+    // The chain of this token is [forged signer, test signer], where the test
+    // signer is the end entity certificate that normally signs tokens and is
+    // therefore not a CA. Accepting it as an issuer would let anybody holding
+    // an end entity key under the root mint their own signing certificate.
+    #[test]
+    fn validate_token_non_ca_issuer() -> Result<()> {
+        let token_str = read_testdata("non_ca_issuer_token.jwt");
+        let root = Certificate::from_pem(read_testdata("root_ca_cert.pem"))
+            .expect("Failed to parse root certificate");
+
+        let unverified_token: Token<Header, Claims, Unverified> =
+            Token::parse_unverified(&token_str)?;
+
+        assert_matches!(
+            unsafe {
+                verify_attestation_token(
+                    unverified_token,
+                    &root,
+                    &current_time(),
+                    OAK_SESSION_NOISE_V1_AUDIENCE.to_string(),
+                )
+                .unwrap_err_unchecked()
+            },
+            AttestationVerificationError::IssuerIsNotCa
+        );
+
+        Ok(())
+    }
+
+    #[test]
+    fn report_token_non_ca_issuer() -> Result<()> {
+        let token_str = read_testdata("non_ca_issuer_token.jwt");
+        let root = Certificate::from_pem(read_testdata("root_ca_cert.pem"))
+            .expect("Failed to parse root certificate");
+
+        let unverified_token: Token<Header, Claims, Unverified> =
+            Token::parse_unverified(&token_str)?;
+
+        assert_matches!(
+            report_attestation_token(unverified_token, &root, &current_time(), OAK_SESSION_NOISE_V1_AUDIENCE.to_string()),
+            AttestationTokenVerificationReport {
+                has_required_claims: Ok(()),
+                validity: Ok(()),
+                verification: Ok(_),
+                issuer_report: Ok(CertificateReport {
+                    validity: Ok(()),
+                    verification: Err(AttestationVerificationError::IssuerIsNotCa),
                     ref issuer_report,
                 })
             } if matches!(
