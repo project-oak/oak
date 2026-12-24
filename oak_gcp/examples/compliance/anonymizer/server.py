@@ -154,7 +154,21 @@ def _apply_calibrated_dp_noise(
 
   Sensitivity is derived from fixed domain bounds or request-provided bounds,
   ensuring it is a property of the domain schema rather than sample data.
+
+  Invariant SEC-02: epsilon must be positive. A non-positive epsilon yields a
+  non-positive noise scale, which `_laplace_sample` turns into zero noise, so
+  every value would be released unperturbed while the caller still reports
+  `__dp_applied__`.
   """
+  if epsilon <= 0:
+    raise HTTPException(
+        status_code=400,
+        detail=(
+            f"Invalid differential privacy epsilon ({epsilon}): must be greater"
+            " than zero"
+        ),
+    )
+
   df = df.copy()
   exclude = [
       "__k_level__",
