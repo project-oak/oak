@@ -355,3 +355,27 @@ fn ordered_crypter_forged_message_does_not_desync_channel() {
         .expect("channel remained desynced after the genuine message was correctly accepted");
     assert_eq!(next_plaintext, b"second genuine payload");
 }
+
+#[test]
+fn unordered_crypter_window_advance_drops_only_old_nonces() {
+    let key_1 = &[42u8; SYMMETRIC_KEY_LEN];
+    let key_2 = &[52u8; SYMMETRIC_KEY_LEN];
+    let mut sender = UnorderedCrypter::new(key_2, key_1, 3);
+    let mut receiver = UnorderedCrypter::new(key_1, key_2, 3);
+    // Messages with nonces 1 to 5.
+    let messages: [_; 5] = core::array::from_fn(|_| sender.encrypt(b"payload").unwrap());
+    let mut receive = |nonce: usize| {
+        let (ciphertext, bytes) = &messages[nonce - 1];
+        receiver.decrypt(bytes.as_slice().try_into().unwrap(), ciphertext).map(|_| ())
+    };
+
+    assert_eq!(receive(1), Ok(()));
+    assert_eq!(receive(3), Ok(()));
+    // Jumps over 4: the window becomes 3 to 5.
+    assert_eq!(receive(5), Ok(()));
+    assert_eq!(receive(1), Err(Error::InvalidNonce));
+    assert_eq!(receive(2), Err(Error::InvalidNonce));
+    assert_eq!(receive(3), Err(Error::ReplayedNonce));
+    assert_eq!(receive(4), Ok(()));
+    assert_eq!(receive(4), Err(Error::ReplayedNonce));
+}
