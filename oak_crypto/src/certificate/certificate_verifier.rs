@@ -18,7 +18,11 @@ use alloc::{format, string::String};
 
 use oak_proto_rust::oak::{
     Validity,
-    crypto::v1::{Certificate, CertificatePayload, ProofOfFreshness, SubjectPublicKeyInfo},
+    crypto::v1::{
+        Certificate, CertificatePayload, ProofOfFreshness,
+        SerializedPayloadType::{self, PayloadTypeSerializedCertificate, PayloadTypeUnspecified},
+        SubjectPublicKeyInfo,
+    },
 };
 use oak_time::{Duration, Instant};
 use prost::{DecodeError, Message};
@@ -31,6 +35,8 @@ pub enum CertificateVerificationError {
     MissingField(&'static str),
     #[error("could not decode proto: {0}")]
     ProtoDecodeError(DecodeError),
+    #[error("serialized payload is not a certificate; payload type is {0}")]
+    UnexpectedPayloadType(i32),
     #[error("signature verification failed: {0}")]
     SignatureVerificationError(#[from] anyhow::Error),
     #[error("subject public key mismatch; expected {expected} but got {actual}")]
@@ -190,6 +196,21 @@ impl<V: Verifier> CertificateVerifier<V> {
         purpose_id: &[u8],
         certificate: &Certificate,
     ) -> Result<CertificateVerificationReport, CertificateVerificationError> {
+        // The certificate authority signs serialized [`CertificatePayload`]
+        // protos and arbitrary caller-supplied bytes with the same key, and the
+        // signature doesn't say which of the two it covers. Only decode
+        // payloads that are declared to be certificates.
+        match SerializedPayloadType::try_from(certificate.serialized_payload_type) {
+            // Certificates issued before this field was introduced leave it
+            // unset.
+            Ok(PayloadTypeUnspecified | PayloadTypeSerializedCertificate) => {}
+            _ => {
+                return Err(CertificateVerificationError::UnexpectedPayloadType(
+                    certificate.serialized_payload_type,
+                ));
+            }
+        }
+
         let payload = CertificatePayload::decode(certificate.serialized_payload.as_ref())?;
         let subject_public_key_info = payload.subject_public_key_info.as_ref().ok_or(
             CertificateVerificationError::MissingField(

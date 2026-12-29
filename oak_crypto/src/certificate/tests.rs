@@ -20,8 +20,10 @@ use oak_proto_rust::oak::{
     Validity,
     crypto::v1::{
         Certificate, CertificatePayload, ProofOfFreshness,
-        SerializedPayloadType::PayloadTypeSerializedCertificate, SignatureInfo,
-        SubjectPublicKeyInfo,
+        SerializedPayloadType::{
+            PayloadTypeArbitraryUserData, PayloadTypeSerializedCertificate, PayloadTypeUnspecified,
+        },
+        SignatureInfo, SubjectPublicKeyInfo,
     },
 };
 use oak_time::{Duration, Instant};
@@ -118,6 +120,50 @@ fn test_verify_certificate_signature_failure() {
 
     let result = verifier.verify(TEST_CURRENT_TIME, TEST_PUBLIC_KEY, TEST_PURPOSE_ID, &certificate);
     assert!(result.is_err(), "Expected verification to fail, but got success");
+}
+
+#[test]
+fn test_verify_certificate_arbitrary_user_data_payload_failure() {
+    // The certificate authority signs arbitrary caller-supplied bytes with the
+    // same key it uses for certificates, so bytes that happen to decode as a
+    // [`CertificatePayload`] must still be rejected when the payload type says
+    // they are not a certificate.
+    let mut certificate = create_test_certificate(
+        TEST_CURRENT_TIME - Duration::from_millis(1),
+        TEST_CURRENT_TIME + Duration::from_millis(1),
+        TEST_PUBLIC_KEY,
+        TEST_PURPOSE_ID,
+        TEST_SIGNATURE,
+        None,
+    );
+    certificate.serialized_payload_type = PayloadTypeArbitraryUserData.into();
+
+    let verifier =
+        CertificateVerifier::new(MockVerifier { expected_signature: TEST_SIGNATURE.to_vec() });
+
+    let result = verifier.verify(TEST_CURRENT_TIME, TEST_PUBLIC_KEY, TEST_PURPOSE_ID, &certificate);
+    assert!(matches!(result, Err(CertificateVerificationError::UnexpectedPayloadType(_))));
+}
+
+#[test]
+fn test_verify_certificate_unspecified_payload_type_success() {
+    // Certificates issued before `serialized_payload_type` was introduced leave
+    // it unset.
+    let mut certificate = create_test_certificate(
+        TEST_CURRENT_TIME - Duration::from_millis(1),
+        TEST_CURRENT_TIME + Duration::from_millis(1),
+        TEST_PUBLIC_KEY,
+        TEST_PURPOSE_ID,
+        TEST_SIGNATURE,
+        None,
+    );
+    certificate.serialized_payload_type = PayloadTypeUnspecified.into();
+
+    let verifier =
+        CertificateVerifier::new(MockVerifier { expected_signature: TEST_SIGNATURE.to_vec() });
+
+    let result = verifier.verify(TEST_CURRENT_TIME, TEST_PUBLIC_KEY, TEST_PURPOSE_ID, &certificate);
+    assert!(result.is_ok(), "Expected verification to succeed, but got error: {:?}", result.err());
 }
 
 #[test]
