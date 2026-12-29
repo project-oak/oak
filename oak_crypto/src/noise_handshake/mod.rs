@@ -23,10 +23,9 @@ mod error;
 mod noise;
 #[cfg(test)]
 mod tests;
-use alloc::vec::Vec;
+use alloc::{collections::BTreeSet, vec::Vec};
 
 use anyhow::anyhow;
-use hashbrown::HashSet;
 use oak_proto_rust::oak::session::v1::NoiseHandshakeMessage;
 use zeroize::Zeroizing;
 
@@ -235,10 +234,11 @@ pub struct UnorderedCrypter {
     // Window size to ratchet receiving nonces in order to avoid receiving
     // nonces way too far in the past.
     window_size: u32,
-    // Buffered read nonces with max capacity equivalent to `window_size` i.e.
+    // Buffered read nonces, at most `window_size` of them, sorted so that the
+    // ones leaving the window can be dropped from the front i.e.
     // nonces lower than (`furthest_read_nonce` - `window_size`) will not be
     // decrypted.
-    buffered_read_nonces: HashSet<u32>,
+    buffered_read_nonces: BTreeSet<u32>,
 }
 
 impl UnorderedCrypter {
@@ -253,7 +253,7 @@ impl UnorderedCrypter {
             write_nonce: Nonce { nonce: 1 },
             furthest_read_nonce: 0,
             window_size,
-            buffered_read_nonces: HashSet::with_capacity(window_size.try_into().unwrap()),
+            buffered_read_nonces: BTreeSet::new(),
         }
     }
 
@@ -298,7 +298,13 @@ impl UnorderedCrypter {
             self.furthest_read_nonce = nonce_value;
             // Retain only buffered nonces in the new window span.
             let new_lowest_acceptable_nonce = self.get_lowest_acceptable_read_nonce();
-            self.buffered_read_nonces.retain(|&n| n >= new_lowest_acceptable_nonce);
+            while self
+                .buffered_read_nonces
+                .first()
+                .is_some_and(|&n| n < new_lowest_acceptable_nonce)
+            {
+                self.buffered_read_nonces.pop_first();
+            }
         }
         self.buffered_read_nonces.insert(nonce_value);
         Ok(plaintext)
