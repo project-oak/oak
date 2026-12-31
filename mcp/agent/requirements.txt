@@ -78,7 +78,7 @@ frozenlist==1.8.0
     #   aiosignal
 fsspec==2026.6.0
     # via huggingface-hub
-google-adk==2.3.0
+google-adk==2.5.0
     # via -r requirements.in
 google-api-core==2.31.0
     # via a2a-sdk

@@ -1,4 +1,4 @@
-google-adk>=1.28.1
+google-adk>=2.5.0
 uvicorn
 litellm>=1.101.3
 a2a-sdk[http-server]
